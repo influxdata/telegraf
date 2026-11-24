@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -53,9 +52,6 @@ func InstallService(name string, cfg *ServiceConfig) error {
 	}
 	for _, dn := range cfg.ConfigDirs {
 		args = append(args, "--config-directory", dn)
-	}
-	if len(args) == 0 {
-		args = append(args, "--config", filepath.Join(programFiles, "Telegraf", "telegraf.conf"))
 	}
 	if cfg.WatchConfig != "" {
 		args = append(args, "--watch-config", cfg.WatchConfig)
