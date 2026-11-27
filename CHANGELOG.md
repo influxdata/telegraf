@@ -99,15 +99,6 @@
   used if neither `--config` nor `--config-directory` is given. The previous
   fallback to these locations if the given configuration directories contained
   no `*.conf` files is removed and Telegraf will now fail with an error.
-- PR [#20271](https://github.com/influxdata/telegraf/pull/20271) removed the
-  default configuration locations from the systemd and Windows service
-  parameters to allow fully custom locations. If you are only using the default
-  locations with the Telegraf systemd service or if you are using the Windows
-  service, you don't have to change anything.However, if you are adding custom
-  configuration sources for systemd via the `/etc/defaults/telegraf` file and
-  need to use the default configuration locations, you have to manually add
-  `-config /etc/telegraf/telegraf.conf` and `-config-directory /etc/telegraf/telegraf.d`
-  to your `/etc/defaults/telegraf` file.
 - PR [#20271](https://github.com/influxdata/telegraf/pull/20271) removes the
   default configuration locations from the systemd, SysV init and Windows
   service parameters to allow fully custom configuration locations. As a
