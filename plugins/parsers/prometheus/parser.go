@@ -69,7 +69,9 @@ func (p *Parser) Parse(data []byte) ([]telegraf.Metric, error) {
 
 		// Make sure we have a finishing newline but no trailing one
 		if !bytes.HasSuffix(data, []byte("\n")) {
-			data = append(data, []byte("\n")...)
+			// Cap the capacity so append copies instead of writing into
+			// the caller's buffer past the end of the data
+			data = append(data[:len(data):len(data)], '\n')
 		}
 	}
 	buf := bytes.NewBuffer(data)
