@@ -85,7 +85,7 @@ type resourceKind struct {
 	parent           string
 	latestSample     time.Time
 	lastColl         time.Time
-	propertyInclude  make([]string)
+	propertyInclude  []string
 }
 
 type metricEntry struct {
@@ -266,7 +266,7 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: false,
 			getObjects:       getClusters,
 			parent:           "datacenter",
-			propertyInclude:  nil,
+			propertyInclude:  make([]string),
 		},
 	}
 
