@@ -20,6 +20,7 @@ import (
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/internal/choice"
+	"github.com/influxdata/telegraf/plugins/common/sudo"
 	"github.com/influxdata/telegraf/plugins/inputs"
 )
 
@@ -132,20 +133,20 @@ func (m *Ipmi) parse(acc telegraf.Accumulator, server, sensor string) error {
 		opts = conn.options()
 	}
 
-	opts = append(opts, command...)
-
 	if m.UseCache {
 		cacheFile := filepath.Join(m.CachePath, server+"_ipmi_cache")
 		_, err := os.Stat(cacheFile)
 		if os.IsNotExist(err) {
-			dumpOpts := opts
 			// init cache file
+			dumpOpts := make([]string, 0, len(opts)+len(command)+2)
+			dumpOpts = append(dumpOpts, opts...)
+			dumpOpts = append(dumpOpts, command...)
 			dumpOpts = append(dumpOpts, "dump", cacheFile)
 			name := m.Path
 			if m.UseSudo {
 				// -n - avoid prompting the user for input of any kind
 				dumpOpts = append([]string{"-n", name}, dumpOpts...)
-				name = "sudo"
+				name = sudo.Binary()
 			}
 			cmd := execCommand(name, dumpOpts...)
 			out, err := internal.CombinedOutputTimeout(cmd, time.Duration(m.Timeout))
@@ -153,8 +154,12 @@ func (m *Ipmi) parse(acc telegraf.Accumulator, server, sensor string) error {
 				return fmt.Errorf("failed to run command %q: %w - %s", strings.Join(sanitizeIPMICmd(cmd.Args), " "), err, string(out))
 			}
 		}
+		// -S is a general option of ipmitool and has to come before the
+		// command, ipmitool builds without GNU getopt reject it otherwise
 		opts = append(opts, "-S", cacheFile)
 	}
+	opts = append(opts, command...)
+
 	if m.MetricVersion == 2 && sensor == "sdr" {
 		opts = append(opts, "elist")
 	}
@@ -162,7 +167,7 @@ func (m *Ipmi) parse(acc telegraf.Accumulator, server, sensor string) error {
 	if m.UseSudo {
 		// -n - avoid prompting the user for input of any kind
 		opts = append([]string{"-n", name}, opts...)
-		name = "sudo"
+		name = sudo.Binary()
 	}
 	cmd := execCommand(name, opts...)
 	out, err := internal.CombinedOutputTimeout(cmd, time.Duration(m.Timeout))
