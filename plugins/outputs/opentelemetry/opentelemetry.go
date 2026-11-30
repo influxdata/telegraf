@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
 	_ "google.golang.org/grpc/encoding/gzip" // Blank import to allow gzip encoding
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/resolver"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
@@ -111,9 +112,17 @@ func (o *OpenTelemetry) Connect() error {
 	}
 	o.metricsConverter = metricsConverter
 
+	// Without a scheme the address is a gRPC host:port. Reject schemes gRPC
+	// cannot resolve, it would otherwise append a port and fail on every write.
 	protocol := "grpc"
-	if strings.HasPrefix(o.ServiceAddress, "http://") || strings.HasPrefix(o.ServiceAddress, "https://") {
-		protocol = "http"
+	if scheme, _, found := strings.Cut(o.ServiceAddress, "://"); found {
+		scheme = strings.ToLower(scheme)
+		switch {
+		case scheme == "http" || scheme == "https":
+			protocol = "http"
+		case resolver.Get(scheme) == nil:
+			return fmt.Errorf("invalid scheme %q in service address, use host:port for gRPC or an http(s) URL", scheme)
+		}
 	}
 	switch protocol {
 	case "", "grpc":

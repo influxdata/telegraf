@@ -313,6 +313,33 @@ func TestConnectInvalidProxy(t *testing.T) {
 	}
 }
 
+func TestConnectServiceAddress(t *testing.T) {
+	tests := []struct {
+		name     string
+		address  string
+		client   otlpMetricClient
+		expected string
+	}{
+		{name: "grpc host and port", address: "localhost:4317", client: &gRPCClient{}},
+		{name: "grpc dns target", address: "dns:///localhost:4317", client: &gRPCClient{}},
+		{name: "http uppercase scheme", address: "HTTPS://localhost:4318/v1/metrics", client: &httpClient{}},
+		{name: "unknown scheme", address: "grpc://localhost:4317/otel", expected: `invalid scheme "grpc"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plugin := &OpenTelemetry{ServiceAddress: tt.address, Log: testutil.Logger{}}
+			err := plugin.Connect()
+			if tt.expected != "" {
+				require.ErrorContains(t, err, tt.expected)
+				return
+			}
+			require.NoError(t, err)
+			require.IsType(t, tt.client, plugin.otlpMetricClient)
+			require.NoError(t, plugin.Close())
+		})
+	}
+}
+
 var _ pmetricotlp.GRPCServer = (*mockOtelService)(nil)
 
 type mockOtelService struct {
