@@ -164,32 +164,37 @@ func (e *Execd) cmdReadOutStream(out io.Reader) {
 }
 
 func (e *Execd) cmdReadErr(out io.Reader) {
-	scanner := bufio.NewScanner(out)
-	scanner.Buffer(nil, int(e.BufferSize))
+	reader := bufio.NewReaderSize(out, int(e.BufferSize))
 
-	for scanner.Scan() {
-		msg := scanner.Text()
-		switch {
-		case strings.HasPrefix(msg, "E! "):
-			e.Log.Error(msg[3:])
-		case strings.HasPrefix(msg, "W! "):
-			e.Log.Warn(msg[3:])
-		case strings.HasPrefix(msg, "I! "):
-			e.Log.Info(msg[3:])
-		case strings.HasPrefix(msg, "D! "):
-			e.Log.Debug(msg[3:])
-		case strings.HasPrefix(msg, "T! "):
-			e.Log.Trace(msg[3:])
-		default:
-			e.Log.Errorf("stderr: %q", msg)
+	for {
+		line, err := reader.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			e.Log.Errorf("Truncated stderr line longer than buffer_size: %q", line)
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = reader.ReadSlice('\n')
+			}
+		} else if len(line) > 0 {
+			msg := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+			switch {
+			case strings.HasPrefix(msg, "E! "):
+				e.Log.Error(msg[3:])
+			case strings.HasPrefix(msg, "W! "):
+				e.Log.Warn(msg[3:])
+			case strings.HasPrefix(msg, "I! "):
+				e.Log.Info(msg[3:])
+			case strings.HasPrefix(msg, "D! "):
+				e.Log.Debug(msg[3:])
+			case strings.HasPrefix(msg, "T! "):
+				e.Log.Trace(msg[3:])
+			default:
+				e.Log.Errorf("stderr: %q", msg)
+			}
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		e.Log.Errorf("Error reading stderr: %s", err)
-		// Keep draining, or the process blocks on its next write once the pipe is full.
-		if _, err := io.Copy(io.Discard, out); err != nil {
-			e.Log.Errorf("Error draining stderr: %s", err)
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				e.Log.Errorf("Error reading stderr: %s", err)
+			}
+			return
 		}
 	}
 }

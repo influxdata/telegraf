@@ -215,10 +215,14 @@ func TestLongLinesOnStderr(t *testing.T) {
 	tests := []struct {
 		name       string
 		bufferSize config.Size
-		logged     bool
+		expected   string
 	}{
-		{name: "default buffer drains the pipe", bufferSize: config.Size(64 * 1024)},
-		{name: "larger buffer logs the line", bufferSize: config.Size(128 * 1024), logged: true},
+		{
+			name:       "default buffer logs the start of the line",
+			bufferSize: config.Size(64 * 1024),
+			expected:   fmt.Sprintf("Truncated stderr line longer than buffer_size: %q", "I! "+long[:64*1024-3]),
+		},
+		{name: "larger buffer logs the line", bufferSize: config.Size(128 * 1024), expected: long},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -247,19 +251,16 @@ func TestLongLinesOnStderr(t *testing.T) {
 				return acc.NMetrics() >= 1
 			}, 3*time.Second, 100*time.Millisecond)
 
-			logged := func() bool {
+			// The short lines after the long one show that reading went on.
+			short := strings.Repeat("b", 1_000)
+			require.Eventually(t, func() bool {
+				var found, next bool
 				for _, m := range logger.Messages() {
-					if m.Text == long {
-						return true
-					}
+					found = found || m.Text == tt.expected
+					next = next || m.Text == short
 				}
-				return false
-			}
-			if tt.logged {
-				require.Eventually(t, logged, 3*time.Second, 100*time.Millisecond)
-			} else {
-				require.False(t, logged())
-			}
+				return found && next
+			}, 3*time.Second, 100*time.Millisecond)
 		})
 	}
 }
