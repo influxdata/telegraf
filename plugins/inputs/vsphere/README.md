@@ -82,8 +82,6 @@ to use them.
   ]
   # vm_metric_exclude = [] ## Nothing is excluded by default
   # vm_instances = true ## true by default
-  ## Custom VM properties to collect.
-  ## All the properties will be added as fields.
   # vm_property_include = []
 
   ## Hosts
@@ -143,8 +141,6 @@ to use them.
 
   # host_metric_exclude = [] ## Nothing excluded by default
   # host_instances = true ## true by default
-  ## Custom host properties to collect.
-  ## All the properties will be added as fields.
   ## example: host_property_include = ["summary.runtime.powerState", "summary.overallStatus", "summary.runtime.inMaintenanceMode", "summary.runtime.connectionState"]
   # host_property_include = []
 
@@ -154,8 +150,6 @@ to use them.
   # cluster_metric_include = [] ## if omitted or empty, all metrics are collected
   # cluster_metric_exclude = [] ## Nothing excluded by default
   # cluster_instances = false ## false by default
-  ## Custom cluster properties to collect.
-  ## All the properties will be added as fields.
   # cluster_property_include = []
 
   ## Resource Pools
@@ -164,8 +158,6 @@ to use them.
   # resource_pool_metric_include = [] ## if omitted or empty, all metrics are collected
   # resource_pool_metric_exclude = [] ## Nothing excluded by default
   # resource_pool_instances = false ## false by default
-  ## Custom resource_pool properties to collect.
-  ## All the properties will be added as fields.
   # resource_pool_property_include = []
 
   ## Datastores
@@ -174,8 +166,6 @@ to use them.
   # datastore_metric_include = [] ## if omitted or empty, all metrics are collected
   # datastore_metric_exclude = [] ## Nothing excluded by default
   # datastore_instances = false ## false by default
-  ## Custom datastore properties to collect.
-  ## All the properties will be added as fields.
   # datastore_property_include = []
 
   ## Datacenters
@@ -184,8 +174,6 @@ to use them.
   datacenter_metric_include = [] ## if omitted or empty, all metrics are collected
   datacenter_metric_exclude = [ "*" ] ## Datacenters are not collected by default.
   # datacenter_instances = false ## false by default
-  ## Custom cluster properties to collect.
-  ## All the properties will be added as fields.
   # datacenter_property_include = []
 
   ## VSAN
