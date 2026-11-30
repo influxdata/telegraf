@@ -106,6 +106,27 @@ func TestSetIfUsed(t *testing.T) {
 			expected: map[string]any{},
 		},
 		{
+			name:     "NaN int value is skipped",
+			datatype: "int",
+			key:      "temperature_gpu",
+			value:    "NaN C",
+			expected: map[string]any{},
+		},
+		{
+			name:     "infinite int value is skipped",
+			datatype: "int",
+			key:      "temperature_gpu",
+			value:    "-Inf C",
+			expected: map[string]any{},
+		},
+		{
+			name:     "int value outside int64 range is skipped",
+			datatype: "int",
+			key:      "temperature_gpu",
+			value:    "1e30 C",
+			expected: map[string]any{},
+		},
+		{
 			name:     "deprecated value is skipped",
 			datatype: "str",
 			key:      "display_mode",
