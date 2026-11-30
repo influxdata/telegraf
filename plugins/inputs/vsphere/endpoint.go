@@ -266,7 +266,7 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: false,
 			getObjects:       getClusters,
 			parent:           "datacenter",
-			propertyInclude:  make([]string),
+			propertyInclude:  make([]string, 0),
 		},
 	}
 
