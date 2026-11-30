@@ -18,6 +18,8 @@ type Regex struct {
 	TagRename    []converter     `toml:"tag_rename"`
 	FieldRename  []converter     `toml:"field_rename"`
 	MetricRename []converter     `toml:"metric_rename"`
+	TagSwitch    []switcher      `toml:"tag_switch"`
+	FieldSwitch  []switcher      `toml:"field_switch"`
 	Log          telegraf.Logger `toml:"-"`
 }
 
@@ -35,6 +37,17 @@ func (r *Regex) Init() error {
 	for i := range r.Fields {
 		if err := r.Fields[i].setup(convertFields, r.Log); err != nil {
 			return fmt.Errorf("'fields' %w", err)
+		}
+	}
+
+	for i := range r.TagSwitch {
+		if err := r.TagSwitch[i].setup(true); err != nil {
+			return fmt.Errorf("'tag_switch' %d: %w", i+1, err)
+		}
+	}
+	for i := range r.FieldSwitch {
+		if err := r.FieldSwitch[i].setup(false); err != nil {
+			return fmt.Errorf("'field_switch' %d: %w", i+1, err)
 		}
 	}
 
@@ -82,6 +95,14 @@ func (r *Regex) Apply(in ...telegraf.Metric) []telegraf.Metric {
 
 		for _, c := range r.Fields {
 			c.apply(metric)
+		}
+
+		for _, s := range r.TagSwitch {
+			s.apply(metric)
+		}
+
+		for _, s := range r.FieldSwitch {
+			s.apply(metric)
 		}
 
 		for _, c := range r.TagRename {
