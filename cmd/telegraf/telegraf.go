@@ -147,6 +147,12 @@ func (t *Telegraf) reloadLoop() error {
 	for <-reload {
 		reload <- false
 
+		// Listen for signals before loading the configuration, so a signal
+		// that arrives while the configuration is being fetched is not lost.
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
+			syscall.SIGTERM, syscall.SIGINT)
+
 		// Load the new configuration before starting the watchers, so they
 		// start from the revision that is actually running in this round.
 		// Otherwise the remote config watcher takes the previous revision as
@@ -161,9 +167,6 @@ func (t *Telegraf) reloadLoop() error {
 
 		ctx, cancel := context.WithCancel(context.Background())
 
-		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
-			syscall.SIGTERM, syscall.SIGINT)
 		if t.watchConfig != "" {
 			for _, fConfig := range t.configFiles {
 				if isURL(fConfig) {
