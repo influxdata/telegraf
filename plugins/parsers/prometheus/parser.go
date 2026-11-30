@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	dto "github.com/prometheus/client_model/go"
@@ -71,7 +72,7 @@ func (p *Parser) Parse(data []byte) ([]telegraf.Metric, error) {
 		if !bytes.HasSuffix(data, []byte("\n")) {
 			// Cap the capacity so append copies instead of writing into
 			// the caller's buffer past the end of the data
-			data = append(data[:len(data):len(data)], '\n')
+			data = append(slices.Clip(data), '\n')
 		}
 	}
 	buf := bytes.NewBuffer(data)
