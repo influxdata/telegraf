@@ -93,10 +93,10 @@ type BufferStats struct {
 const (
 	// DropOldest makes a full buffer discard its oldest metrics to make room
 	// for new ones. This is the default.
-	DropOldest = "drop_oldest"
+	DropOldest = "oldest"
 	// DropNewest makes a full buffer discard new metrics and keep the ones
 	// that are already buffered.
-	DropNewest = "drop_newest"
+	DropNewest = "newest"
 )
 
 // CheckDropStrategy verifies that the given drop strategy is valid.
@@ -112,6 +112,10 @@ func CheckDropStrategy(strategy string) error {
 //
 //nolint:revive //will move to structs later
 func NewBuffer(name, id, alias string, capacity int, strategy, dropStrategy, path string, diskSync bool) (Buffer, error) {
+	if err := CheckDropStrategy(dropStrategy); err != nil {
+		return nil, err
+	}
+
 	tags := map[string]string{
 		"_id":    id,
 		"output": name,
@@ -127,13 +131,7 @@ func NewBuffer(name, id, alias string, capacity int, strategy, dropStrategy, pat
 		if err != nil {
 			return nil, err
 		}
-		switch dropStrategy {
-		case "", DropOldest:
-		case DropNewest:
-			buf.dropNewest = true
-		default:
-			return nil, fmt.Errorf("invalid buffer drop strategy %q", dropStrategy)
-		}
+		buf.dropNewest = dropStrategy == DropNewest
 		return buf, nil
 	case "disk_write_through":
 		return NewDiskBuffer(id, path, bs, diskSync)

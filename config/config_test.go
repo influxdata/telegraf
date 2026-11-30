@@ -1932,12 +1932,12 @@ func init() {
 	})
 }
 
-func TestConfig_BufferDropStrategy(t *testing.T) {
+func TestConfig_BufferStrategyDrop(t *testing.T) {
 	c := config.NewConfig()
-	require.NoError(t, c.LoadConfig("testdata/buffer_drop_strategy.toml"))
+	require.NoError(t, c.LoadConfig("testdata/buffer_strategy_drop.toml"))
 	require.Len(t, c.Outputs, 1)
-	require.Equal(t, "drop_newest", c.Outputs[0].Config.BufferDropStrategy)
+	require.Equal(t, "newest", c.Outputs[0].Config.BufferStrategyDrop)
 
 	c = config.NewConfig()
-	require.ErrorContains(t, c.LoadConfig("testdata/buffer_drop_strategy_invalid.toml"), `invalid buffer drop strategy "unknown"`)
+	require.ErrorContains(t, c.LoadConfig("testdata/buffer_strategy_drop_invalid.toml"), `invalid buffer drop strategy "unknown"`)
 }

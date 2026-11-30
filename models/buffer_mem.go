@@ -137,11 +137,14 @@ func (b *MemoryBuffer) length() int {
 
 func (b *MemoryBuffer) addMetric(m telegraf.Metric) int {
 	dropped := 0
-	// Check if Buffer is full
-	if b.dropNewest && b.size+b.batchSize >= b.cap {
-		// Keep the buffered metrics and drop the incoming one
-		b.metricDropped(m)
-		return 1
+	// Check if the buffer is full. The logical length includes an in-flight
+	// batch so incoming metrics cannot displace a kept batch on a failed write.
+	if b.length() == b.cap {
+		if b.dropNewest {
+			// Keep the buffered metrics and drop the incoming one
+			b.metricDropped(m)
+			return 1
+		}
 	}
 	if b.size == b.cap {
 		b.metricDropped(b.buf[b.last])
