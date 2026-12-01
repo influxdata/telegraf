@@ -323,7 +323,8 @@ func TestConnectServiceAddress(t *testing.T) {
 		{name: "grpc host and port", address: "localhost:4317", client: &gRPCClient{}},
 		{name: "grpc dns target", address: "dns:///localhost:4317", client: &gRPCClient{}},
 		{name: "http uppercase scheme", address: "HTTPS://localhost:4318/v1/metrics", client: &httpClient{}},
-		{name: "unknown scheme", address: "grpc://localhost:4317/otel", expected: `invalid scheme "grpc"`},
+		{name: "grpc scheme", address: "GRPC://localhost:4317", client: &gRPCClient{}},
+		{name: "unknown scheme", address: "otlp://localhost:4317", expected: `invalid scheme "otlp"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

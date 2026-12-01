@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -112,26 +113,30 @@ func (o *OpenTelemetry) Connect() error {
 	}
 	o.metricsConverter = metricsConverter
 
-	// Without a scheme the address is a gRPC host:port. Reject schemes gRPC
-	// cannot resolve, it would otherwise append a port and fail on every write.
-	protocol := "grpc"
-	if scheme, _, found := strings.Cut(o.ServiceAddress, "://"); found {
-		scheme = strings.ToLower(scheme)
-		switch {
-		case scheme == "http" || scheme == "https":
-			protocol = "http"
-		case resolver.Get(scheme) == nil:
-			return fmt.Errorf("invalid scheme %q in service address, use host:port for gRPC or an http(s) URL", scheme)
-		}
+	// An address without a scheme is a gRPC host:port
+	address := o.ServiceAddress
+	if !strings.Contains(address, "://") {
+		address = "grpc://" + address
 	}
-	switch protocol {
-	case "", "grpc":
+	u, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("parsing service address failed: %w", err)
+	}
+	switch u.Scheme {
+	case "grpc":
 		o.otlpMetricClient = &gRPCClient{}
-	case "http":
+		address = u.Host
+	case "http", "https":
 		o.otlpMetricClient = &httpClient{}
+	default:
+		// Keep gRPC resolver targets such as dns:/// or unix:// working
+		if resolver.Get(u.Scheme) == nil {
+			return fmt.Errorf("invalid scheme %q in service address", u.Scheme)
+		}
+		o.otlpMetricClient = &gRPCClient{}
 	}
 	clientCfg := &clientConfig{
-		ServiceAddress:  o.ServiceAddress,
+		ServiceAddress:  address,
 		TLSConfig:       &o.ClientConfig,
 		Compression:     o.Compression,
 		CoralogixConfig: o.Coralogix,
