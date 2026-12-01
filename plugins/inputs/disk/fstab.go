@@ -61,7 +61,7 @@ func normalizeMountPath(p string) string {
 }
 
 func readFstabFile(fstabPath string) ([]fstabEntry, error) {
-	f, err := os.Open(fstabPath) //nolint:gosec // Path is configured by administrator or defaults to /etc/fstab
+	f, err := os.Open(fstabPath)
 	if err != nil {
 		return nil, err
 	}

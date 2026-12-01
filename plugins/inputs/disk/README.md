@@ -77,7 +77,8 @@ docker run -v /:/hostfs:ro -e HOST_MOUNT_PREFIX=/hostfs -e HOST_PROC=/hostfs/pro
     - inodes_total (integer, files)
     - inodes_used (integer, files)
     - inodes_used_percent (float, percent)
-    - mount_status (string, `"mounted"` or `"unmounted"`, when `report_mount_status` is enabled)
+    - mount_status (string, `"mounted"` or `"unmounted"`, when
+      `report_mount_status` is enabled)
 
 ## Troubleshooting
 
