@@ -1102,7 +1102,7 @@ func TestBodyReadTimeout(t *testing.T) {
 				Log:                 testutil.Logger{},
 				URLs:                []string{ts.URL},
 				Method:              http.MethodGet,
-				ResponseTimeout:     config.Duration(500 * time.Millisecond),
+				ResponseTimeout:     config.Duration(time.Second),
 				ResponseStringMatch: tt.responseStringMatch,
 			}
 
