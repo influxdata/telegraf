@@ -83,6 +83,11 @@
   without `sum` and `count` fields is now dropped with an error. Metrics
   already typed as histogram are not affected. Please check dashboards and
   alerts using the per-field series.
+- PR [#20314](https://github.com/influxdata/telegraf/pull/20314) changes how
+  Telegraf finds its configuration files. The default locations are now only
+  used if neither `--config` nor `--config-directory` is given. The previous
+  fallback to these locations if the given configuration directories contained
+  no `*.conf` files is removed and Telegraf will now fail with an error.
 
 ## v1.40.4 [2026-11-23]
 
