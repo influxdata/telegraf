@@ -1,6 +1,7 @@
 package common
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -33,11 +34,12 @@ func SetIfUsed(t string, m map[string]any, k, v string) {
 		n := number(v)
 		if i, err := strconv.ParseInt(n, 10, 64); err == nil {
 			m[k] = i
-		} else if f, err := strconv.ParseFloat(n, 64); err == nil {
+		} else if f, err := strconv.ParseFloat(n, 64); err == nil && f >= math.MinInt64 && f < math.MaxInt64 {
 			// Newer nvidia-smi reports some integer fields with a decimal
 			// (e.g. a temperature of "30.72 C"). Keep the field as an int
 			// so its type stays stable for downstream stores, rather than
-			// dropping it when the integer parse fails.
+			// dropping it when the integer parse fails. NaN, infinities and
+			// values outside the int64 range have no integer to keep.
 			m[k] = int64(f)
 		}
 	case "str":
