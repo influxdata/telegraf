@@ -220,7 +220,7 @@ func TestLongLinesOnStderr(t *testing.T) {
 		{
 			name:       "default buffer logs the start of the line",
 			bufferSize: config.Size(64 * 1024),
-			expected:   fmt.Sprintf("Truncated stderr line longer than buffer_size: %q", "I! "+long[:64*1024-3]),
+			expected:   long[:64*1024-3] + " [...]",
 		},
 		{name: "larger buffer logs the line", bufferSize: config.Size(128 * 1024), expected: long},
 	}

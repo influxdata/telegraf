@@ -166,35 +166,44 @@ func (e *Execd) cmdReadOutStream(out io.Reader) {
 func (e *Execd) cmdReadErr(out io.Reader) {
 	reader := bufio.NewReaderSize(out, int(e.BufferSize))
 
+	var skip bool
 	for {
-		line, err := reader.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			e.Log.Errorf("Truncated stderr line longer than buffer_size: %q", line)
-			for errors.Is(err, bufio.ErrBufferFull) {
-				_, err = reader.ReadSlice('\n')
-			}
-		} else if len(line) > 0 {
-			msg := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
-			switch {
-			case strings.HasPrefix(msg, "E! "):
-				e.Log.Error(msg[3:])
-			case strings.HasPrefix(msg, "W! "):
-				e.Log.Warn(msg[3:])
-			case strings.HasPrefix(msg, "I! "):
-				e.Log.Info(msg[3:])
-			case strings.HasPrefix(msg, "D! "):
-				e.Log.Debug(msg[3:])
-			case strings.HasPrefix(msg, "T! "):
-				e.Log.Trace(msg[3:])
-			default:
-				e.Log.Errorf("stderr: %q", msg)
-			}
-		}
+		line, prefix, err := reader.ReadLine()
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				e.Log.Errorf("Error reading stderr: %s", err)
 			}
 			return
+		}
+
+		// The last read filled the buffer without a newline and was too long
+		// so we should skip processing the current read as it is the remainder
+		// of the last output
+		if skip || len(line) == 0 {
+			skip = prefix
+			continue
+		}
+		skip = prefix
+
+		// Cleanup the message suffix and append a truncation suffix
+		// if the message was truncated
+		msg := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+		if prefix {
+			msg += " [...]"
+		}
+		switch {
+		case strings.HasPrefix(msg, "E! "):
+			e.Log.Error(msg[3:])
+		case strings.HasPrefix(msg, "W! "):
+			e.Log.Warn(msg[3:])
+		case strings.HasPrefix(msg, "I! "):
+			e.Log.Info(msg[3:])
+		case strings.HasPrefix(msg, "D! "):
+			e.Log.Debug(msg[3:])
+		case strings.HasPrefix(msg, "T! "):
+			e.Log.Trace(msg[3:])
+		default:
+			e.Log.Errorf("stderr: %q", msg)
 		}
 	}
 }
