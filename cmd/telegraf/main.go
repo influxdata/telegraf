@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,9 @@ import (
 	_ "github.com/influxdata/telegraf/plugins/serializers/all"
 )
 
+//go:embed agent.conf
+var agentConfig string
+
 type TelegrafConfig interface {
 	CollectDeprecationInfos([]string, []string, []string, []string) map[string][]config.PluginDeprecationInfo
 	PrintDeprecationList([]config.PluginDeprecationInfo)
@@ -37,6 +41,8 @@ type TelegrafConfig interface {
 // runApp defines all the subcommands and flags for Telegraf
 // this abstraction is used for testing, so outputBuffer and args can be changed
 func runApp(args []string, outputBuffer io.Writer, pprof Server, c TelegrafConfig, m App) error {
+	configCreate := commands.ConfigCreateAction(agentConfig)
+
 	// This function is used when Telegraf is run with only flags
 	action := func(cCtx *cli.Context) error {
 		// We do not expect any arguments this is likely a misspelling of
@@ -111,7 +117,7 @@ func runApp(args []string, outputBuffer io.Writer, pprof Server, c TelegrafConfi
 			return nil
 		// DEPRECATED
 		case cCtx.Bool("sample-config"):
-			return commands.ConfigCreateAction(cCtx)
+			return configCreate(cCtx)
 		}
 
 		if cCtx.String("pprof-addr") != "" {
@@ -174,7 +180,7 @@ func runApp(args []string, outputBuffer io.Writer, pprof Server, c TelegrafConfi
 		Usage:    "The plugin-driven server agent for collecting & reporting metrics.",
 		Writer:   outputBuffer,
 		Flags:    commands.RootFlags(runtime.GOOS),
-		Commands: commands.Subcommands(runtime.GOOS, m),
+		Commands: commands.Subcommands(runtime.GOOS, m, configCreate),
 		Action:   action,
 	}
 

@@ -17,11 +17,13 @@ import (
 	"github.com/influxdata/telegraf/migrations"
 )
 
-// ConfigCreateAction prints a sample configuration with the selected filters.
-// The main package also calls it for the deprecated --sample-config flag.
-func ConfigCreateAction(ctx *cli.Context) error {
-	printSampleConfig(ctx.App.Writer, ProcessFilterFlags(ctx))
-	return nil
+// ConfigCreateAction returns the sample configuration action used by config create
+// and the main package's deprecated --sample-config flag.
+func ConfigCreateAction(agentConfig string) cli.ActionFunc {
+	return func(ctx *cli.Context) error {
+		printSampleConfig(ctx.App.Writer, ProcessFilterFlags(ctx), agentConfig)
+		return nil
+	}
 }
 
 func getSubcommands(goos string, actions commandActions) []*cli.Command {

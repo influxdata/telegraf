@@ -1,7 +1,6 @@
 package commands
 
 import (
-	_ "embed"
 	"fmt"
 	"io"
 	"slices"
@@ -52,11 +51,6 @@ var globalTagsConfig = `
   # user = "$USER"
 
 `
-
-// agentConfig is embedded alongside the sample config printer for telegraf config create.
-//
-//go:embed agent.conf
-var agentConfig string
 
 var secretstoreHeader = `
 ###############################################################################
@@ -123,7 +117,7 @@ func PrintOutputConfig(name string, outputBuffer io.Writer) error {
 }
 
 // printSampleConfig prints the sample config
-func printSampleConfig(outputBuffer io.Writer, filters Filters) {
+func printSampleConfig(outputBuffer io.Writer, filters Filters, agentConfig string) {
 	sectionFilters := filters.Section
 	inputFilters := filters.Input
 	outputFilters := filters.Output
@@ -137,7 +131,7 @@ func printSampleConfig(outputBuffer io.Writer, filters Filters) {
 	if len(sectionFilters) == 0 {
 		sectionFilters = sectionDefaults
 	}
-	printFilteredGlobalSections(sectionFilters, outputBuffer)
+	printFilteredGlobalSections(sectionFilters, outputBuffer, agentConfig)
 
 	// print secretstore plugins
 	if slices.Contains(sectionFilters, "secretstores") {
@@ -365,7 +359,7 @@ func printFilteredSecretstores(secretstoreFilters []string, commented bool, outp
 	}
 }
 
-func printFilteredGlobalSections(sectionFilters []string, outputBuffer io.Writer) {
+func printFilteredGlobalSections(sectionFilters []string, outputBuffer io.Writer, agentConfig string) {
 	if slices.Contains(sectionFilters, "global_tags") {
 		outputBuffer.Write([]byte(globalTagsConfig))
 	}
