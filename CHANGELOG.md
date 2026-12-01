@@ -83,15 +83,21 @@
   without `sum` and `count` fields is now dropped with an error. Metrics
   already typed as histogram are not affected. Please check dashboards and
   alerts using the per-field series.
-- PR [#20271](https://github.com/influxdata/telegraf/pull/20271) removed the
-  default configuration locations from the systemd and Windows service
-  parameters to allow fully custom locations. If you are only using the default
-  locations with the Telegraf systemd service or if you are using the Windows
-  service, you don't have to change anything.However, if you are adding custom
-  configuration sources for systemd via the `/etc/defaults/telegraf` file and
-  need to use the default configuration locations, you have to manually add
-  `-config /etc/telegraf/telegraf.conf` and `-config-directory /etc/telegraf/telegraf.d`
-  to your `/etc/defaults/telegraf` file.
+- PR [#20271](https://github.com/influxdata/telegraf/pull/20271) removes the
+  default configuration locations from the systemd, SysV init and Windows
+  service parameters to allow fully custom configuration locations. As a
+  result, `TELEGRAF_CONFIG_PATH` now takes effect and overrides the default
+  locations if no configuration is specified explicitly.
+  Systemd and SysV init users passing `-config` or `-config-directory` via
+  `TELEGRAF_OPTS` in `/etc/default/telegraf` must add
+  `-config /etc/telegraf/telegraf.conf` and
+  `-config-directory /etc/telegraf/telegraf.d` if those files should still be
+  loaded.
+  Windows services installed with `telegraf service install` without explicit
+  configuration options now use the default locations, which additionally
+  include `C:\Program Files\Telegraf\telegraf.d`. Specify your configuration(s)
+  explicitly during installation to restore the previous behavior. Existing
+  service installations are not affected.
 
 ## v1.40.4 [2026-11-23]
 
