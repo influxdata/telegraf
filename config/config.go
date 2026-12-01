@@ -309,9 +309,9 @@ type AgentConfig struct {
 	// Supported types currently are "memory" and "disk_write_through" (alias: "disk").
 	BufferStrategy string `toml:"buffer_strategy"`
 
-	// BufferStrategyDrop selects which metrics a full memory buffer drops.
-	// Supported values are "oldest" (default) and "newest".
-	BufferStrategyDrop string `toml:"buffer_strategy_drop"`
+	// BufferStrategyKeep selects which metrics a full memory buffer keeps.
+	// Supported values are "newest" (default) and "oldest".
+	BufferStrategyKeep string `toml:"buffer_strategy_keep"`
 
 	// BufferDirectory is the directory to store buffer files for serialized
 	// to disk metrics when using the "disk_write_through" buffer strategy.
@@ -1783,7 +1783,7 @@ func (c *Config) buildOutput(name, source string, tbl *ast.Table) (*models.Outpu
 		Source:             source,
 		Filter:             filter,
 		BufferStrategy:     bufferStrategy,
-		BufferStrategyDrop: c.Agent.BufferStrategyDrop,
+		BufferStrategyKeep: c.Agent.BufferStrategyKeep,
 		BufferDirectory:    c.Agent.BufferDirectory,
 		BufferDiskSync:     bufferDiskSync,
 	}
@@ -1808,7 +1808,7 @@ func (c *Config) buildOutput(name, source string, tbl *ast.Table) (*models.Outpu
 	if err := models.CheckBufferSettings(oc.BufferStrategy); err != nil {
 		return nil, err
 	}
-	if err := models.CheckDropStrategy(oc.BufferStrategyDrop); err != nil {
+	if err := models.CheckKeepStrategy(oc.BufferStrategyKeep); err != nil {
 		return nil, err
 	}
 	if c.TestMode {
@@ -1826,7 +1826,7 @@ func (c *Config) missingTomlField(_ reflect.Type, key string) error {
 	switch key {
 	// General options to ignore
 	case "alias", "always_include_local_tags",
-		"buffer_strategy", "buffer_strategy_drop", "buffer_directory", "buffer_disk_sync",
+		"buffer_strategy", "buffer_strategy_keep", "buffer_directory", "buffer_disk_sync",
 		"collection_jitter", "collection_offset",
 		"data_format", "delay", "drop", "drop_original",
 		"fielddrop", "fieldexclude", "fieldinclude", "fieldpass", "flush_interval", "flush_jitter",

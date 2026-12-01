@@ -91,28 +91,28 @@ type BufferStats struct {
 }
 
 const (
-	// DropOldest makes a full buffer discard its oldest metrics to make room
+	// KeepNewest makes a full buffer discard its oldest metrics to make room
 	// for new ones. This is the default.
-	DropOldest = "oldest"
-	// DropNewest makes a full buffer discard new metrics and keep the ones
+	KeepNewest = "newest"
+	// KeepOldest makes a full buffer discard new metrics and keep the ones
 	// that are already buffered.
-	DropNewest = "newest"
+	KeepOldest = "oldest"
 )
 
-// CheckDropStrategy verifies that the given drop strategy is valid.
-func CheckDropStrategy(strategy string) error {
+// CheckKeepStrategy verifies that the given keep strategy is valid.
+func CheckKeepStrategy(strategy string) error {
 	switch strategy {
-	case "", DropOldest, DropNewest:
+	case "", KeepNewest, KeepOldest:
 		return nil
 	}
-	return fmt.Errorf("invalid buffer drop strategy %q", strategy)
+	return fmt.Errorf("invalid buffer keep strategy %q", strategy)
 }
 
 // NewBuffer returns a new empty Buffer with the given capacity.
 //
 //nolint:revive //will move to structs later
-func NewBuffer(name, id, alias string, capacity int, strategy, dropStrategy, path string, diskSync bool) (Buffer, error) {
-	if err := CheckDropStrategy(dropStrategy); err != nil {
+func NewBuffer(name, id, alias string, capacity int, strategy, keepStrategy, path string, diskSync bool) (Buffer, error) {
+	if err := CheckKeepStrategy(keepStrategy); err != nil {
 		return nil, err
 	}
 
@@ -131,7 +131,7 @@ func NewBuffer(name, id, alias string, capacity int, strategy, dropStrategy, pat
 		if err != nil {
 			return nil, err
 		}
-		buf.dropNewest = dropStrategy == DropNewest
+		buf.keepOldest = keepStrategy == KeepOldest
 		return buf, nil
 	case "disk_write_through":
 		return NewDiskBuffer(id, path, bs, diskSync)

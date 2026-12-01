@@ -74,19 +74,19 @@ func BenchmarkMemoryBufferAddMetrics(b *testing.B) {
 	}
 }
 
-func TestCheckDropStrategy(t *testing.T) {
-	require.Equal(t, "oldest", DropOldest)
-	require.Equal(t, "newest", DropNewest)
-	for _, strategy := range []string{"", DropOldest, DropNewest} {
-		require.NoError(t, CheckDropStrategy(strategy))
+func TestCheckKeepStrategy(t *testing.T) {
+	require.Equal(t, "newest", KeepNewest)
+	require.Equal(t, "oldest", KeepOldest)
+	for _, strategy := range []string{"", KeepNewest, KeepOldest} {
+		require.NoError(t, CheckKeepStrategy(strategy))
 	}
-	require.ErrorContains(t, CheckDropStrategy("unknown"), `invalid buffer drop strategy "unknown"`)
+	require.ErrorContains(t, CheckKeepStrategy("unknown"), `invalid buffer keep strategy "unknown"`)
 
 	_, err := NewBuffer("test", "123", "", 5, "memory", "unknown", "", true)
-	require.ErrorContains(t, err, `invalid buffer drop strategy "unknown"`)
+	require.ErrorContains(t, err, `invalid buffer keep strategy "unknown"`)
 }
 
-func TestMemoryBufferDropStrategy(t *testing.T) {
+func TestMemoryBufferKeepStrategy(t *testing.T) {
 	newMetric := func(v int) *mockMetric {
 		return &mockMetric{
 			Metric: metric.New("cpu", map[string]string{}, map[string]any{"value": v}, time.Unix(int64(v), 0)),
@@ -106,9 +106,9 @@ func TestMemoryBufferDropStrategy(t *testing.T) {
 		strategy string
 		expected []int
 	}{
-		{name: "default drops oldest", expected: []int{3, 4, 5}},
-		{name: "oldest drops oldest", strategy: DropOldest, expected: []int{3, 4, 5}},
-		{name: "newest drops newest", strategy: DropNewest, expected: []int{1, 2, 3}},
+		{name: "default keeps newest", expected: []int{3, 4, 5}},
+		{name: "newest keeps newest", strategy: KeepNewest, expected: []int{3, 4, 5}},
+		{name: "oldest keeps oldest", strategy: KeepOldest, expected: []int{1, 2, 3}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,8 +136,8 @@ func TestMemoryBufferDropStrategy(t *testing.T) {
 	}
 }
 
-func TestMemoryBufferDropNewestReturnsDroppedCount(t *testing.T) {
-	buf, err := NewBuffer("test", "123", "", 2, "memory", DropNewest, "", true)
+func TestMemoryBufferKeepOldestReturnsDroppedCount(t *testing.T) {
+	buf, err := NewBuffer("test", "123", "", 2, "memory", KeepOldest, "", true)
 	require.NoError(t, err)
 	defer buf.Close()
 
@@ -147,7 +147,7 @@ func TestMemoryBufferDropNewestReturnsDroppedCount(t *testing.T) {
 	require.Equal(t, 2, buf.Len())
 }
 
-func TestMemoryBufferDropStrategyWithOpenTransaction(t *testing.T) {
+func TestMemoryBufferKeepStrategyWithOpenTransaction(t *testing.T) {
 	newMetric := func(v int) telegraf.Metric {
 		return metric.New("cpu", map[string]string{}, map[string]any{"value": v}, time.Unix(int64(v), 0))
 	}
@@ -161,8 +161,8 @@ func TestMemoryBufferDropStrategyWithOpenTransaction(t *testing.T) {
 	}
 
 	// Capacity three, metrics 1..5 added around a failed write of the first
-	// batch. With "oldest" the incoming metrics displace the kept batch, while
-	// with "newest" the batch is in flight and still counts against capacity,
+	// batch. With "newest" the incoming metrics displace the kept batch, while
+	// with "oldest" the batch is in flight and still counts against capacity,
 	// so the incoming metrics must be dropped and the batch kept.
 	tests := []struct {
 		name     string
@@ -171,13 +171,13 @@ func TestMemoryBufferDropStrategyWithOpenTransaction(t *testing.T) {
 		expected []int
 	}{
 		{
-			name:     "oldest displaces the kept batch",
-			strategy: DropOldest,
+			name:     "newest displaces the kept batch",
+			strategy: KeepNewest,
 			expected: []int{1, 4, 5},
 		},
 		{
-			name:     "newest keeps the in-flight batch",
-			strategy: DropNewest,
+			name:     "oldest keeps the in-flight batch",
+			strategy: KeepOldest,
 			dropped:  2,
 			expected: []int{1, 2, 3},
 		},

@@ -270,7 +270,7 @@ The agent table configures Telegraf and the defaults used across all plugins.
   allows for longer periods of output downtime without dropping metrics at the
   cost of higher maximum memory usage. By default, the oldest metrics are
   overwritten in favor of new ones when the buffer fills up, see
-  `buffer_strategy_drop` to change this.
+  `buffer_strategy_keep` to change this.
 
 - **collection_jitter**:
   Collection jitter is used to jitter the collection by a random [interval][].
@@ -385,10 +385,10 @@ The agent table configures Telegraf and the defaults used across all plugins.
   `persistent_session = true` and a fixed `client_id`, otherwise those metrics
   are lost.
 
-- **buffer_strategy_drop**:
-  Controls which metrics a full `memory` buffer drops. With `oldest`, the
+- **buffer_strategy_keep**:
+  Controls which metrics a full `memory` buffer keeps. With `newest`, the
   default and original behavior, the oldest buffered metrics are overwritten by
-  new ones. With `newest` the buffered metrics are kept and new metrics are
+  new ones. With `oldest` the buffered metrics are kept and new metrics are
   dropped until space is available again. This has no effect for the `disk`
   buffer. This is only supported at the agent level.
 

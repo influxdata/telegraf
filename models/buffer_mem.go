@@ -17,9 +17,9 @@ type MemoryBuffer struct {
 	size  int // number of metrics currently in the buffer
 	cap   int // the capacity of the buffer
 
-	// dropNewest makes a full buffer drop incoming metrics instead of
+	// keepOldest makes a full buffer drop incoming metrics instead of
 	// overwriting the oldest buffered ones.
-	dropNewest bool
+	keepOldest bool
 
 	batchFirst int // index of the first metric in the batch
 	batchSize  int // number of metrics currently in the batch
@@ -137,14 +137,15 @@ func (b *MemoryBuffer) length() int {
 
 func (b *MemoryBuffer) addMetric(m telegraf.Metric) int {
 	dropped := 0
-	// Check if the buffer is full. The logical length includes an in-flight
-	// batch so incoming metrics cannot displace a kept batch on a failed write.
-	if b.length() == b.cap {
-		if b.dropNewest {
-			// Keep the buffered metrics and drop the incoming one
-			b.metricDropped(m)
-			return 1
-		}
+	// Check if the buffer is full. When keeping the oldest metrics, the
+	// metrics of an in-flight batch have to be counted as well. They are
+	// removed from the buffer while being written but are restored on a
+	// failed write. Without counting them, new metrics would take the freed
+	// slots and the kept (oldest) batch would be dropped on restore.
+	if b.keepOldest && b.size+b.batchSize >= b.cap {
+		// Keep the buffered metrics and drop the incoming one
+		b.metricDropped(m)
+		return 1
 	}
 	if b.size == b.cap {
 		b.metricDropped(b.buf[b.last])

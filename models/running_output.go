@@ -42,7 +42,7 @@ type OutputConfig struct {
 	NameSuffix   string
 
 	BufferStrategy     string
-	BufferStrategyDrop string
+	BufferStrategyKeep string
 	BufferDirectory    string
 	BufferDiskSync     bool
 
@@ -112,7 +112,7 @@ func NewRunningOutput(output telegraf.Output, config *OutputConfig, batchSize, b
 
 	b, err := NewBuffer(
 		config.Name, config.ID, config.Alias, bufferLimit,
-		config.BufferStrategy, config.BufferStrategyDrop, config.BufferDirectory, config.BufferDiskSync,
+		config.BufferStrategy, config.BufferStrategyKeep, config.BufferDirectory, config.BufferDiskSync,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("creating buffer failed: %w", err)
