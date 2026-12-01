@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -32,7 +33,11 @@ import (
 	"github.com/influxdata/telegraf/plugins/secretstores"
 )
 
-var stop chan struct{}
+var (
+	stop                      chan struct{}
+	defaultConfigFileLocation = "/etc/telegraf/telegraf.conf"
+	defaultConfigDirLocation  = "/etc/telegraf/telegraf.d"
+)
 
 type GlobalFlags struct {
 	config                  []string
@@ -427,7 +432,7 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 
 	defaults := len(t.config) == 0 && len(t.configDir) == 0
 	if defaults {
-		f, d, r := config.GetDefaultConfigPath()
+		f, d, r := getDefaultConfigPath()
 		if f != "" {
 			if _, err := os.Stat(f); err == nil {
 				configurations = append(configurations, f)
@@ -599,6 +604,40 @@ func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {
 	}
 
 	return ag.Run(ctx)
+}
+
+// GetDefaultConfigPath will try to find a default config file at these
+// locations (in order):
+//  1. $TELEGRAF_CONFIG_PATH
+//  2. $HOME/.telegraf/telegraf.conf
+//  3. /etc/telegraf/telegraf.conf and /etc/telegraf/telegraf.d
+func getDefaultConfigPath() (file, directory, remote string) {
+	envfile := os.Getenv("TELEGRAF_CONFIG_PATH")
+	homefile := os.ExpandEnv("${HOME}/.telegraf/telegraf.conf")
+	etcfile := defaultConfigFileLocation
+	etcfolder := defaultConfigDirLocation
+
+	if runtime.GOOS == "windows" {
+		programFiles := os.Getenv("ProgramFiles")
+		if programFiles == "" { // Should never happen
+			programFiles = `C:\Program Files`
+		}
+		etcfile = programFiles + `\Telegraf\telegraf.conf`
+		etcfolder = programFiles + `\Telegraf\telegraf.d\`
+	}
+
+	for _, path := range []string{envfile, homefile} {
+		if isURL(path) {
+			return "", "", path
+		}
+		if _, err := os.Stat(path); err == nil {
+			return path, "", ""
+		}
+	}
+
+	// At this point we should return the default locations for configs being
+	// under /etc/telegraf and `C:\Program Files\Telegraf`, respectively.
+	return etcfile, etcfolder, ""
 }
 
 // isURL checks if string is valid url
