@@ -115,12 +115,14 @@ func (o *OpenTelemetry) Init() error {
 		if u.Path != "" && u.Path != "/" {
 			return errors.New("paths are not supported for gRPC")
 		}
-	case "https":
-		if o.TLSCert == "" || o.TLSKey == "" {
-			return errors.New("missing TLS settings for https")
+	case "http", "https":
+		if u.Scheme == "http" && (o.TLSCert != "" || o.TLSKey != "") {
+			return errors.New("found TLS settings for 'http', use 'https' in service address instead")
 		}
-		fallthrough
-	case "http":
+		if u.Scheme == "https" && (o.TLSCert == "" || o.TLSKey == "") {
+			return errors.New("missing TLS settings for 'https', use 'http' in service address instead")
+		}
+
 		if port == "" {
 			port = "4318"
 		}
@@ -187,11 +189,6 @@ func (o *OpenTelemetry) Start(acc telegraf.Accumulator) error {
 		o.startGRPCService(acc, tlsConfig)
 	case "http", "https":
 		o.startHTTPService(acc, tlsConfig)
-	default:
-		if err := o.listener.Close(); err != nil {
-			o.Log.Errorf("Closing listener failed: %v", err)
-		}
-		return fmt.Errorf("unsupported scheme %q for service address", o.endpoint.Scheme)
 	}
 
 	return nil
