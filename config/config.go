@@ -494,11 +494,12 @@ func WalkDirectory(path string) ([]string, error) {
 	return files, filepath.Walk(path, walkfn)
 }
 
-// GetDefaultConfigPath will try to find a default config file at these locations (in order):
+// GetDefaultConfigPath will try to find a default config file at these
+// locations (in order):
 //  1. $TELEGRAF_CONFIG_PATH
 //  2. $HOME/.telegraf/telegraf.conf
-//  3. /etc/telegraf/telegraf.conf and /etc/telegraf/telegraf.d/*.conf
-func GetDefaultConfigPath() ([]string, error) {
+//  3. /etc/telegraf/telegraf.conf and /etc/telegraf/telegraf.d
+func GetDefaultConfigPath() (file, directory, remote string) {
 	envfile := os.Getenv("TELEGRAF_CONFIG_PATH")
 	homefile := os.ExpandEnv("${HOME}/.telegraf/telegraf.conf")
 	etcfile := "/etc/telegraf/telegraf.conf"
@@ -515,33 +516,16 @@ func GetDefaultConfigPath() ([]string, error) {
 
 	for _, path := range []string{envfile, homefile} {
 		if isURL(path) {
-			return []string{path}, nil
+			return "", "", path
 		}
 		if _, err := os.Stat(path); err == nil {
-			return []string{path}, nil
+			return path, "", ""
 		}
 	}
 
-	// At this point we need to check if the files under /etc/telegraf are
-	// populated and return them all.
-	confFiles := make([]string, 0)
-	if _, err := os.Stat(etcfile); err == nil {
-		confFiles = append(confFiles, etcfile)
-	}
-	if _, err := os.Stat(etcfolder); err == nil {
-		files, err := WalkDirectory(etcfolder)
-		if err != nil {
-			log.Printf("W! unable walk %q: %s", etcfolder, err)
-		}
-		confFiles = append(confFiles, files...)
-	}
-	if len(confFiles) > 0 {
-		return confFiles, nil
-	}
-
-	// if we got here, we didn't find a file in a default location
-	return nil, fmt.Errorf("no config file specified, and could not find one"+
-		" in $TELEGRAF_CONFIG_PATH, %s, %s, or %s/*.conf", homefile, etcfile, etcfolder)
+	// At this point we should return the default locations for configs being
+	// under /etc/telegraf and `C:\Program Files\Telegraf`, respectively.
+	return etcfile, etcfolder, ""
 }
 
 // isURL checks if string is valid url

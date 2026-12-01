@@ -70,8 +70,9 @@ func TestGetConfigFiles(t *testing.T) {
 		filepath.Join(root, "telegraf.d", "inputs.conf"),
 		filepath.Join(root, "telegraf.d", "outputs.conf"),
 	}
-	require.NoError(t, agent.getConfigFiles())
-	require.ElementsMatch(t, expected, agent.configFiles)
+	actual, err := agent.getConfigFiles()
+	require.NoError(t, err)
+	require.ElementsMatch(t, expected, actual)
 }
 
 func TestLoadConfigurationsPermissions(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -190,8 +191,11 @@ func (t *Telegraf) reloadLoop() error {
 					// May need to update the list of known config files
 					// if a delete or create occurred. That way on the reload
 					// we ensure we watch the correct files.
-					if err := t.getConfigFiles(); err != nil {
+					configurations, err := t.getConfigFiles()
+					if err != nil {
 						log.Println("E! Error loading config files: ", err)
+					} else {
+						t.configFiles = configurations
 					}
 					<-reload
 					reload <- true
@@ -404,38 +408,63 @@ func (t *Telegraf) loadConfiguration() (*config.Config, error) {
 	c.SecretStoreFilters = t.secretstoreFilters
 	c.TestMode = !t.once && (t.test || t.testWait != 0)
 
-	if err := t.getConfigFiles(); err != nil {
+	configurations, err := t.getConfigFiles()
+	if err != nil {
 		return c, err
 	}
+	t.configFiles = configurations
+
 	if err := c.LoadAll(t.configFiles...); err != nil {
 		return c, err
 	}
 	return c, nil
 }
 
-func (t *Telegraf) getConfigFiles() error {
-	var configFiles []string
+func (t *Telegraf) getConfigFiles() ([]string, error) {
+	// If no configuration files are specified use the default locations
+	var configurations []string
+	var directories []string
 
-	configFiles = append(configFiles, t.config...)
-	for _, fConfigDirectory := range t.configDir {
-		files, err := config.WalkDirectory(fConfigDirectory)
-		if err != nil {
-			return fmt.Errorf("reading config directory failed: %w", err)
+	defaults := len(t.config) == 0 && len(t.configDir) == 0
+	if defaults {
+		f, d, r := config.GetDefaultConfigPath()
+		if f != "" {
+			if _, err := os.Stat(f); err == nil {
+				configurations = append(configurations, f)
+			}
 		}
-		configFiles = append(configFiles, files...)
+		if d != "" {
+			if _, err := os.Stat(d); err == nil {
+				directories = append(directories, d)
+			}
+		}
+		if r != "" {
+			configurations = append(configurations, r)
+		}
+	} else {
+		configurations = slices.Clone(t.config)
+		directories = slices.Clone(t.configDir)
 	}
 
-	// load default config paths if none are found
-	if len(configFiles) == 0 {
-		defaultFiles, err := config.GetDefaultConfigPath()
+	// Walk all given directories and collect all available configuration files
+	for _, dir := range directories {
+		files, err := config.WalkDirectory(dir)
 		if err != nil {
-			return fmt.Errorf("unable to load default config paths: %w", err)
+			// Only print a warning if the directory is coming from defaults
+			if defaults {
+				log.Printf("W! Unable to read default config directory %q: %v", dir, err)
+			} else {
+				return nil, fmt.Errorf("reading config directory failed: %w", err)
+			}
 		}
-		configFiles = append(configFiles, defaultFiles...)
+		configurations = append(configurations, files...)
 	}
 
-	t.configFiles = configFiles
-	return nil
+	if len(configurations) == 0 {
+		return nil, errors.New("no configuration files found")
+	}
+
+	return configurations, nil
 }
 
 func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {

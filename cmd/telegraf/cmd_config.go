@@ -70,24 +70,13 @@ func getConfigCommands(configHandlingFlags []cli.Flag, outputBuffer io.Writer) [
 						config.NonStrictEnvVarHandling = !cCtx.Bool("strict-env-handling")
 
 						// Collect the given configuration files
-						configFiles := cCtx.StringSlice("config")
-						configDir := cCtx.StringSlice("config-directory")
-						for _, fConfigDirectory := range configDir {
-							files, err := config.WalkDirectory(fConfigDirectory)
-							if err != nil {
-								return err
-							}
-							configFiles = append(configFiles, files...)
+						t := &Telegraf{
+							config:    cCtx.StringSlice("config"),
+							configDir: cCtx.StringSlice("config-directory"),
 						}
-
-						// If no "config" or "config-directory" flag(s) was
-						// provided we should load default configuration files
-						if len(configFiles) == 0 {
-							paths, err := config.GetDefaultConfigPath()
-							if err != nil {
-								return err
-							}
-							configFiles = paths
+						configFiles, err := t.getConfigFiles()
+						if err != nil {
+							return err
 						}
 
 						// Load the config and try to initialize the plugins
@@ -173,24 +162,13 @@ To migrate the file 'mysettings.conf' use
 						)
 
 						// Collect the given configuration files
-						configFiles := cCtx.StringSlice("config")
-						configDir := cCtx.StringSlice("config-directory")
-						for _, fConfigDirectory := range configDir {
-							files, err := config.WalkDirectory(fConfigDirectory)
-							if err != nil {
-								return err
-							}
-							configFiles = append(configFiles, files...)
+						t := &Telegraf{
+							config:    cCtx.StringSlice("config"),
+							configDir: cCtx.StringSlice("config-directory"),
 						}
-
-						// If no "config" or "config-directory" flag(s) was
-						// provided we should load default configuration files
-						if len(configFiles) == 0 {
-							paths, err := config.GetDefaultConfigPath()
-							if err != nil {
-								return err
-							}
-							configFiles = paths
+						configFiles, err := t.getConfigFiles()
+						if err != nil {
+							return err
 						}
 
 						for _, fn := range configFiles {

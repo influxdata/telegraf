@@ -573,10 +573,11 @@ func TestGetDefaultConfigPathFromEnvURL(t *testing.T) {
 
 	c := config.NewConfig()
 	t.Setenv("TELEGRAF_CONFIG_PATH", ts.URL)
-	configPath, err := config.GetDefaultConfigPath()
-	require.NoError(t, err)
-	require.Equal(t, []string{ts.URL}, configPath)
-	require.NoError(t, c.LoadConfig(configPath[0]))
+	f, d, r := config.GetDefaultConfigPath()
+	require.Empty(t, d)
+	require.Empty(t, f)
+	require.Equal(t, ts.URL, r)
+	require.NoError(t, c.LoadConfig(r))
 }
 
 func TestConfig_URLLikeFileName(t *testing.T) {
