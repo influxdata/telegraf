@@ -456,11 +456,10 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 		files, err := config.WalkDirectory(dir)
 		if err != nil {
 			// Only print a warning if the directory is coming from defaults
-			if defaults {
-				log.Printf("W! Unable to read default config directory %q: %v", dir, err)
-			} else {
+			if !defaults {
 				return nil, fmt.Errorf("reading config directory failed: %w", err)
 			}
+			log.Printf("W! Unable to read default config directory %q: %v", dir, err)
 		}
 		configurations = append(configurations, files...)
 	}
