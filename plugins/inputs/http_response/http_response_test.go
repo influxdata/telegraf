@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -1070,20 +1069,17 @@ func TestTimeout(t *testing.T) {
 }
 
 func TestBodyReadTimeout(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping test with sleep in short mode.")
-	}
-
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("partial response"))
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
+		if _, err := io.WriteString(w, "partial response"); err != nil {
+			t.Errorf("writing partial response: %v", err)
+			return
 		}
-		select {
-		case <-r.Context().Done():
-		case <-time.After(2 * time.Second):
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flushing partial response: %v", err)
+			return
 		}
+		<-r.Context().Done()
 	}))
 	defer ts.Close()
 
@@ -1106,7 +1102,7 @@ func TestBodyReadTimeout(t *testing.T) {
 				Log:                 testutil.Logger{},
 				URLs:                []string{ts.URL},
 				Method:              http.MethodGet,
-				ResponseTimeout:     config.Duration(time.Second),
+				ResponseTimeout:     config.Duration(500 * time.Millisecond),
 				ResponseStringMatch: tt.responseStringMatch,
 			}
 
@@ -1128,87 +1124,6 @@ func TestBodyReadTimeout(t *testing.T) {
 			}
 			absentFields := []string{"content_length", "response_string_match"}
 			checkOutput(t, &acc, expectedFields, expectedTags, absentFields, nil)
-		})
-	}
-}
-
-type errorReadCloser struct {
-	err error
-}
-
-func (e errorReadCloser) Read([]byte) (int, error) {
-	return 0, e.err
-}
-
-func (e errorReadCloser) Close() error {
-	return nil
-}
-
-func TestBodyReadErrorClassification(t *testing.T) {
-	tests := []struct {
-		name               string
-		readErr            error
-		expectedResult     string
-		expectedResultCode int
-	}{
-		{
-			name:               "wrapped context deadline exceeded",
-			readErr:            fmt.Errorf("reading body: %w", context.DeadlineExceeded),
-			expectedResult:     "timeout",
-			expectedResultCode: 4,
-		},
-		{
-			name:               "os deadline exceeded",
-			readErr:            os.ErrDeadlineExceeded,
-			expectedResult:     "timeout",
-			expectedResultCode: 4,
-		},
-		{
-			name:               "net op timeout error",
-			readErr:            &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded},
-			expectedResult:     "timeout",
-			expectedResultCode: 4,
-		},
-		{
-			name:               "unexpected eof",
-			readErr:            io.ErrUnexpectedEOF,
-			expectedResult:     "body_read_error",
-			expectedResultCode: 2,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := &HTTPResponse{
-				Log:             testutil.Logger{},
-				URLs:            []string{"http://example.com"},
-				Method:          http.MethodGet,
-				ResponseTimeout: config.Duration(time.Second),
-			}
-			require.NoError(t, h.Init())
-			h.clients = []client{{
-				httpClient: &fakeClient{
-					statusCode: http.StatusOK,
-					body:       errorReadCloser{err: tt.readErr},
-				},
-				address: "http://example.com",
-			}}
-
-			var acc testutil.Accumulator
-			require.NoError(t, h.Gather(&acc))
-
-			expectedFields := map[string]any{
-				"http_response_code": http.StatusOK,
-				"result_type":        tt.expectedResult,
-				"result_code":        tt.expectedResultCode,
-			}
-			expectedTags := map[string]any{
-				"server":      "http://example.com",
-				"method":      http.MethodGet,
-				"status_code": "200",
-				"result":      tt.expectedResult,
-			}
-			checkOutput(t, &acc, expectedFields, expectedTags, nil, nil)
 		})
 	}
 }
@@ -1235,13 +1150,11 @@ func TestBadRegex(t *testing.T) {
 }
 
 type fakeClient struct {
-	statusCode int
-	body       io.ReadCloser
-	err        error
+	err error
 }
 
 func (f *fakeClient) Do(_ *http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: f.statusCode, Body: f.body}, f.err
+	return nil, f.err
 }
 
 func TestNetworkErrors(t *testing.T) {

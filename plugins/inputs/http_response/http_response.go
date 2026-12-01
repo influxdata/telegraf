@@ -2,7 +2,6 @@
 package http_response
 
 import (
-	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -295,9 +294,16 @@ func setResult(resultString string, fields map[string]any, tags map[string]strin
 	fields["result_code"] = resultCodes[resultString]
 }
 
-func setError(err error, fields map[string]any, tags map[string]string) error {
+func getTimeoutError(err error) net.Error {
 	var timeoutError net.Error
 	if errors.As(err, &timeoutError) && timeoutError.Timeout() {
+		return timeoutError
+	}
+	return nil
+}
+
+func setError(err error, fields map[string]any, tags map[string]string) error {
+	if timeoutError := getTimeoutError(err); timeoutError != nil {
 		setResult("timeout", fields, tags)
 		return timeoutError
 	}
@@ -427,7 +433,7 @@ func (h *HTTPResponse) httpGather(cl client) (map[string]any, map[string]string,
 		h.setBodyReadError("The body of the HTTP Response is too large", bodyBytes, fields, tags)
 		return fields, tags, nil
 	} else if err != nil {
-		if isTimeoutError(err) {
+		if getTimeoutError(err) != nil {
 			h.Log.Debugf("Timeout while reading body of HTTP Response from %s: %s", cl.address, err.Error())
 			setResult("timeout", fields, tags)
 			return fields, tags, nil
@@ -486,14 +492,6 @@ func (h *HTTPResponse) setBodyReadError(errorMsg string, bodyBytes []byte, field
 	if h.ResponseStringMatch != "" {
 		fields["response_string_match"] = 0
 	}
-}
-
-func isTimeoutError(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
-		return true
-	}
-	var timeoutErr interface{ Timeout() bool }
-	return errors.As(err, &timeoutErr) && timeoutErr.Timeout()
 }
 
 func (h *HTTPResponse) setRequestAuth(request *http.Request) error {
