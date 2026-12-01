@@ -1,0 +1,148 @@
+[
+  {
+    "id": 99999,
+    "title": "telegraf-FireBoard",
+    "created": "2019-03-23T16:48:32.152010Z",
+    "uuid": "b55e766c-b308-49b5-93a4-df89fe31efd0",
+    "hardware_id": "XXXXXXXXX",
+    "model": "FBX11E",
+    "model_name": "FireBoard 2 Pro",
+    "channel_count": 6,
+    "degreetype": 2,
+    "active": true,
+    "auto_session": true,
+    "last_battery_reading": null,
+    "last_templog": "2019-06-25T06:07:10Z",
+    "latest_temps": [
+      {"temp": 79.9, "channel": 1, "degreetype": 2, "created": "2019-06-25T06:07:10Z"}
+    ],
+    "channels": [
+      {
+        "id": 1, "channel": 1, "channel_label": "Instant Probe", "degreetype": 2, "enabled": true,
+        "alerts": [
+          {"id": 1001, "created": "2019-06-25T05:00:00Z", "session_id": 1, "device_id": 99999, "channel": 1,
+           "enabled": true, "temp_min": null, "temp_max": 205.0, "notify_app": true, "notify_email": false,
+           "notify_sms": false, "minutes_buffer": 0, "minutes_repeat": 30, "time_start": "00:00:01", "time_stop": "23:59:59"}
+        ]
+      },
+      {
+        "id": 2, "channel": 2, "channel_label": "Meat Probe", "degreetype": 2, "enabled": true,
+        "alerts": [
+          {"id": 1002, "channel": 2, "temp_max": 165.0, "temp_min": null, "enabled": true}
+        ]
+      },
+      {
+        "id": 3, "channel": 3, "channel_label": "Ambient", "degreetype": 2, "enabled": true,
+        "alerts": [
+          {"id": 1003, "channel": 3, "temp_max": 450.0, "temp_min": 200.0, "enabled": false}
+        ]
+      },
+      {
+        "id": 4, "channel": 4, "channel_label": "Grill Temp", "degreetype": 2, "enabled": true,
+        "alerts": [
+          {"id": 1004, "channel": 4, "temp_max": null, "temp_min": 180.0, "enabled": true}
+        ]
+      }
+    ],
+    "last_drivelog": null,
+    "device_log": null
+  },
+  {
+    "id": 88888,
+    "title": "pellet-grill",
+    "created": "2021-01-01T00:00:00Z",
+    "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    "hardware_id": "YYYYYYYYY",
+    "model": "FBXPD",
+    "model_name": "FireBoard Pellet Drive",
+    "channel_count": 7,
+    "degreetype": 2,
+    "active": true,
+    "auto_session": true,
+    "last_battery_reading": null,
+    "last_templog": "2021-07-04T12:00:00Z",
+    "latest_temps": [
+      {"temp": 324.5, "channel": 7, "degreetype": 2, "created": "2021-07-04T12:00:00Z"}
+    ],
+    "channels": [
+      {
+        "id": 11, "channel": 7, "channel_label": "Pit", "degreetype": 2, "enabled": true,
+        "alerts": [
+          {"id": 2001, "channel": 7, "temp_max": 350.0, "temp_min": null, "enabled": true},
+          {"id": 2002, "channel": 7, "temp_max": null, "temp_min": 275.0, "enabled": true}
+        ]
+      }
+    ],
+    "last_drivelog": {
+      "id": 123456789,
+      "device_id": 88888,
+      "created": "2021-07-04T12:00:05Z",
+      "driveper": 0.425,
+      "setpoint": 325.0,
+      "currenttemp": 324.5,
+      "vbatt": 3.0,
+      "powermode": 0,
+      "modetype": 2,
+      "drivetype": 2,
+      "tiedchannel": 7,
+      "tieddevice": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "degreetype": 2,
+      "profiletype": 0,
+      "userinitiated": false,
+      "pg_state": 0,
+      "pg_uuid": null,
+      "pg_elapsed": 0,
+      "pg_step_uuid": null,
+      "pg_step_index": null,
+      "pg_step_position": 0,
+      "var1": null,
+      "var2": null,
+      "var3": null,
+      "jsonraw": "{\"pt\":0,\"pErrSum\":120.5,\"pOut\":0.425,\"pKdOut\":0.002,\"dr\":2,\"dt\":2,\"pelState\":\"RUNNING\",\"sp\":325.0,\"c\":\"2021-07-04 12:00:05 UTC\",\"d\":0,\"mt\":2,\"pKd\":0.005,\"pKpOut\":0.005,\"vb\":3,\"fanSpeedTarget\":0.425,\"tc\":7,\"lidPaused\":false,\"pKi\":0.002,\"pKiOut\":0.241,\"ct\":324.5,\"pLastErr\":0.5,\"pKp\":0.01,\"u\":false,\"pelProfile\":\"Standard Default\"}"
+    },
+    "device_log": {
+      "date": "2021-07-04 12:00:01 UTC",
+      "model": "FBXPD",
+      "deviceID": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "onboardTemp": 95.0,
+      "signallevel": -65,
+      "vBatt": 3,
+      "vBattPer": 0.85,
+      "vBattPerRaw": 0.85,
+      "mode": "Managed",
+      "version": "1.2.3",
+      "uptime": "4:25",
+      "cpuUsage": "44%",
+      "memUsage": "1.4M/8.3M",
+      "linkquality": "100/100",
+      "band": "802.11bgn",
+      "frequency": "2.4 GHz",
+      "ssid": "example-ssid",
+      "internalIP": "192.0.2.10",
+      "publicIP": "198.51.100.10",
+      "macAP": "00:00:5e:00:53:01",
+      "macNIC": "00:00:5e:00:53:02"
+    }
+  },
+  {
+    "id": 77777,
+    "title": "spark",
+    "created": "2022-06-01T00:00:00Z",
+    "uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+    "hardware_id": "ZZZZZZZZZ",
+    "model": "FBXIR",
+    "model_name": "FireBoard Spark",
+    "channel_count": 1,
+    "degreetype": 2,
+    "active": true,
+    "auto_session": true,
+    "last_battery_reading": null,
+    "last_templog": "2022-06-01T10:00:00Z",
+    "latest_temps": [
+      {"temp": 225.0, "channel": 1, "degreetype": 2, "created": "2022-06-01T10:00:00Z"}
+    ],
+    "channels": [],
+    "last_drivelog": null,
+    "device_log": null
+  }
+]

@@ -18,12 +18,23 @@ import (
 //go:embed sample.conf
 var sampleConfig string
 
+// deviceLogTimeLayout is the timestamp format used by device_log.date,
+// e.g. "2026-11-27 00:36:31 UTC".
+const deviceLogTimeLayout = "2006-01-02 15:04:05 MST"
+
 type Fireboard struct {
-	AuthToken   string          `toml:"auth_token"`
-	URL         string          `toml:"url"`
-	HTTPTimeout config.Duration `toml:"http_timeout"`
+	AuthToken          string          `toml:"auth_token"`
+	URL                string          `toml:"url"`
+	HTTPTimeout        config.Duration `toml:"http_timeout"`
+	IncludeChannelName bool            `toml:"include_channel_name"`
 
 	client *http.Client
+
+	// Timestamps of the most recently emitted drive and device logs, keyed by
+	// device UUID. The API keeps returning the last log long after a device
+	// goes offline, so only logs newer than these are emitted.
+	lastDrive  map[string]time.Time
+	lastDevice map[string]time.Time
 }
 
 type rtt struct {
@@ -41,6 +52,7 @@ type channel struct {
 }
 
 type alert struct {
+	ID      int64    `json:"id"`
 	Channel int64    `json:"channel"`
 	TempMax *float64 `json:"temp_max"`
 	TempMin *float64 `json:"temp_min"`
@@ -57,6 +69,7 @@ type lastDriveLog struct {
 	DriveType   int     `json:"drivetype"`
 	TiedChannel int64   `json:"tiedchannel"`
 	JSONRaw     string  `json:"jsonraw"`
+	Created     string  `json:"created"`
 }
 
 type driveJSON struct {
@@ -80,6 +93,7 @@ type deviceLog struct {
 	SignalLevel int     `json:"signallevel"`
 	VBatt       float64 `json:"vBatt"`
 	VBattPer    float64 `json:"vBattPer"`
+	Date        string  `json:"date"`
 }
 
 type fireboardStats struct {
@@ -141,10 +155,10 @@ func (r *Fireboard) Gather(acc telegraf.Accumulator) error {
 	}
 	// Range over all devices, gathering stats. Returns early in case of any error.
 	for _, s := range stats {
-		gatherTemps(s, acc)
-		gatherDrive(s, acc)
+		r.gatherTemps(s, acc)
+		r.gatherDrive(s, acc)
 		gatherAlerts(s, acc)
-		gatherDevice(s, acc)
+		r.gatherDevice(s, acc)
 	}
 	return nil
 }
@@ -161,13 +175,23 @@ func scale(n int) string {
 	}
 }
 
-// gatherDrive emits a fireboard_drive measurement for pellet/fan controller devices.
-// It is a no-op when LastDriveLog is nil.
-func gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
+// gatherDrive emits a fireboard_drive measurement for pellet/fan controller devices,
+// timestamped with the log's creation time. It is a no-op when LastDriveLog is nil
+// or not newer than the last drive log emitted for the device.
+func (r *Fireboard) gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
 	if s.LastDriveLog == nil {
 		return
 	}
 	d := s.LastDriveLog
+
+	ts, err := time.Parse(time.RFC3339, d.Created)
+	if err != nil {
+		acc.AddError(fmt.Errorf("fireboard: invalid last_drivelog created time for device %q: %w", s.Title, err))
+		return
+	}
+	if !isNewer(r.lastDrive, s.UUID, ts) {
+		return
+	}
 
 	tags := map[string]string{
 		"title": s.Title,
@@ -175,7 +199,7 @@ func gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
 		"model": s.Model,
 	}
 	fields := map[string]any{
-		"drive_percent": d.DrivePer,
+		"drive_percent": d.DrivePer * 100,
 		"setpoint":      d.Setpoint,
 		"current_temp":  d.CurrentTemp,
 		"vbatt":         d.VBatt,
@@ -191,7 +215,7 @@ func gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
 		if err := json.Unmarshal([]byte(d.JSONRaw), &dj); err == nil {
 			tags["pel_state"] = dj.PelState
 			tags["pel_profile"] = dj.PelProfile
-			fields["fan_speed_target"] = dj.FanSpeedTarget
+			fields["fan_speed_target"] = dj.FanSpeedTarget * 100
 			fields["lid_paused"] = dj.LidPaused
 			fields["pid_output"] = dj.POut
 			fields["pid_error_sum"] = dj.PErrSum
@@ -207,7 +231,17 @@ func gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
 		}
 	}
 
-	acc.AddFields("fireboard_drive", fields, tags)
+	acc.AddFields("fireboard_drive", fields, tags, ts)
+}
+
+// isNewer reports whether ts is after the last timestamp recorded for uuid in
+// seen, and records ts if so.
+func isNewer(seen map[string]time.Time, uuid string, ts time.Time) bool {
+	if last, ok := seen[uuid]; ok && !ts.After(last) {
+		return false
+	}
+	seen[uuid] = ts
+	return true
 }
 
 // gatherAlerts emits a fireboard_alert measurement for each alert entry across all channels.
@@ -230,6 +264,7 @@ func gatherAlerts(s fireboardStats, acc telegraf.Accumulator) {
 				"channel":      strconv.FormatInt(ch.Channel, 10),
 				"channel_name": ch.ChannelLabel,
 				"scale":        scale(ch.DegreeType),
+				"alert_id":     strconv.FormatInt(a.ID, 10),
 			}
 			fields := map[string]any{
 				"enabled": a.Enabled,
@@ -245,13 +280,23 @@ func gatherAlerts(s fireboardStats, acc telegraf.Accumulator) {
 	}
 }
 
-// gatherDevice emits a fireboard_device measurement with device health data.
-// It is a no-op when DeviceLog is nil.
-func gatherDevice(s fireboardStats, acc telegraf.Accumulator) {
+// gatherDevice emits a fireboard_device measurement with device health data,
+// timestamped with the log's date. It is a no-op when DeviceLog is nil or not
+// newer than the last device log emitted for the device.
+func (r *Fireboard) gatherDevice(s fireboardStats, acc telegraf.Accumulator) {
 	if s.DeviceLog == nil {
 		return
 	}
 	dl := s.DeviceLog
+
+	ts, err := time.Parse(deviceLogTimeLayout, dl.Date)
+	if err != nil {
+		acc.AddError(fmt.Errorf("fireboard: invalid device_log date for device %q: %w", s.Title, err))
+		return
+	}
+	if !isNewer(r.lastDevice, s.UUID, ts) {
+		return
+	}
 	tags := map[string]string{
 		"title": s.Title,
 		"uuid":  s.UUID,
@@ -261,13 +306,13 @@ func gatherDevice(s fireboardStats, acc telegraf.Accumulator) {
 		"onboard_temp":  dl.OnboardTemp,
 		"signal_level":  dl.SignalLevel,
 		"vbatt":         dl.VBatt,
-		"vbatt_percent": dl.VBattPer,
+		"vbatt_percent": dl.VBattPer * 100,
 	}
-	acc.AddFields("fireboard_device", fields, tags)
+	acc.AddFields("fireboard_device", fields, tags, ts)
 }
 
 // Gathers stats from a single device, adding them to the accumulator
-func gatherTemps(s fireboardStats, acc telegraf.Accumulator) {
+func (r *Fireboard) gatherTemps(s fireboardStats, acc telegraf.Accumulator) {
 	// Build channel number → label lookup
 	channelNames := make(map[int64]string, len(s.Channels))
 	for _, ch := range s.Channels {
@@ -276,11 +321,13 @@ func gatherTemps(s fireboardStats, acc telegraf.Accumulator) {
 
 	for _, t := range s.LatestTemps {
 		tags := map[string]string{
-			"title":        s.Title,
-			"uuid":         s.UUID,
-			"channel":      strconv.FormatInt(t.Channel, 10),
-			"scale":        scale(t.DegreeType),
-			"channel_name": channelNames[t.Channel],
+			"title":   s.Title,
+			"uuid":    s.UUID,
+			"channel": strconv.FormatInt(t.Channel, 10),
+			"scale":   scale(t.DegreeType),
+		}
+		if r.IncludeChannelName {
+			tags["channel_name"] = channelNames[t.Channel]
 		}
 		fields := map[string]any{
 			"temperature": t.Temp,
@@ -295,7 +342,11 @@ func newFireboard() *Fireboard {
 		Transport: tr,
 		Timeout:   4 * time.Second,
 	}
-	return &Fireboard{client: client}
+	return &Fireboard{
+		client:     client,
+		lastDrive:  make(map[string]time.Time),
+		lastDevice: make(map[string]time.Time),
+	}
 }
 
 func init() {
