@@ -79,11 +79,13 @@ The service command and service-related flags are Windows only.
 - `--service-auto-restart` — auto restart service on failure (windows only)
 - `--console` — run as console application (windows only)
 
-## telegraf version
+## Commands
+
+### telegraf version
 
 print current version to stdout
 
-## telegraf config
+### telegraf config
 
 commands for generating and migrating configurations
 
@@ -106,7 +108,7 @@ commands for generating and migrating configurations
 - `--non-strict-env-handling` — allow unsafe non-strict handling of
   environment variables to replace non-string settings
 
-### telegraf config check
+#### telegraf config check
 
 check configuration file(s) for issues
 
@@ -129,7 +131,7 @@ check configuration file(s) for issues
 - `--non-strict-env-handling` — allow unsafe non-strict handling of
   environment variables to replace non-string settings
 
-### telegraf config create
+#### telegraf config create
 
 create a full sample configuration and show it
 
@@ -152,7 +154,7 @@ create a full sample configuration and show it
 - `--non-strict-env-handling` — allow unsafe non-strict handling of
   environment variables to replace non-string settings
 
-### telegraf config migrate
+#### telegraf config migrate
 
 migrate deprecated plugins and options of the configuration(s)
 
@@ -176,11 +178,11 @@ migrate deprecated plugins and options of the configuration(s)
   environment variables to replace non-string settings
 - `--force` — forces overwriting of an existing migration file
 
-## telegraf secrets
+### telegraf secrets
 
 commands for listing, adding and removing secrets on all known secret stores
 
-### telegraf secrets list
+#### telegraf secrets list
 
 list known secrets and secret stores
 
@@ -188,77 +190,77 @@ list known secrets and secret stores
 
 - `--reveal-secret` — also print the secret value
 
-### telegraf secrets get
+#### telegraf secrets get
 
 retrieves value of given secret from given store
 
 `telegraf secrets get <secret store ID> <secret key>`
 
-### telegraf secrets set
+#### telegraf secrets set
 
 create or modify a secret in the given store
 
 `telegraf secrets set <secret store ID> <secret key>`
 
-### telegraf secrets remove
+#### telegraf secrets remove
 
 remove a secret from the given store
 
 `telegraf secrets remove <secret store ID> <secret key>`
 
-## telegraf plugins
+### telegraf plugins
 
 commands for printing available plugins
 
 - `--deprecated` — print only deprecated plugins
 
-### telegraf plugins inputs
+#### telegraf plugins inputs
 
 Print available input plugins
 
 - `--deprecated` — print only deprecated plugins
 
-### telegraf plugins outputs
+#### telegraf plugins outputs
 
 Print available output plugins
 
 - `--deprecated` — print only deprecated plugins
 
-### telegraf plugins processors
+#### telegraf plugins processors
 
 Print available processor plugins
 
 - `--deprecated` — print only deprecated plugins
 
-### telegraf plugins aggregators
+#### telegraf plugins aggregators
 
 Print available aggregator plugins
 
 - `--deprecated` — print only deprecated plugins
 
-### telegraf plugins secretstores
+#### telegraf plugins secretstores
 
 Print available secretstore plugins
 
 - `--deprecated` — print only deprecated plugins
 
-### telegraf plugins parsers
+#### telegraf plugins parsers
 
 Print available parser plugins
 
 - `--deprecated` — print only deprecated plugins
 
-### telegraf plugins serializers
+#### telegraf plugins serializers
 
 Print available serializer plugins
 
 - `--deprecated` — print only deprecated plugins
 
-## telegraf service
+### telegraf service
 
 commands for operate on the Windows service
 
-### telegraf service install
+#### telegraf service install
 
 install Telegraf as a Windows service
 
@@ -268,18 +270,18 @@ install Telegraf as a Windows service
   failure
 - `--auto-restart` — enable automatic service restart on failure
 
-### telegraf service uninstall
+#### telegraf service uninstall
 
 remove the Telegraf Windows service
 
-### telegraf service start
+#### telegraf service start
 
 start the Telegraf Windows service
 
-### telegraf service stop
+#### telegraf service stop
 
 stop the Telegraf Windows service
 
-### telegraf service status
+#### telegraf service status
 
 query the Telegraf Windows service status

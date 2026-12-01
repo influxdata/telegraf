@@ -41,41 +41,35 @@ type commandActions struct {
 }
 
 // ProcessFilterFlags combines filters from the command and its parent.
+// The main package uses it to apply the same filters when running the agent.
 func ProcessFilterFlags(ctx *cli.Context) Filters {
-	var section, input, output, aggregator, processor, secretstore string
-
-	// Support defining filters before and after the command
-	// The old style was:
-	// ./telegraf --section-filter inputs --input-filter cpu config >test.conf
-	// The new style is:
-	// ./telegraf config --section-filter inputs --input-filter cpu >test.conf
-	// To support the old style, check if the parent context has the filter flags defined
-	if len(ctx.Lineage()) >= 2 {
-		parent := ctx.Lineage()[1] // ancestor contexts in order from child to parent
-		section = parent.String("section-filter")
-		input = parent.String("input-filter")
-		output = parent.String("output-filter")
-		aggregator = parent.String("aggregator-filter")
-		processor = parent.String("processor-filter")
-		secretstore = parent.String("secretstore-filter")
+	var filters Filters
+	var parent *cli.Context
+	if lineage := ctx.Lineage(); len(lineage) >= 2 {
+		parent = lineage[1]
 	}
 
-	// If both the parent and command filters are defined, append them together
-	section = appendFilter(section, ctx.String("section-filter"))
-	input = appendFilter(input, ctx.String("input-filter"))
-	output = appendFilter(output, ctx.String("output-filter"))
-	aggregator = appendFilter(aggregator, ctx.String("aggregator-filter"))
-	processor = appendFilter(processor, ctx.String("processor-filter"))
-	secretstore = appendFilter(secretstore, ctx.String("secretstore-filter"))
-
-	return Filters{
-		Section:     splitFilter(section),
-		Input:       splitFilter(input),
-		Output:      splitFilter(output),
-		Aggregator:  splitFilter(aggregator),
-		Processor:   splitFilter(processor),
-		Secretstore: splitFilter(secretstore),
+	for _, filter := range []struct {
+		name string
+		dest *[]string
+	}{
+		{"section-filter", &filters.Section},
+		{"input-filter", &filters.Input},
+		{"output-filter", &filters.Output},
+		{"aggregator-filter", &filters.Aggregator},
+		{"processor-filter", &filters.Processor},
+		{"secretstore-filter", &filters.Secretstore},
+	} {
+		value := ctx.String(filter.name)
+		// The old-style syntax allows filter flags before the subcommand.
+		if parent != nil {
+			value = parent.String(filter.name) + ":" + value
+		}
+		*filter.dest = slices.DeleteFunc(strings.Split(value, ":"), func(s string) bool {
+			return s == ""
+		})
 	}
+	return filters
 }
 
 func versionAction(ctx *cli.Context) error {
@@ -256,18 +250,4 @@ func getRunFlags() []cli.Flag {
 		},
 		// !!!
 	}
-}
-
-func appendFilter(a, b string) string {
-	if a != "" && b != "" {
-		return fmt.Sprintf("%s:%s", a, b)
-	}
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func splitFilter(value string) []string {
-	return slices.DeleteFunc(strings.Split(value, ":"), func(s string) bool { return s == "" })
 }

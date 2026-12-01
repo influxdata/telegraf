@@ -2,7 +2,7 @@ package commands
 
 import "github.com/urfave/cli/v2"
 
-// AvailableCommands describes the CLI across all supported platforms.
+// AvailableCommands describes the CLI across all supported platforms for the documentation generator.
 func AvailableCommands() *cli.Command {
 	return &cli.Command{
 		Name:        "telegraf",
@@ -11,7 +11,7 @@ func AvailableCommands() *cli.Command {
 	}
 }
 
-// RootFlags returns the root flags supported on the specified platform.
+// RootFlags returns the platform-specific root flags used by the app in the main package.
 func RootFlags(goos string) []cli.Flag {
 	flags := append(getRunFlags(), getGlobalFlags()...)
 	switch goos {
@@ -21,7 +21,7 @@ func RootFlags(goos string) []cli.Flag {
 	return flags
 }
 
-// Subcommands returns the subcommands supported on the specified platform.
+// Subcommands returns the platform-specific subcommands used by the app in the main package.
 func Subcommands(goos string, stores SecretStores) []*cli.Command {
 	secrets := secretActions{stores: stores}
 	return getSubcommands(goos, commandActions{

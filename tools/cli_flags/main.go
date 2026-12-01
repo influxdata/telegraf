@@ -86,7 +86,7 @@ func main() {
 		Sections    []section
 	}{
 		GlobalFlags: formatFlags(root.VisibleFlags()),
-		Sections:    sections(root.Name, 2, root.VisibleCommands()),
+		Sections:    sections(root.Name, 0, root.VisibleCommands()),
 	}
 	tmpl, err := template.New("reference").Funcs(template.FuncMap{"repeat": strings.Repeat}).Parse(reference)
 	if err != nil {

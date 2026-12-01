@@ -19,74 +19,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-func getServiceActions() serviceActions {
-	return serviceActions{
-		Install:   serviceInstallAction,
-		Uninstall: serviceUninstallAction,
-		Start:     serviceStartAction,
-		Stop:      serviceStopAction,
-		Status:    serviceStatusAction,
-	}
-}
-
-func serviceInstallAction(cCtx *cli.Context) error {
-	cfg := &ServiceConfig{
-		DisplayName:  cCtx.String("display-name"),
-		RestartDelay: cCtx.String("restart-delay"),
-		AutoRestart:  cCtx.Bool("auto-restart"),
-
-		Configs:    cCtx.StringSlice("config"),
-		ConfigDirs: cCtx.StringSlice("config-directory"),
-	}
-	name := cCtx.String("service-name")
-	if err := InstallService(name, cfg); err != nil {
-		return err
-	}
-	fmt.Fprintf(cCtx.App.Writer, "Successfully installed service %q\n", name)
-	return nil
-}
-
-func serviceUninstallAction(cCtx *cli.Context) error {
-	name := cCtx.String("service-name")
-	if err := UninstallService(name); err != nil {
-		return err
-	}
-	fmt.Fprintf(cCtx.App.Writer, "Successfully uninstalled service %q\n", name)
-	return nil
-}
-
-func serviceStartAction(cCtx *cli.Context) error {
-	name := cCtx.String("service-name")
-	if err := StartService(name); err != nil {
-		return err
-	}
-	fmt.Fprintf(cCtx.App.Writer, "Successfully started service %q\n", name)
-	return nil
-}
-
-func serviceStopAction(cCtx *cli.Context) error {
-	name := cCtx.String("service-name")
-	if err := StopService(name); err != nil {
-		if errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-			fmt.Fprintf(cCtx.App.Writer, "Service %q not started\n", name)
-			return nil
-		}
-		return err
-	}
-	fmt.Fprintf(cCtx.App.Writer, "Successfully stopped service %q\n", name)
-	return nil
-}
-
-func serviceStatusAction(cCtx *cli.Context) error {
-	name := cCtx.String("service-name")
-	status, err := QueryService(name)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(cCtx.App.Writer, "Service %q is in %q state\n", name, status)
-	return nil
-}
-
+// ServiceConfig carries install options shared with the deprecated --service flag.
 type ServiceConfig struct {
 	DisplayName  string
 	RestartDelay string
@@ -98,6 +31,8 @@ type ServiceConfig struct {
 	WatchConfig string
 }
 
+// InstallService installs a Windows service.
+// The main package also calls it for the deprecated --service flag.
 func InstallService(name string, cfg *ServiceConfig) error {
 	// Determine the executable to use in the service
 	executable, err := os.Executable()
@@ -179,6 +114,8 @@ func InstallService(name string, cfg *ServiceConfig) error {
 	return nil
 }
 
+// UninstallService uninstalls a Windows service.
+// The main package also calls it for the deprecated --service flag.
 func UninstallService(name string) error {
 	// Connect to the service manager and try to open the service. In case the
 	// service is not installed, return with the corresponding error.
@@ -210,6 +147,8 @@ func UninstallService(name string) error {
 	return nil
 }
 
+// StartService starts a Windows service.
+// The main package also calls it for the deprecated --service flag.
 func StartService(name string) error {
 	nameUTF16, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
@@ -242,6 +181,8 @@ func StartService(name string) error {
 	return service.Start()
 }
 
+// StopService stops a Windows service.
+// The main package also calls it for the deprecated --service flag.
 func StopService(name string) error {
 	nameUTF16, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
@@ -286,6 +227,8 @@ func StopService(name string) error {
 	return nil
 }
 
+// QueryService reports the state of a Windows service.
+// The main package also calls it for the deprecated --service flag.
 func QueryService(name string) (string, error) {
 	nameUTF16, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
@@ -313,6 +256,74 @@ func QueryService(name string) (string, error) {
 	}
 
 	return stateDescription(status.State), nil
+}
+
+func getServiceActions() serviceActions {
+	return serviceActions{
+		Install:   serviceInstallAction,
+		Uninstall: serviceUninstallAction,
+		Start:     serviceStartAction,
+		Stop:      serviceStopAction,
+		Status:    serviceStatusAction,
+	}
+}
+
+func serviceInstallAction(cCtx *cli.Context) error {
+	cfg := &ServiceConfig{
+		DisplayName:  cCtx.String("display-name"),
+		RestartDelay: cCtx.String("restart-delay"),
+		AutoRestart:  cCtx.Bool("auto-restart"),
+
+		Configs:    cCtx.StringSlice("config"),
+		ConfigDirs: cCtx.StringSlice("config-directory"),
+	}
+	name := cCtx.String("service-name")
+	if err := InstallService(name, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintf(cCtx.App.Writer, "Successfully installed service %q\n", name)
+	return nil
+}
+
+func serviceUninstallAction(cCtx *cli.Context) error {
+	name := cCtx.String("service-name")
+	if err := UninstallService(name); err != nil {
+		return err
+	}
+	fmt.Fprintf(cCtx.App.Writer, "Successfully uninstalled service %q\n", name)
+	return nil
+}
+
+func serviceStartAction(cCtx *cli.Context) error {
+	name := cCtx.String("service-name")
+	if err := StartService(name); err != nil {
+		return err
+	}
+	fmt.Fprintf(cCtx.App.Writer, "Successfully started service %q\n", name)
+	return nil
+}
+
+func serviceStopAction(cCtx *cli.Context) error {
+	name := cCtx.String("service-name")
+	if err := StopService(name); err != nil {
+		if errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+			fmt.Fprintf(cCtx.App.Writer, "Service %q not started\n", name)
+			return nil
+		}
+		return err
+	}
+	fmt.Fprintf(cCtx.App.Writer, "Successfully stopped service %q\n", name)
+	return nil
+}
+
+func serviceStatusAction(cCtx *cli.Context) error {
+	name := cCtx.String("service-name")
+	status, err := QueryService(name)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cCtx.App.Writer, "Service %q is in %q state\n", name, status)
+	return nil
 }
 
 func stateDescription(state svc.State) string {

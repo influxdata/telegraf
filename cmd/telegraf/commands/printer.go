@@ -53,7 +53,7 @@ var globalTagsConfig = `
 
 `
 
-// DO NOT REMOVE THE NEXT TWO LINES! This is required to embed the agentConfig data.
+// agentConfig is embedded alongside the sample config printer for telegraf config create.
 //
 //go:embed agent.conf
 var agentConfig string
@@ -99,6 +99,28 @@ var serviceInputHeader = `
 ###############################################################################
 
 `
+
+// PrintInputConfig prints the config usage of a single input for the main package's --usage flag.
+func PrintInputConfig(name string, outputBuffer io.Writer) error {
+	creator, ok := inputs.Inputs[name]
+	if !ok {
+		return fmt.Errorf("input %s not found", name)
+	}
+
+	printConfig(name, creator(), "inputs", false, inputs.Deprecations[name], outputBuffer)
+	return nil
+}
+
+// PrintOutputConfig prints the config usage of a single output for the main package's --usage flag.
+func PrintOutputConfig(name string, outputBuffer io.Writer) error {
+	creator, ok := outputs.Outputs[name]
+	if !ok {
+		return fmt.Errorf("output %s not found", name)
+	}
+
+	printConfig(name, creator(), "outputs", false, outputs.Deprecations[name], outputBuffer)
+	return nil
+}
 
 // printSampleConfig prints the sample config
 func printSampleConfig(outputBuffer io.Writer, filters Filters) {
@@ -383,26 +405,4 @@ func printConfig(name string, p telegraf.PluginDescriber, op string, commented b
 			outputBuffer.Write([]byte(strings.TrimRight(comment+line, " ") + "\n"))
 		}
 	}
-}
-
-// PrintInputConfig prints the config usage of a single input.
-func PrintInputConfig(name string, outputBuffer io.Writer) error {
-	creator, ok := inputs.Inputs[name]
-	if !ok {
-		return fmt.Errorf("input %s not found", name)
-	}
-
-	printConfig(name, creator(), "inputs", false, inputs.Deprecations[name], outputBuffer)
-	return nil
-}
-
-// PrintOutputConfig prints the config usage of a single output.
-func PrintOutputConfig(name string, outputBuffer io.Writer) error {
-	creator, ok := outputs.Outputs[name]
-	if !ok {
-		return fmt.Errorf("output %s not found", name)
-	}
-
-	printConfig(name, creator(), "outputs", false, outputs.Deprecations[name], outputBuffer)
-	return nil
 }

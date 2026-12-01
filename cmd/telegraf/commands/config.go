@@ -17,6 +17,13 @@ import (
 	"github.com/influxdata/telegraf/migrations"
 )
 
+// ConfigCreateAction prints a sample configuration with the selected filters.
+// The main package also calls it for the deprecated --sample-config flag.
+func ConfigCreateAction(ctx *cli.Context) error {
+	printSampleConfig(ctx.App.Writer, ProcessFilterFlags(ctx))
+	return nil
+}
+
 func getSubcommands(goos string, actions commandActions) []*cli.Command {
 	items := []*cli.Command{
 		{Name: "version", Usage: "print current version to stdout", Action: actions.version},
@@ -109,12 +116,6 @@ To migrate the file 'mysettings.conf' use
 			},
 		},
 	}
-}
-
-// ConfigCreateAction prints a sample configuration with the selected filters.
-func ConfigCreateAction(ctx *cli.Context) error {
-	printSampleConfig(ctx.App.Writer, ProcessFilterFlags(ctx))
-	return nil
 }
 
 func configCheckAction(cCtx *cli.Context) error {
