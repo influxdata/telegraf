@@ -1317,15 +1317,6 @@ func (e *endpoint) collectChunk(
 				adjTS := ts.Add(interval).Truncate(interval).Add(-time.Second)
 				e.hwMarks.put(moid, name, adjTS)
 			}
-			if len(objectRef.customProperties) != 0 {
-				mn, _ := e.makeMetricIdentifier(prefix, "properties")
-				bKey := mn + " " + v.Instance + " " + strconv.FormatInt(latestSample.UnixNano(), 10)
-				if _, found := buckets[bKey]; !found {
-					fields := maps.Clone(objectRef.customProperties)
-					bucket := metricEntry{name: mn, ts: latestSample, fields: fields, tags: t}
-					buckets[bKey] = bucket
-				}
-			}
 			if nValues == 0 {
 				e.log.Debugf("Missing value for: %s, %s", name, objectRef.name)
 				continue
@@ -1336,6 +1327,19 @@ func (e *endpoint) collectChunk(
 		// measurement name. Now emit them!
 		for _, bucket := range buckets {
 			acc.AddFields(bucket.name, bucket.fields, bucket.tags, bucket.ts)
+		}
+
+		// Custom properties belong to the object, not to an instance, so emit
+		// them once per object.
+		if len(instInfo.customProperties) != 0 && len(em.Value) != 0 {
+			t := map[string]string{
+				"vcenter": e.url.Host,
+				"source":  instInfo.name,
+				"moid":    moid,
+			}
+			e.populateTags(instInfo, resourceType, res, t, performance.MetricSeries{})
+			mn, _ := e.makeMetricIdentifier(prefix, "properties")
+			acc.AddFields(mn, maps.Clone(instInfo.customProperties), t, latestSample)
 		}
 	}
 	return count, latestSample, nil

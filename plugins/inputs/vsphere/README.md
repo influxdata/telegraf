@@ -179,7 +179,7 @@ to use them.
   datacenter_metric_include = [] ## if omitted or empty, all metrics are collected
   datacenter_metric_exclude = [ "*" ] ## Datacenters are not collected by default.
   # datacenter_instances = false ## false by default
-  ## Custom cluster properties to collect.
+  ## Custom datacenter properties to collect.
   # datacenter_property_include = []
 
   ## VSAN
