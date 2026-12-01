@@ -39,6 +39,7 @@ func (a *Elasticsearch) newClientV8() (client, error) {
 		return nil, err
 	}
 	if a.EnableSniffer {
+		// Preserve Connect's behavior of waiting for initial discovery and returning its error.
 		// DiscoverNodesOnStart starts a goroutine that BaseClient.Close does not wait for.
 		if err := c.DiscoverNodes(); err != nil {
 			// NewBaseClient can start background work before initial discovery succeeds.
