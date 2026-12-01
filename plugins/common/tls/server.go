@@ -5,6 +5,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+
+	"github.com/gobwas/glob"
 )
 
 // ServerConfig represents the standard server TLS config.
@@ -81,25 +83,35 @@ func (c *ServerConfig) TLSConfig() (*tls.Config, error) {
 		return nil, fmt.Errorf("tls min version %d can't be greater than tls max version %d", tlsConfig.MinVersion, tlsConfig.MaxVersion)
 	}
 
-	// Prepare the client filtering if enabled
-	if len(c.TLSAllowedCACerts) > 0 && (len(c.TLSAllowedDNSNames) > 0 || len(c.TLSAllowedClients) > 0) {
-		// For backward compatibility
-		allowed := c.TLSAllowedClients
-		if len(c.TLSAllowedDNSNames) > 0 {
-			allowed = make([]string, 0, len(c.TLSAllowedDNSNames)+len(c.TLSAllowedClients))
-			for _, n := range c.TLSAllowedDNSNames {
-				allowed = append(allowed, "dns:"+n)
-			}
-			allowed = append(allowed, c.TLSAllowedClients...)
-		}
-
-		f, err := compileCertificateFilter(allowed)
-		if err != nil {
-			return nil, fmt.Errorf("compiling client certificate filter failed: %w", err)
-		}
-		c.clientFilter = f
-		tlsConfig.VerifyPeerCertificate = c.verifyPeerCertificate
+	// No filtering required
+	if len(c.TLSAllowedDNSNames) == 0 && len(c.TLSAllowedClients) == 0 {
+		return tlsConfig, nil
 	}
+
+	// Make sure we actually filter the clients if configured
+	// Limit erroring out to the new `tls_allowed_clients` option to avoid
+	// breaking legacy setups which silently accepted this setup.
+	if len(c.TLSAllowedCACerts) == 0 && len(c.TLSAllowedClients) != 0 {
+		return nil, errors.New("specified 'tls_allowed_client' without allowed CA for clients")
+	}
+
+	// Prepare the client filtering
+	// For backward compatibility
+	allowed := c.TLSAllowedClients
+	if len(c.TLSAllowedDNSNames) > 0 {
+		allowed = make([]string, 0, len(c.TLSAllowedDNSNames)+len(c.TLSAllowedClients))
+		for _, n := range c.TLSAllowedDNSNames {
+			allowed = append(allowed, "dns:"+glob.QuoteMeta(n))
+		}
+		allowed = append(allowed, c.TLSAllowedClients...)
+	}
+
+	f, err := compileCertificateFilter(allowed)
+	if err != nil {
+		return nil, fmt.Errorf("compiling client certificate filter failed: %w", err)
+	}
+	c.clientFilter = f
+	tlsConfig.VerifyPeerCertificate = c.verifyPeerCertificate
 
 	return tlsConfig, nil
 }

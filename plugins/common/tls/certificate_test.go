@@ -247,6 +247,11 @@ func TestCertificateFilterMatch(t *testing.T) {
 			expected: true,
 		},
 		{
+			name:     "serial number hexadecimal with prefix",
+			allowed:  []string{"sn:0xFF"},
+			expected: true,
+		},
+		{
 			name:     "serial number decimal",
 			allowed:  []string{"sn:255"},
 			expected: false,

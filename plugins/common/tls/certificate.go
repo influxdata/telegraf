@@ -66,7 +66,11 @@ func compileCertificateFilter(allowed []string) (*certificateFilter, error) {
 			}
 			c.clientIssuer = f
 		case "sn":
-			f, err := filter.Compile(l)
+			normalized := make([]string, 0, len(l))
+			for _, s := range l {
+				normalized = append(normalized, strings.TrimPrefix(strings.ToLower(s), "0x"))
+			}
+			f, err := filter.Compile(normalized)
 			if err != nil {
 				return nil, fmt.Errorf("compiling %q filter failed: %w", k, err)
 			}

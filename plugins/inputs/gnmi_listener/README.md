@@ -92,7 +92,8 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   # tls_max_version = ""
   ## Allowed client certificates in the form <kind>:<expression>
   ## Available prefixes are "cn", "org", "unit", "issuer", "sn", "dns", "email",
-  ## "ip" and "uri". Expressions might contain wildcards, "ip" may contain CIDR.
+  ## "ip" and "uri". Expressions might contain wildcards except for "ip" which
+  ## may contain CIDR.
   ## The client connection is accepted if at least one condition applies.
   # tls_allowed_clients = []
 ```
