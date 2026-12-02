@@ -41,12 +41,12 @@ func (r *Regex) Init() error {
 	}
 
 	for i := range r.TagSwitch {
-		if err := r.TagSwitch[i].setup(true); err != nil {
+		if err := r.TagSwitch[i].setup(); err != nil {
 			return fmt.Errorf("'tag_switch' %d: %w", i+1, err)
 		}
 	}
 	for i := range r.FieldSwitch {
-		if err := r.FieldSwitch[i].setup(false); err != nil {
+		if err := r.FieldSwitch[i].setup(); err != nil {
 			return fmt.Errorf("'field_switch' %d: %w", i+1, err)
 		}
 	}
@@ -98,11 +98,11 @@ func (r *Regex) Apply(in ...telegraf.Metric) []telegraf.Metric {
 		}
 
 		for _, s := range r.TagSwitch {
-			s.apply(metric)
+			s.applyTags(metric)
 		}
 
 		for _, s := range r.FieldSwitch {
-			s.apply(metric)
+			s.applyFields(metric)
 		}
 
 		for _, c := range r.TagRename {

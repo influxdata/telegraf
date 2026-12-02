@@ -4,12 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/influxdata/telegraf"
+	"github.com/influxdata/telegraf/filter"
 )
 
 type switchCase struct {
@@ -20,39 +18,25 @@ type switchCase struct {
 	template bool
 }
 
-// switcher maps the value of one tag or field to the value of the first
-// case whose pattern matches, like a switch statement.
+// switcher maps the value of a tag or field to the value of the first case
+// whose pattern matches, like a switch statement.
 type switcher struct {
-	Field  string       `toml:"field"`
-	Tag    string       `toml:"tag"`
+	Key    string       `toml:"key"`
 	Target string       `toml:"target"`
 	Cases  []switchCase `toml:"switch"`
 
-	key   string
-	apply func(m telegraf.Metric)
+	filter filter.Filter
 }
 
-func (s *switcher) setup(isTag bool) error {
-	if isTag {
-		if s.Field != "" {
-			return errors.New("'field' is not allowed, use 'tag'")
-		}
-		s.key = s.Tag
-	} else {
-		if s.Tag != "" {
-			return errors.New("'tag' is not allowed, use 'field'")
-		}
-		s.key = s.Field
+func (s *switcher) setup() error {
+	if s.Key == "" {
+		return errors.New("'key' required")
 	}
-	if s.key == "" {
-		if isTag {
-			return errors.New("'tag' required")
-		}
-		return errors.New("'field' required")
+	f, err := filter.Compile([]string{s.Key})
+	if err != nil {
+		return err
 	}
-	if s.Target == "" {
-		s.Target = s.key
-	}
+	s.filter = f
 
 	if len(s.Cases) == 0 {
 		return errors.New("'switch' requires at least one case")
@@ -72,97 +56,10 @@ func (s *switcher) setup(isTag bool) error {
 		if err != nil {
 			return fmt.Errorf("case %d: %w", i+1, err)
 		}
-		if err := checkGroupReferences(re, c.Value); err != nil {
-			return fmt.Errorf("case %d: %w", i+1, err)
-		}
 		c.re = re
 		c.template = strings.Contains(c.Value, "$")
 	}
-
-	if isTag {
-		s.apply = s.applyTag
-	} else {
-		s.apply = s.applyField
-	}
 	return nil
-}
-
-// checkGroupReferences rejects $name and ${name} references in the value
-// that do not exist in the pattern, as they would silently expand to nothing.
-// It parses the value like regexp.Regexp.Expand does.
-func checkGroupReferences(re *regexp.Regexp, value string) error {
-	for {
-		i := strings.IndexByte(value, '$')
-		if i < 0 {
-			return nil
-		}
-		value = value[i+1:]
-		if strings.HasPrefix(value, "$") {
-			value = value[1:]
-			continue
-		}
-		name, num, rest := extractGroupReference(value)
-		if name == "" {
-			// Expand writes a '$' without a valid reference literally
-			continue
-		}
-		value = rest
-		if num >= 0 {
-			if num > re.NumSubexp() {
-				return fmt.Errorf("'value' references group %d but the pattern has %d group(s)", num, re.NumSubexp())
-			}
-			continue
-		}
-		if !slices.Contains(re.SubexpNames()[1:], name) {
-			return fmt.Errorf("'value' references unknown group %q", name)
-		}
-	}
-}
-
-// extractGroupReference mirrors the unexported extract function of the
-// regexp package: it parses a name or {name} following a '$'. The name is
-// empty if there is no valid reference. The number is -1 if the name is not a
-// group index, which includes zero-padded numbers.
-func extractGroupReference(str string) (name string, num int, rest string) {
-	if str == "" {
-		return "", 0, ""
-	}
-	brace := false
-	if str[0] == '{' {
-		brace = true
-		str = str[1:]
-	}
-	i := 0
-	for i < len(str) {
-		r, size := utf8.DecodeRuneInString(str[i:])
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' {
-			break
-		}
-		i += size
-	}
-	if i == 0 {
-		return "", 0, ""
-	}
-	name = str[:i]
-	if brace {
-		if i >= len(str) || str[i] != '}' {
-			return "", 0, ""
-		}
-		i++
-	}
-
-	num = 0
-	for j := 0; j < len(name); j++ {
-		if name[j] < '0' || '9' < name[j] || num >= 1e8 {
-			num = -1
-			break
-		}
-		num = num*10 + int(name[j]) - '0'
-	}
-	if name[0] == '0' && len(name) > 1 {
-		num = -1
-	}
-	return name, num, str[i:]
 }
 
 // match returns the value of the first matching case, with regex groups
@@ -188,26 +85,45 @@ func (s *switcher) match(value string) (string, bool) {
 	return "", false
 }
 
-func (s *switcher) applyTag(m telegraf.Metric) {
-	value, ok := m.GetTag(s.key)
-	if !ok {
-		return
+func (s *switcher) target(key string) string {
+	if s.Target != "" {
+		return s.Target
 	}
-	if result, ok := s.match(value); ok {
-		m.AddTag(s.Target, result)
+	return key
+}
+
+// applyTags and applyFields collect the results before writing them, so a
+// switch never sees its own output.
+func (s *switcher) applyTags(m telegraf.Metric) {
+	var results []telegraf.Tag
+	for _, tag := range m.TagList() {
+		if !s.filter.Match(tag.Key) {
+			continue
+		}
+		if result, ok := s.match(tag.Value); ok {
+			results = append(results, telegraf.Tag{Key: s.target(tag.Key), Value: result})
+		}
+	}
+	for _, r := range results {
+		m.AddTag(r.Key, r.Value)
 	}
 }
 
-func (s *switcher) applyField(m telegraf.Metric) {
-	raw, ok := m.GetField(s.key)
-	if !ok {
-		return
+func (s *switcher) applyFields(m telegraf.Metric) {
+	var results []telegraf.Field
+	for _, field := range m.FieldList() {
+		if !s.filter.Match(field.Key) {
+			continue
+		}
+		value, ok := field.Value.(string)
+		if !ok {
+			continue
+		}
+		if result, ok := s.match(value); ok {
+			results = append(results, telegraf.Field{Key: s.target(field.Key), Value: result})
+		}
 	}
-	value, ok := raw.(string)
-	if !ok {
-		return
-	}
-	if result, ok := s.match(value); ok {
-		m.AddField(s.Target, result)
+	for _, r := range results {
+		m.AddField(r.Key, r.Value)
 	}
 }

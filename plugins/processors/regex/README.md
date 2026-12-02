@@ -62,15 +62,12 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
 
   ## Tag value switch(es). Multiple instances are allowed.
   # [[processors.regex.tag_switch]]
-    ## Tag to process.
-    # tag = "level"
-    ## Name of the target tag defaulting to 'tag' if not specified.
+    ## Tag(s) to process with optional glob expressions such as '*'.
+    # key = "level"
+    ## Name of the target tag defaulting to the processed tag if not specified.
     # target = "severity"
-    ## Ordered cases, the value of the first matching pattern is used. The
-    ## value can reference regexp groups such as ${1} or ${name}, use $$ for a
-    ## literal $. A case without pattern is the default, must be the last one
-    ## and its value is taken literally. If no case applies the metric is left
-    ## unchanged.
+    ## Ordered cases, the value of the first matching pattern is used and can
+    ## reference regexp groups e.g. ${1}. A case without pattern is the default.
     # switch = [
     #   { pattern = '(?i)^(err|crit)', value = "error" },
     #   { pattern = '(?i)^warn', value = "warning" },
@@ -79,9 +76,10 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
 
   ## Field value switch(es). Multiple instances are allowed.
   # [[processors.regex.field_switch]]
-    ## Field to process. If it doesn't contain a string the field is ignored.
-    # field = "message"
-    ## Name of the target field defaulting to 'field' if not specified.
+    ## Field(s) to process with optional glob expressions such as '*'.
+    # key = "message"
+    ## Name of the target field defaulting to the processed field if not
+    ## specified.
     # target = "status"
     ## Ordered cases, see 'tag_switch' above.
     # switch = [
@@ -154,21 +152,19 @@ value corresponds to the group's content.
 
 ### Tag and field _value_ switches
 
-The `tag_switch` and `field_switch` sections map the value of one tag or field,
-given by its exact name, to one of a few values, like a `switch` statement. The
-`switch` cases are tried in order and the `value` of the first case whose
-`pattern` matches is written to the `target` tag or field, defaulting to the
-processed one. Later cases are not tried. The `value` is written as a whole,
-it is not substituted into the input like `replacement` is. It can reference
-capturing groups the same way, such as `${1}` or `${name}`; use `$$` for a
-literal `$`. References to groups that do not exist in the `pattern` are
-rejected at startup. If the matching case expands to an empty value, nothing is
-written and later cases are not tried.
+The `tag_switch` and `field_switch` sections map the values of tags or fields
+matching the `key`, which can contain glob statements, to one of a few values,
+like a `switch` statement. The `switch` cases are tried in order and the
+`value` of the first case whose `pattern` matches is written to the `target`
+tag or field, defaulting to the processed one. The `value` replaces the whole
+value and can reference capturing groups like `replacement` does, e.g. `${1}`;
+use `$$` for a literal `$`. If the matching case expands to an empty value,
+nothing is written.
 
-A case without `pattern` is the default. It applies when no other case matches
-and must be the last case. Its `value` is taken literally. Without a default,
-the metric is left unchanged if no case matches. It is also left unchanged if
-the tag or field is missing, or if the field does not contain a string.
+A case without `pattern` is the default. It applies when no other case matches,
+must be the last case and its `value` is taken literally. Without a default,
+the tag or field is left unchanged if no case matches. For `field_switch`, the
+field value has to be of type `string`.
 
 To apply different cases to different metrics, use one processor per set of
 cases and select the metrics with [metric filtering][filtering] such as
@@ -289,7 +285,7 @@ Normalize the request path into a `route` field:
   namepass = ["nginx_requests"]
 
   [[processors.regex.field_switch]]
-    field = "request"
+    key = "request"
     target = "route"
     switch = [
       { pattern = '^/api/(\w+)/', value = "/api/${1}" },
@@ -304,42 +300,6 @@ will result in
 -nginx_requests,verb=GET,resp_code=200 request="/api/search/?category=plugins&q=regex&sort=asc",referrer="-",ident="-",http_version=1.1,agent="UserAgent",client_ip="127.0.0.1",auth="-",resp_bytes=270i 1519652321000000000
 +nginx_requests,verb=GET,resp_code=200 request="/api/search/?category=plugins&q=regex&sort=asc",route="/api/search",referrer="-",ident="-",http_version=1.1,agent="UserAgent",client_ip="127.0.0.1",auth="-",resp_bytes=270i 1519652321000000000
 ```
-
-Derive a status tag from log messages and drop the noise. The switch writes a
-field, the [converter][converter] processor turns it into a tag and the
-[filter][filter] processor drops the `ignore` status:
-
-```toml
-[[processors.regex]]
-  order = 1
-  namepass = ["syslog"]
-
-  [[processors.regex.field_switch]]
-    field = "message"
-    target = "status"
-    switch = [
-      { pattern = 'DB client connected', value = "ignore" },
-      { pattern = 'Tablespace \w+ free space is low', value = "warning" },
-      { pattern = 'Database is shutting down', value = "critical" },
-      { value = "unknown" },
-    ]
-
-[[processors.converter]]
-  order = 2
-  namepass = ["syslog"]
-  [processors.converter.fields]
-    tag = ["status"]
-
-[[processors.filter]]
-  order = 3
-  namepass = ["syslog"]
-  [[processors.filter.rule]]
-    tags = {status = ["ignore"]}
-    action = "drop"
-```
-
-[converter]: ../converter/README.md
-[filter]: ../filter/README.md
 
 ### Metric renaming
 
