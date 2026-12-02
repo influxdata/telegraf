@@ -92,7 +92,7 @@ func (c *ServerConfig) TLSConfig() (*tls.Config, error) {
 	// Limit erroring out to the new `tls_allowed_clients` option to avoid
 	// breaking legacy setups which silently accepted this setup.
 	if len(c.TLSAllowedCACerts) == 0 && len(c.TLSAllowedClients) != 0 {
-		return nil, errors.New("specified 'tls_allowed_client' without allowed CA for clients")
+		return nil, errors.New("specified 'tls_allowed_clients' without allowed CA for clients")
 	}
 
 	// Prepare the client filtering
