@@ -85,9 +85,21 @@ func (*SystemPS) CPUTimes(perCPU, totalCPU bool) ([]cpu.TimesStat, error) {
 
 // DiskUsage returns the disk usage statistics.
 func (s *SystemPS) DiskUsage(mountPointFilter, mountOptsExclude, fstypeExclude []string) ([]*disk.UsageStat, []*disk.PartitionStat, error) {
+	usage, partitions, _, err := s.DiskUsageWithMounts(mountPointFilter, mountOptsExclude, fstypeExclude, false)
+	return usage, partitions, err
+}
+
+// DiskUsageWithMounts optionally returns paths of active mounts before usage filters and stat calls.
+func (s *SystemPS) DiskUsageWithMounts(mountPointFilter, mountOptsExclude, fstypeExclude []string, includeMountPaths bool) ([]*disk.UsageStat, []*disk.PartitionStat, []string, error) {
 	parts, err := s.Partitions(true)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+
+	hostMountPrefix := s.OSGetenv("HOST_MOUNT_PREFIX")
+	var mountedPaths []string
+	if includeMountPaths {
+		mountedPaths = make([]string, 0, len(parts))
 	}
 
 	mountPointFilterSet := newSet()
@@ -105,6 +117,10 @@ func (s *SystemPS) DiskUsage(mountPointFilter, mountOptsExclude, fstypeExclude [
 	paths := newSet()
 	for _, part := range parts {
 		paths.add(part.Mountpoint)
+		// Autofs placeholders only represent potential mounts.
+		if includeMountPaths && part.Fstype != "autofs" {
+			mountedPaths = append(mountedPaths, diskMountPath(part.Mountpoint, hostMountPrefix))
+		}
 	}
 
 	// Autofs mounts indicate a potential mount, the partition will also be
@@ -114,7 +130,6 @@ func (s *SystemPS) DiskUsage(mountPointFilter, mountOptsExclude, fstypeExclude [
 
 	usage := make([]*disk.UsageStat, 0, len(parts))
 	partitions := make([]*disk.PartitionStat, 0, len(parts))
-	hostMountPrefix := s.OSGetenv("HOST_MOUNT_PREFIX")
 
 partitionRange:
 	for i := range parts {
@@ -161,13 +176,17 @@ partitionRange:
 			continue
 		}
 
-		du.Path = filepath.Join(string(os.PathSeparator), strings.TrimPrefix(p.Mountpoint, hostMountPrefix))
+		du.Path = diskMountPath(p.Mountpoint, hostMountPrefix)
 		du.Fstype = p.Fstype
 		usage = append(usage, du)
 		partitions = append(partitions, &p)
 	}
 
-	return usage, partitions, nil
+	return usage, partitions, mountedPaths, nil
+}
+
+func diskMountPath(mountpoint, hostMountPrefix string) string {
+	return filepath.Join(string(os.PathSeparator), strings.TrimPrefix(mountpoint, hostMountPrefix))
 }
 
 // NetProto returns network statistics for the entire system.

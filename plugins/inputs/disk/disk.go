@@ -26,8 +26,9 @@ type Disk struct {
 	FstabPath         string          `toml:"fstab_path"`
 	Log               telegraf.Logger `toml:"-"`
 
-	ps          psutil.PS
-	fstabReader func() ([]fstabEntry, error)
+	ps interface {
+		DiskUsageWithMounts(mountPointFilter, mountOptsExclude, fstypeExclude []string, includeMountPaths bool) ([]*disk.UsageStat, []*disk.PartitionStat, []string, error)
+	}
 }
 
 func (*Disk) SampleConfig() string {
@@ -43,25 +44,12 @@ func (ds *Disk) Init() error {
 }
 
 func (ds *Disk) Gather(acc telegraf.Accumulator) error {
-	disks, partitions, err := ds.ps.DiskUsage(ds.MountPoints, ds.IgnoreMountOpts, ds.IgnoreFS)
+	disks, partitions, mounts, err := ds.ps.DiskUsageWithMounts(ds.MountPoints, ds.IgnoreMountOpts, ds.IgnoreFS, ds.ReportMountStatus)
 	if err != nil {
 		return fmt.Errorf("error getting disk usage info: %w", err)
 	}
 
-	var expectedMounts []fstabEntry
-	var mountedPaths map[string]struct{}
-	if ds.ReportMountStatus {
-		expectedMounts, err = ds.readExpectedMounts()
-		if err != nil {
-			return fmt.Errorf("error reading fstab: %w", err)
-		}
-		mountedPaths = make(map[string]struct{}, len(disks))
-	}
-
 	for i, du := range disks {
-		if ds.ReportMountStatus {
-			mountedPaths[normalizeMountPath(du.Path)] = struct{}{}
-		}
 		if du.Total == 0 {
 			// Skip dummy filesystem (procfs, cgroupfs, ...)
 			continue
@@ -106,31 +94,33 @@ func (ds *Disk) Gather(acc telegraf.Accumulator) error {
 			"inodes_used":         du.InodesUsed,
 			"inodes_used_percent": inodesUsedPercent,
 		}
-		if ds.ReportMountStatus {
-			fields["mount_status"] = "mounted"
-		}
 		acc.AddGauge("disk", fields, tags)
 	}
 
 	if ds.ReportMountStatus {
-		ds.gatherUnmounted(acc, expectedMounts, mountedPaths)
+		if err := ds.gatherMountStatus(acc, mounts); err != nil {
+			acc.AddError(err)
+		}
 	}
 
 	return nil
 }
 
-func (ds *Disk) readExpectedMounts() ([]fstabEntry, error) {
-	if ds.fstabReader != nil {
-		return ds.fstabReader()
-	}
+func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator, mounts []string) error {
 	fstabPath := ds.FstabPath
 	if fstabPath == "" {
 		fstabPath = defaultFstabPath
 	}
-	return readFstabFile(fstabPath)
-}
+	expected, err := readFstabFile(fstabPath)
+	if err != nil {
+		return fmt.Errorf("error reading fstab: %w", err)
+	}
 
-func (ds *Disk) gatherUnmounted(acc telegraf.Accumulator, expected []fstabEntry, mountedPaths map[string]struct{}) {
+	mountedPaths := make(map[string]struct{}, len(mounts))
+	for _, p := range mounts {
+		mountedPaths[normalizeMountPath(p)] = struct{}{}
+	}
+
 	mountPointFilter := make(map[string]struct{}, len(ds.MountPoints))
 	for _, mp := range ds.MountPoints {
 		mountPointFilter[normalizeMountPath(mp)] = struct{}{}
@@ -154,9 +144,6 @@ func (ds *Disk) gatherUnmounted(acc telegraf.Accumulator, expected []fstabEntry,
 		}
 		seen[entry.mountpoint] = struct{}{}
 
-		if _, ok := mountedPaths[entry.mountpoint]; ok {
-			continue
-		}
 		if len(mountPointFilter) > 0 {
 			if _, ok := mountPointFilter[entry.mountpoint]; !ok {
 				continue
@@ -177,13 +164,11 @@ func (ds *Disk) gatherUnmounted(acc telegraf.Accumulator, expected []fstabEntry,
 			"path":   filepath.FromSlash(entry.mountpoint),
 			"device": strings.ReplaceAll(device, "/dev/", ""),
 			"fstype": entry.fstype,
-			"mode":   mountOptions(entry.opts).mode(),
 		}
-		fields := map[string]any{
-			"mount_status": "unmounted",
-		}
-		acc.AddGauge("disk", fields, tags)
+		_, mounted := mountedPaths[entry.mountpoint]
+		acc.AddGauge("disk_mount_status", map[string]any{"mounted": mounted}, tags)
 	}
+	return nil
 }
 
 func hasAnyOpt(opts []string, ignoreOpts map[string]struct{}) bool {

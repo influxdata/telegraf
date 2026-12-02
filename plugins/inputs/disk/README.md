@@ -38,8 +38,7 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## Bind mounts can be ignored with the special 'bind' option.
   # ignore_mount_opts = []
 
-  ## Report mount status ("mounted" or "unmounted") for filesystems, including
-  ## expected mounts defined in fstab that are not currently mounted.
+  ## Report whether each expected mount in fstab is mounted.
   # report_mount_status = false
 
   ## Path to the fstab file used when report_mount_status is enabled.
@@ -77,8 +76,18 @@ docker run -v /:/hostfs:ro -e HOST_MOUNT_PREFIX=/hostfs -e HOST_PROC=/hostfs/pro
     - inodes_total (integer, files)
     - inodes_used (integer, files)
     - inodes_used_percent (float, percent)
-    - mount_status (string, `"mounted"` or `"unmounted"`, when
-      `report_mount_status` is enabled)
+- disk_mount_status (when `report_mount_status` is enabled)
+  - tags:
+    - path (mount point path from fstab)
+    - device (device or source from fstab)
+    - fstype (filesystem type from fstab)
+  - fields:
+    - mounted (boolean, whether the mount point is present in the mount table)
+
+The plugin emits one status metric per eligible fstab mount point. The
+`mount_points`, `ignore_fs`, and `ignore_mount_opts` settings filter the fstab
+entries. Prometheus exposes the status as `disk_mount_status_mounted` with
+`1` for mounted and `0` for unmounted.
 
 ## Troubleshooting
 

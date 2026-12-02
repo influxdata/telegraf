@@ -73,6 +73,12 @@ func (m *MockPS) NetProto() ([]net.ProtoCountersStat, error) {
 	return r0, r1
 }
 
+// DiskUsageWithMounts returns disk usage and optionally the active mount paths.
+func (m *MockPS) DiskUsageWithMounts(mountPointFilter, mountOptsExclude, fstypeExclude []string, includeMountPaths bool) ([]*disk.UsageStat, []*disk.PartitionStat, []string, error) {
+	ret := m.Called(mountPointFilter, mountOptsExclude, fstypeExclude, includeMountPaths)
+	return ret.Get(0).([]*disk.UsageStat), ret.Get(1).([]*disk.PartitionStat), ret.Get(2).([]string), ret.Error(3)
+}
+
 // DiskIO returns the disk I/O statistics.
 func (m *MockPS) DiskIO(_ []string) (map[string]disk.IOCountersStat, error) {
 	ret := m.Called()
