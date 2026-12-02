@@ -1340,6 +1340,22 @@ func TestSwitchApply(t *testing.T) {
 				map[string]string{"db_level": "warning", "web_level": "info", "host": "a"}, map[string]any{"value": 1}, now),
 		},
 		{
+			name: "glob key with target switches every matching tag",
+			plugin: &Regex{TagSwitch: []switcher{{Key: "*_level", Target: "a_level", Cases: []switchCase{
+				{Pattern: "^x$", Value: "first"},
+				{Pattern: "^y$", Value: "second"},
+			}}}},
+			input: func() telegraf.Metric {
+				m := metric.New("app", map[string]string{"b_level": "x", "c_level": "y"}, map[string]any{"value": 1}, now)
+				// Leave spare capacity in the tag list, as an earlier processor might
+				m.AddTag("z", "z")
+				m.RemoveTag("z")
+				return m
+			}(),
+			expected: metric.New("app",
+				map[string]string{"a_level": "second", "b_level": "x", "c_level": "y"}, map[string]any{"value": 1}, now),
+		},
+		{
 			name: "switches see converted values",
 			plugin: &Regex{
 				Tags: []converter{{Key: "resp_code", Pattern: `^(\d)\d\d$`, Replacement: "${1}xx"}},

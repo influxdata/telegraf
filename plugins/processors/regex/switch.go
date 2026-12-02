@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/filter"
@@ -14,8 +13,7 @@ type switchCase struct {
 	Pattern string `toml:"pattern"`
 	Value   string `toml:"value"`
 
-	re       *regexp.Regexp
-	template bool
+	re *regexp.Regexp
 }
 
 // switcher maps the value of a tag or field to the value of the first case
@@ -57,7 +55,6 @@ func (s *switcher) setup() error {
 			return fmt.Errorf("case %d: %w", i+1, err)
 		}
 		c.re = re
-		c.template = strings.Contains(c.Value, "$")
 	}
 	return nil
 }
@@ -71,12 +68,6 @@ func (s *switcher) match(value string) (string, bool) {
 		if c.re == nil {
 			return c.Value, true
 		}
-		if !c.template {
-			if c.re.MatchString(value) {
-				return c.Value, true
-			}
-			continue
-		}
 		if idx := c.re.FindStringSubmatchIndex(value); idx != nil {
 			result := string(c.re.ExpandString(nil, c.Value, value, idx))
 			return result, result != ""
@@ -85,15 +76,9 @@ func (s *switcher) match(value string) (string, bool) {
 	return "", false
 }
 
-func (s *switcher) target(key string) string {
-	if s.Target != "" {
-		return s.Target
-	}
-	return key
-}
-
-// applyTags and applyFields collect the results before writing them, so a
-// switch never sees its own output.
+// applyTags collects the results before writing them, because AddTag inserts
+// into the sorted slice returned by TagList and would shift the tags not yet
+// visited.
 func (s *switcher) applyTags(m telegraf.Metric) {
 	var results []telegraf.Tag
 	for _, tag := range m.TagList() {
@@ -101,7 +86,11 @@ func (s *switcher) applyTags(m telegraf.Metric) {
 			continue
 		}
 		if result, ok := s.match(tag.Value); ok {
-			results = append(results, telegraf.Tag{Key: s.target(tag.Key), Value: result})
+			target := s.Target
+			if target == "" {
+				target = tag.Key
+			}
+			results = append(results, telegraf.Tag{Key: target, Value: result})
 		}
 	}
 	for _, r := range results {
@@ -110,7 +99,6 @@ func (s *switcher) applyTags(m telegraf.Metric) {
 }
 
 func (s *switcher) applyFields(m telegraf.Metric) {
-	var results []telegraf.Field
 	for _, field := range m.FieldList() {
 		if !s.filter.Match(field.Key) {
 			continue
@@ -119,11 +107,15 @@ func (s *switcher) applyFields(m telegraf.Metric) {
 		if !ok {
 			continue
 		}
-		if result, ok := s.match(value); ok {
-			results = append(results, telegraf.Field{Key: s.target(field.Key), Value: result})
+		result, ok := s.match(value)
+		if !ok {
+			continue
 		}
-	}
-	for _, r := range results {
-		m.AddField(r.Key, r.Value)
+
+		target := s.Target
+		if target == "" {
+			target = field.Key
+		}
+		m.AddField(target, result)
 	}
 }
