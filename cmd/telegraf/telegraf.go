@@ -431,19 +431,25 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 	var directories []string
 
 	defaults := len(t.config) == 0 && len(t.configDir) == 0
+	defaultLocations := make([]string, 0, 3)
 	if defaults {
 		f, d, r := getDefaultConfigPath()
 		if f != "" {
+			defaultLocations = append(defaultLocations, f)
 			if _, err := os.Stat(f); err == nil {
 				configurations = append(configurations, f)
 			}
 		}
 		if d != "" {
+			defaultLocations = append(defaultLocations, d)
+
+			// Silently ignore a non-existing default directory
 			if _, err := os.Stat(d); err == nil {
 				directories = append(directories, d)
 			}
 		}
 		if r != "" {
+			defaultLocations = append(defaultLocations, r)
 			configurations = append(configurations, r)
 		}
 	} else {
@@ -465,7 +471,13 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 	}
 
 	if len(configurations) == 0 {
-		return nil, errors.New("no configuration files found")
+		var err error
+		if !defaults {
+			err = fmt.Errorf("no configuration files found in %q", strings.Join(append(t.config, t.configDir...), ","))
+		} else {
+			err = fmt.Errorf("no configuration files found in default locations %q", strings.Join(defaultLocations, ","))
+		}
+		return nil, err
 	}
 
 	return configurations, nil
@@ -605,7 +617,7 @@ func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {
 	return ag.Run(ctx)
 }
 
-// GetDefaultConfigPath will try to find a default config file at these
+// getDefaultConfigPath will try to find a default config file at these
 // locations (in order):
 //  1. $TELEGRAF_CONFIG_PATH
 //  2. $HOME/.telegraf/telegraf.conf
