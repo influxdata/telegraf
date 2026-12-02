@@ -140,7 +140,9 @@ func (n *namespaceGoroutine) start() error {
 			started <- err
 			return
 		}
-		if !initialNamespace.Equal(n.handle) {
+		isInitialNamespace := initialNamespace.Equal(n.handle)
+		initialNamespace.Close()
+		if !isInitialNamespace {
 			if err := netns.Set(n.handle); err != nil {
 				n.log.Errorf("Could not switch to namespace %q: %s", n.namespaceName, err.Error())
 				started <- err

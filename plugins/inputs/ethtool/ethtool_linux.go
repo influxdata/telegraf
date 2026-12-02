@@ -245,6 +245,8 @@ func (c *commandEthtool) init() error {
 	if err != nil {
 		return err
 	}
+	defer initialNamespace.Close()
+
 	nspaceGoroutine := &namespaceGoroutine{
 		namespaceName: "",
 		handle:        initialNamespace,
@@ -289,6 +291,11 @@ func (c *commandEthtool) interfaces(includeNamespaces bool) ([]namespacedInterfa
 	// with the handle for the initial namespace because we've already created
 	// its goroutine in Init().
 	handles := make(map[string]netns.NsHandle)
+	defer func() {
+		for _, handle := range handles {
+			handle.Close()
+		}
+	}()
 
 	if includeNamespaces {
 		namespaces, err := os.ReadDir(namespaceDirectory)
