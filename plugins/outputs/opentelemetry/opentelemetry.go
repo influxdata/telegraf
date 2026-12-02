@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
 	_ "google.golang.org/grpc/encoding/gzip" // Blank import to allow gzip encoding
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/resolver"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
@@ -111,18 +113,30 @@ func (o *OpenTelemetry) Connect() error {
 	}
 	o.metricsConverter = metricsConverter
 
-	protocol := "grpc"
-	if strings.HasPrefix(o.ServiceAddress, "http://") || strings.HasPrefix(o.ServiceAddress, "https://") {
-		protocol = "http"
+	// An address without a scheme is a gRPC host:port
+	address := o.ServiceAddress
+	if !strings.Contains(address, "://") {
+		address = "grpc://" + address
 	}
-	switch protocol {
-	case "", "grpc":
+	u, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("parsing service address failed: %w", err)
+	}
+	switch u.Scheme {
+	case "grpc":
 		o.otlpMetricClient = &gRPCClient{}
-	case "http":
+		address = u.Host
+	case "http", "https":
 		o.otlpMetricClient = &httpClient{}
+	default:
+		// Keep gRPC resolver targets such as dns:/// or unix:// working
+		if resolver.Get(u.Scheme) == nil {
+			return fmt.Errorf("invalid scheme %q in service address", u.Scheme)
+		}
+		o.otlpMetricClient = &gRPCClient{}
 	}
 	clientCfg := &clientConfig{
-		ServiceAddress:  o.ServiceAddress,
+		ServiceAddress:  address,
 		TLSConfig:       &o.ClientConfig,
 		Compression:     o.Compression,
 		CoralogixConfig: o.Coralogix,
