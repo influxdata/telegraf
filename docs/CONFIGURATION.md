@@ -377,6 +377,13 @@ The agent table configures Telegraf and the defaults used across all plugins.
   improve data durability and reduce the chance for data loss. This is only
   supported at the agent level.
 
+  [Tracking metrics][tracking] are not kept across restarts. The `disk`
+  buffer drops tracking metrics written before the restart and relies on the
+  source to send the unacknowledged messages again. Configure the input for
+  redelivery, for example `inputs.mqtt_consumer` needs `qos` set to 1 or 2,
+  `persistent_session = true` and a fixed `client_id`, otherwise those metrics
+  are lost.
+
 - **buffer_directory**:
   The directory to use when in `disk` buffer mode. Each output plugin will make
   another subdirectory in this directory with the output plugin's ID. The
@@ -1010,3 +1017,4 @@ Reference the detailed [TLS][] documentation.
 [glob pattern]: https://github.com/gobwas/glob#syntax
 [flags]: /docs/COMMANDS_AND_FLAGS.md
 [tsd010]: /docs/specs/tsd-010-labels-and-selectors.md
+[tracking]: /docs/METRICS.md#tracking-metrics
