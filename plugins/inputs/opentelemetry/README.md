@@ -44,9 +44,9 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
 # Receive OpenTelemetry traces, metrics, logs and profiles over gRPC or HTTP
 [[inputs.opentelemetry]]
   ## Address and protocol to listen on in the form "<protocol>://host[:port]".
-  ## Supported protocols are "grpc" (default port 4317) and
-  ## "http" (default port 4318). For HTTP, an optional "base path" can be
-  ## specified for the signal endpoints.
+  ## Supported protocols are "grpc" (default port 4317), "http" and "https"
+  ## (default port 4318). For HTTP, an optional "base path" can be specified for
+  ## the signal endpoints.
   # service_address = "grpc://0.0.0.0:4317"
 
   ## Timeout for new connection (grpc) or read timeouts for header and body (http)
