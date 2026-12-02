@@ -1434,6 +1434,13 @@ func (c *Config) addOutput(name, source string, table *ast.Table) error {
 		}
 	}
 
+	// Identically configured outputs get the same ID and would share one disk
+	// buffer directory
+	if outputConfig.BufferStrategy == "disk_write_through" &&
+		slices.ContainsFunc(c.Outputs, func(o *models.RunningOutput) bool { return o.Config.ID == outputConfig.ID }) {
+		return fmt.Errorf("outputs.%s is configured identically to another output and would share its disk buffer, set a distinct alias", name)
+	}
+
 	ro, err := models.NewRunningOutput(output, outputConfig, c.Agent.MetricBatchSize, c.Agent.MetricBufferLimit)
 	if err != nil {
 		return err

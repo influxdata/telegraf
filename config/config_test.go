@@ -523,6 +523,27 @@ func TestConfig_TestModeSkipsOutputBuffer(t *testing.T) {
 	require.NotNil(t, output.Serializer)
 }
 
+func TestConfig_DiskBufferDuplicateOutputs(t *testing.T) {
+	agent := fmt.Sprintf("[agent]\n  buffer_strategy = \"disk\"\n  buffer_directory = %q\n", t.TempDir())
+	output := "[[outputs.serializer_test_new]]\n  data_format = \"json\"\n"
+
+	c := config.NewConfig()
+	err := c.LoadConfigData([]byte(agent+output+output), config.EmptySourcePath)
+	for _, o := range c.Outputs {
+		o.Close()
+	}
+	require.ErrorContains(t, err, "would share its disk buffer, set a distinct alias")
+
+	c = config.NewConfig()
+	err = c.LoadConfigData([]byte(agent+output+output+"  alias = \"second\"\n"), config.EmptySourcePath)
+	for _, o := range c.Outputs {
+		o.Close()
+	}
+	require.NoError(t, err)
+	require.Len(t, c.Outputs, 2)
+	require.NotEqual(t, c.Outputs[0].Config.ID, c.Outputs[1].Config.ID)
+}
+
 func TestConfig_SliceComment(t *testing.T) {
 	c := config.NewConfig()
 	require.NoError(t, c.LoadConfig("./testdata/slice_comment.toml"))
