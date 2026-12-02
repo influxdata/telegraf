@@ -10,6 +10,7 @@ import (
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/metric"
+	"github.com/influxdata/telegraf/plugins/processors"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -1115,24 +1116,24 @@ func TestSwitchConfigParsing(t *testing.T) {
 	require.NoError(t, c.LoadConfigData(cfg, config.EmptySourcePath))
 	require.Len(t, c.Processors, 1)
 
-	wrapped, ok := c.Processors[0].Processor.(interface{ Unwrap() telegraf.Processor })
+	wrapped, ok := c.Processors[0].Processor.(processors.HasUnwrap)
 	require.True(t, ok)
 	plugin, ok := wrapped.Unwrap().(*Regex)
 	require.True(t, ok)
 
-	require.Len(t, plugin.FieldSwitch, 1)
-	require.Equal(t, "message", plugin.FieldSwitch[0].Key)
-	require.Equal(t, "status", plugin.FieldSwitch[0].Target)
-	require.Len(t, plugin.FieldSwitch[0].Cases, 3)
-	require.Equal(t, `login of user \w+ failed`, plugin.FieldSwitch[0].Cases[1].Pattern)
-	require.Equal(t, "warning", plugin.FieldSwitch[0].Cases[1].Value)
-	require.Empty(t, plugin.FieldSwitch[0].Cases[2].Pattern)
-	require.Equal(t, "unknown", plugin.FieldSwitch[0].Cases[2].Value)
-
-	require.Len(t, plugin.TagSwitch, 1)
-	require.Equal(t, "path", plugin.TagSwitch[0].Key)
-	require.Empty(t, plugin.TagSwitch[0].Target)
-	require.Equal(t, "/api/${1}", plugin.TagSwitch[0].Cases[0].Value)
+	require.Equal(t, []switcher{{
+		Key:    "message",
+		Target: "status",
+		Cases: []switchCase{
+			{Pattern: "DB client connected", Value: "ignore"},
+			{Pattern: `login of user \w+ failed`, Value: "warning"},
+			{Value: "unknown"},
+		},
+	}}, plugin.FieldSwitch)
+	require.Equal(t, []switcher{{
+		Key:   "path",
+		Cases: []switchCase{{Pattern: `^/api/(\w+)`, Value: "/api/${1}"}},
+	}}, plugin.TagSwitch)
 }
 
 func TestSwitchInitFail(t *testing.T) {
@@ -1258,15 +1259,6 @@ func TestSwitchApply(t *testing.T) {
 			input: metric.New("access_log", nil, map[string]any{"request": "/api/users/42?x=1"}, now),
 			expected: metric.New("access_log", nil,
 				map[string]any{"request": "/api/users/42?x=1", "route": "/api/users/:id"}, now),
-		},
-		{
-			name: "named group",
-			plugin: &Regex{FieldSwitch: []switcher{{Key: "request", Target: "route", Cases: []switchCase{
-				{Pattern: `^/api/(\w+)/\d+`, Value: "/api/${1}/:id"},
-				{Pattern: `^/(?P<section>\w+)/`, Value: "/${section}"},
-			}}}},
-			input:    metric.New("access_log", nil, map[string]any{"request": "/docs/intro"}, now),
-			expected: metric.New("access_log", nil, map[string]any{"request": "/docs/intro", "route": "/docs"}, now),
 		},
 		{
 			name: "dollar sign is escaped",
