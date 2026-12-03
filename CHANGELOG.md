@@ -1,8 +1,6 @@
 <!-- markdownlint-disable MD013 MD024 -->
 # Changelog
 
-### Important Changes
-
 ## Unreleased
 
 ### Important Changes
