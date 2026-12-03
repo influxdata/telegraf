@@ -3,11 +3,12 @@
 
 ### Important Changes
 
+## Unreleased
+
 - PR [#19291](https://github.com/influxdata/telegraf/pull/19291) now reports
   powered-off VMs in the `inputs.vsphere` plugin. Please drop those machines
   using `tagpass = {"powerstate" = ["poweredOn"]}` in your config if you don't
   need them.
-## Unreleased
 
 ### Important Changes
 
