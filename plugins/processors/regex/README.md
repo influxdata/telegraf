@@ -60,6 +60,34 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
     ## field-name is used as target.
     # result_key = "method"
 
+  ## Tag value switch(es). Multiple instances are allowed.
+  # [[processors.regex.tag_switch]]
+    ## Tag(s) to process with optional glob expressions such as '*'.
+    # key = "level"
+    ## Name of the target tag defaulting to the processed tag if not specified.
+    # target = "severity"
+    ## Ordered cases, the value of the first matching pattern is used and can
+    ## reference regexp groups e.g. ${1}. A case without pattern is the default.
+    # switch = [
+    #   { pattern = '(?i)^(err|crit)', value = "error" },
+    #   { pattern = '(?i)^warn', value = "warning" },
+    #   { value = "info" },
+    # ]
+
+  ## Field value switch(es). Multiple instances are allowed.
+  # [[processors.regex.field_switch]]
+    ## Field(s) to process with optional glob expressions such as '*'.
+    # key = "message"
+    ## Name of the target field defaulting to the processed field if not
+    ## specified.
+    # target = "status"
+    ## Ordered cases, see 'tag_switch' above.
+    # switch = [
+    #   { pattern = 'DB client connected', value = "ignore" },
+    #   { pattern = 'Database is shutting down', value = "critical" },
+    #   { value = "unknown" },
+    # ]
+
   ## Rename metric fields
   [[processors.regex.field_rename]]
     ## Regular expression to match on the field name
@@ -90,8 +118,9 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
     replacement = "${1}"
 ```
 
-Please note, you can use multiple `tags`, `fields`, `tag_rename`, `field_rename`
-and `metric_rename` sections in one processor. All of those are applied.
+Please note, you can use multiple `tags`, `fields`, `tag_switch`,
+`field_switch`, `tag_rename`, `field_rename` and `metric_rename` sections in one
+processor. All of those are applied in this order.
 
 ### Tag and field _value_ conversions
 
@@ -120,6 +149,28 @@ to be named in the `pattern`. Additional non-capturing ones or other
 expressions are allowed. Furthermore, neither `replacement` nor `result_key`
 can be set as the resulting tag/field name is the name of the group and the
 value corresponds to the group's content.
+
+### Tag and field _value_ switches
+
+The `tag_switch` and `field_switch` sections map the values of tags or fields
+matching the `key`, which can contain glob statements, to one of a few values,
+like a `switch` statement. The `switch` cases are tried in order and the
+`value` of the first case whose `pattern` matches is written to the `target`
+tag or field, defaulting to the processed one. The `value` replaces the whole
+value and can reference capturing groups like `replacement` does, e.g. `${1}`;
+use `$$` for a literal `$`. If the matching case expands to an empty value,
+nothing is written.
+
+A case without `pattern` is the default. It applies when no other case matches,
+must be the last case and its `value` is taken literally. Without a default,
+the tag or field is left unchanged if no case matches. For `field_switch`, the
+field value has to be of type `string`.
+
+To apply different cases to different metrics, use one processor per set of
+cases and select the metrics with [metric filtering][filtering] such as
+`metricpass`.
+
+[filtering]: ../../../docs/CONFIGURATION.md#metric-filtering
 
 ### Tag and field _name_ conversions
 
@@ -223,6 +274,31 @@ will result in
 ```diff
 -nginx_requests,verb=GET,resp_code=200 request="/api/search/?category=plugins&q=regex&sort=asc",referrer="-",ident="-",http_version=1.1,agent="UserAgent",client_ip="127.0.0.1",auth="-",resp_bytes=270i 1519652321000000000
 +nginx_requests,verb=GET,resp_code=200 request="/api/search/?category=plugins&q=regex&sort=asc",method="search",category="plugins",referrer="-",ident="-",http_version=1.1,agent="UserAgent",client_ip="127.0.0.1",auth="-",resp_bytes=270i 1519652321000000000
+```
+
+### Switching values
+
+Normalize the request path into a `route` field:
+
+```toml
+[[processors.regex]]
+  namepass = ["nginx_requests"]
+
+  [[processors.regex.field_switch]]
+    key = "request"
+    target = "route"
+    switch = [
+      { pattern = '^/api/(\w+)/', value = "/api/${1}" },
+      { pattern = '^/static/', value = "/static" },
+      { value = "other" },
+    ]
+```
+
+will result in
+
+```diff
+-nginx_requests,verb=GET,resp_code=200 request="/api/search/?category=plugins&q=regex&sort=asc",referrer="-",ident="-",http_version=1.1,agent="UserAgent",client_ip="127.0.0.1",auth="-",resp_bytes=270i 1519652321000000000
++nginx_requests,verb=GET,resp_code=200 request="/api/search/?category=plugins&q=regex&sort=asc",route="/api/search",referrer="-",ident="-",http_version=1.1,agent="UserAgent",client_ip="127.0.0.1",auth="-",resp_bytes=270i 1519652321000000000
 ```
 
 ### Metric renaming
