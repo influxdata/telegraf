@@ -1068,6 +1068,66 @@ func TestTimeout(t *testing.T) {
 	checkOutput(t, &acc, expectedFields, expectedTags, absentFields, absentTags)
 }
 
+func TestBodyReadTimeout(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if _, err := io.WriteString(w, "partial response"); err != nil {
+			t.Errorf("writing partial response: %v", err)
+			return
+		}
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flushing partial response: %v", err)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer ts.Close()
+
+	tests := []struct {
+		name                string
+		responseStringMatch string
+	}{
+		{
+			name: "without response_string_match",
+		},
+		{
+			name:                "with response_string_match",
+			responseStringMatch: "expected",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &HTTPResponse{
+				Log:                 testutil.Logger{},
+				URLs:                []string{ts.URL},
+				Method:              http.MethodGet,
+				ResponseTimeout:     config.Duration(time.Second),
+				ResponseStringMatch: tt.responseStringMatch,
+			}
+
+			var acc testutil.Accumulator
+			require.NoError(t, h.Init())
+			require.NoError(t, h.Gather(&acc))
+
+			expectedFields := map[string]any{
+				"http_response_code": http.StatusOK,
+				"response_time":      nil,
+				"result_type":        "timeout",
+				"result_code":        4,
+			}
+			expectedTags := map[string]any{
+				"server":      ts.URL,
+				"method":      http.MethodGet,
+				"status_code": "200",
+				"result":      "timeout",
+			}
+			absentFields := []string{"content_length", "response_string_match"}
+			checkOutput(t, &acc, expectedFields, expectedTags, absentFields, nil)
+		})
+	}
+}
+
 func TestBadRegex(t *testing.T) {
 	mux := setUpTestMux()
 	ts := httptest.NewServer(mux)
@@ -1090,12 +1150,11 @@ func TestBadRegex(t *testing.T) {
 }
 
 type fakeClient struct {
-	statusCode int
-	err        error
+	err error
 }
 
 func (f *fakeClient) Do(_ *http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: f.statusCode}, f.err
+	return nil, f.err
 }
 
 func TestNetworkErrors(t *testing.T) {
