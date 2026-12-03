@@ -69,6 +69,42 @@ Prometheus labels are produced for each tag.
 
 **Note:** String fields are ignored and do not produce Prometheus metrics.
 
+### Metric type mapping
+
+The `prometheus_metric_types` setting overrides the type of the Telegraf metric
+for all metric names matching one of the given patterns. If a name matches
+both a `counter` and a `gauge` pattern, the metric is exported as a gauge.
+
+For histograms and summaries, the patterns are matched against the name of the
+metric family, i.e. without the `_bucket`, `_sum` and `_count` suffixes. As a
+histogram or summary cannot be represented as a single counter or gauge value,
+each of its fields is exported as a separate series keeping its suffix. The
+`le` and `quantile` tags are kept as labels to distinguish the individual
+buckets and quantiles.
+
+For example, with `gauge = ["http_*"]` the histogram
+
+```text
+prometheus,le=0.1 http_request_duration_seconds_bucket=1 0
+prometheus,le=+Inf http_request_duration_seconds_bucket=2 0
+prometheus http_request_duration_seconds_count=2,http_request_duration_seconds_sum=0.5 0
+```
+
+is exported as
+
+```text
+# HELP http_request_duration_seconds_bucket Telegraf collected metric
+# TYPE http_request_duration_seconds_bucket gauge
+http_request_duration_seconds_bucket{le="+Inf"} 2
+http_request_duration_seconds_bucket{le="0.1"} 1
+# HELP http_request_duration_seconds_count Telegraf collected metric
+# TYPE http_request_duration_seconds_count gauge
+http_request_duration_seconds_count 2
+# HELP http_request_duration_seconds_sum Telegraf collected metric
+# TYPE http_request_duration_seconds_sum gauge
+http_request_duration_seconds_sum 0.5
+```
+
 ## Example
 
 ### Example Input

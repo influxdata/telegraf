@@ -56,15 +56,18 @@ func (mt *MetricTypes) Init() error {
 }
 
 // DetermineType determines the type of the metric based on its name and the configured filters.
-func (mt *MetricTypes) DetermineType(name string, m telegraf.Metric) telegraf.ValueType {
+func (mt *MetricTypes) DetermineType(name string, m telegraf.Metric) (telegraf.ValueType, bool) {
+	var matched bool
 	metricType := m.Type()
 	if mt.filterCounter != nil && mt.filterCounter.Match(name) {
 		metricType = telegraf.Counter
+		matched = true
 	}
 	if mt.filterGauge != nil && mt.filterGauge.Match(name) {
 		metricType = telegraf.Gauge
+		matched = true
 	}
-	return metricType
+	return metricType, matched
 }
 
 func (s *Serializer) Init() error {
