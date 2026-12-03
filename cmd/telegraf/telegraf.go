@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -31,7 +33,11 @@ import (
 	"github.com/influxdata/telegraf/plugins/secretstores"
 )
 
-var stop chan struct{}
+var (
+	stop                      chan struct{}
+	defaultConfigFileLocation = "/etc/telegraf/telegraf.conf"
+	defaultConfigDirLocation  = "/etc/telegraf/telegraf.d"
+)
 
 type GlobalFlags struct {
 	config                  []string
@@ -190,8 +196,11 @@ func (t *Telegraf) reloadLoop() error {
 					// May need to update the list of known config files
 					// if a delete or create occurred. That way on the reload
 					// we ensure we watch the correct files.
-					if err := t.getConfigFiles(); err != nil {
+					configurations, err := t.getConfigFiles()
+					if err != nil {
 						log.Println("E! Error loading config files: ", err)
+					} else {
+						t.configFiles = configurations
 					}
 					<-reload
 					reload <- true
@@ -404,38 +413,74 @@ func (t *Telegraf) loadConfiguration() (*config.Config, error) {
 	c.SecretStoreFilters = t.secretstoreFilters
 	c.TestMode = !t.once && (t.test || t.testWait != 0)
 
-	if err := t.getConfigFiles(); err != nil {
+	configurations, err := t.getConfigFiles()
+	if err != nil {
 		return c, err
 	}
+	t.configFiles = configurations
+
 	if err := c.LoadAll(t.configFiles...); err != nil {
 		return c, err
 	}
 	return c, nil
 }
 
-func (t *Telegraf) getConfigFiles() error {
-	var configFiles []string
+func (t *Telegraf) getConfigFiles() ([]string, error) {
+	// If no configuration files are specified use the default locations
+	var configurations []string
+	var directories []string
 
-	configFiles = append(configFiles, t.config...)
-	for _, fConfigDirectory := range t.configDir {
-		files, err := config.WalkDirectory(fConfigDirectory)
-		if err != nil {
-			return fmt.Errorf("reading config directory failed: %w", err)
+	defaults := len(t.config) == 0 && len(t.configDir) == 0
+	defaultLocations := make([]string, 0, 3)
+	if defaults {
+		f, d, r := getDefaultConfigPath()
+		if f != "" {
+			defaultLocations = append(defaultLocations, f)
+			if _, err := os.Stat(f); err == nil {
+				configurations = append(configurations, f)
+			}
 		}
-		configFiles = append(configFiles, files...)
+		if d != "" {
+			defaultLocations = append(defaultLocations, d)
+
+			// Silently ignore a non-existing default directory
+			if _, err := os.Stat(d); err == nil {
+				directories = append(directories, d)
+			}
+		}
+		if r != "" {
+			defaultLocations = append(defaultLocations, r)
+			configurations = append(configurations, r)
+		}
+	} else {
+		configurations = slices.Clone(t.config)
+		directories = slices.Clone(t.configDir)
 	}
 
-	// load default config paths if none are found
-	if len(configFiles) == 0 {
-		defaultFiles, err := config.GetDefaultConfigPath()
+	// Walk all given directories and collect all available configuration files
+	for _, dir := range directories {
+		files, err := config.WalkDirectory(dir)
 		if err != nil {
-			return fmt.Errorf("unable to load default config paths: %w", err)
+			// Only print a warning if the directory is coming from defaults
+			if !defaults {
+				return nil, fmt.Errorf("reading config directory failed: %w", err)
+			}
+			log.Printf("W! Unable to read default config directory %q: %v", dir, err)
 		}
-		configFiles = append(configFiles, defaultFiles...)
+		configurations = append(configurations, files...)
 	}
 
-	t.configFiles = configFiles
-	return nil
+	if len(configurations) == 0 {
+		var err error
+		if !defaults {
+			err = fmt.Errorf("no configuration files found in %q", strings.Join(append(t.config, t.configDir...), ","))
+		} else {
+			err = fmt.Errorf("no configuration files found in default locations %q", strings.Join(defaultLocations, ","))
+		}
+		return nil, err
+	}
+
+	return configurations, nil
 }
 
 func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {
@@ -570,6 +615,40 @@ func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {
 	}
 
 	return ag.Run(ctx)
+}
+
+// getDefaultConfigPath will try to find a default config file at these
+// locations (in order):
+//  1. $TELEGRAF_CONFIG_PATH
+//  2. $HOME/.telegraf/telegraf.conf
+//  3. /etc/telegraf/telegraf.conf and /etc/telegraf/telegraf.d
+func getDefaultConfigPath() (file, directory, remote string) {
+	envfile := os.Getenv("TELEGRAF_CONFIG_PATH")
+	homefile := os.ExpandEnv("${HOME}/.telegraf/telegraf.conf")
+	etcfile := defaultConfigFileLocation
+	etcfolder := defaultConfigDirLocation
+
+	if runtime.GOOS == "windows" {
+		programFiles := os.Getenv("ProgramFiles")
+		if programFiles == "" { // Should never happen
+			programFiles = `C:\Program Files`
+		}
+		etcfile = programFiles + `\Telegraf\telegraf.conf`
+		etcfolder = programFiles + `\Telegraf\telegraf.d\`
+	}
+
+	for _, path := range []string{envfile, homefile} {
+		if isURL(path) {
+			return "", "", path
+		}
+		if _, err := os.Stat(path); err == nil {
+			return path, "", ""
+		}
+	}
+
+	// At this point we should return the default locations for configs being
+	// under /etc/telegraf and `C:\Program Files\Telegraf`, respectively.
+	return etcfile, etcfolder, ""
 }
 
 // isURL checks if string is valid url
