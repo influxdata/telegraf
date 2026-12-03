@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf"
@@ -674,5 +675,60 @@ func TestSanitizeLabelName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.expected, sanitizeLabelName(tt.input))
 		})
+	}
+}
+
+func TestWriteEscapesSpecialCharactersInFieldValues(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	defer ts.Close()
+
+	u, err := url.Parse("http://" + ts.Listener.Addr().String())
+	require.NoError(t, err)
+
+	var line string
+	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			t.Error(err)
+			return
+		}
+
+		var s Request
+		if err := json.Unmarshal(payload, &s); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			t.Error(err)
+			return
+		}
+		line = s.Streams[0].Logs[0][1]
+
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	l := Loki{Domain: u.String()}
+	require.NoError(t, l.Connect())
+	require.NoError(t, l.Write([]telegraf.Metric{metric.New(
+		"log",
+		map[string]string{},
+		map[string]any{
+			"message": `he said "hi"`,
+			"path":    `C:\temp`,
+			"text":    "line1\nline2",
+			"count":   3.14,
+		},
+		time.Unix(123, 0),
+	)}))
+
+	require.NotEmpty(t, line)
+
+	// Field order comes from a map, so assert the escaped fragments instead of
+	// the whole line.
+	for _, want := range []string{
+		`message="he said \"hi\""`,
+		`path="C:\\temp"`,
+		`text="line1\nline2"`,
+		`count="3.14"`,
+	} {
+		assert.Contains(t, line, want)
 	}
 }
