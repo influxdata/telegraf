@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type OAuth2 struct {
 	Endpoint     string          `toml:"token_endpoint"`
 	Tenant       string          `toml:"tenant_id"`
 	ExpiryMargin config.Duration `toml:"token_expiry_margin"`
+	Timeout      config.Duration `toml:"timeout"`
 	TokenConfigs []tokenConfig   `toml:"token"`
 	Log          telegraf.Logger `toml:"-"`
 
@@ -87,6 +89,10 @@ func (o *OAuth2) Init() error {
 	if !acceptCustomEndpoint && o.Endpoint != "" {
 		return fmt.Errorf("'token_endpoint' cannot be set for service %q", o.Service)
 	}
+
+	// Without a client in the context the token requests use the default
+	// client, which never times out
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: time.Duration(o.Timeout)})
 
 	// Setup the token sources
 	o.sources = make(map[string]oauth2.TokenSource, len(o.TokenConfigs))
@@ -185,6 +191,9 @@ func (o *OAuth2) GetResolver(key string) (telegraf.ResolveFunc, error) {
 
 func init() {
 	secretstores.Add("oauth2", func(_ string) telegraf.SecretStore {
-		return &OAuth2{ExpiryMargin: config.Duration(time.Second)}
+		return &OAuth2{
+			ExpiryMargin: config.Duration(time.Second),
+			Timeout:      config.Duration(5 * time.Second),
+		}
 	})
 }
