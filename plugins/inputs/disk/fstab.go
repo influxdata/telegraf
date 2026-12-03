@@ -10,7 +10,10 @@ import (
 	"strings"
 )
 
-const defaultFstabPath = "/etc/fstab"
+const (
+	defaultFstabPath    = "/etc/fstab"
+	systemdAutomountOpt = "x-systemd.automount"
+)
 
 type fstabEntry struct {
 	device     string
@@ -99,7 +102,8 @@ func parseFstab(r io.Reader) ([]fstabEntry, error) {
 		if len(fields) >= 4 {
 			opts = strings.Split(fields[3], ",")
 		}
-		if slices.Contains(opts, "noauto") {
+		// systemd ignores noauto when the entry sets up an automount.
+		if slices.Contains(opts, "noauto") && !slices.Contains(opts, systemdAutomountOpt) {
 			continue
 		}
 

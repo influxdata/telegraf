@@ -4,6 +4,7 @@ package disk
 import (
 	_ "embed"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,7 +28,9 @@ type Disk struct {
 	Log               telegraf.Logger `toml:"-"`
 
 	ps interface {
-		DiskUsageWithMounts(mountPointFilter, mountOptsExclude, fstypeExclude []string, includeMountPaths bool) ([]*disk.UsageStat, []*disk.PartitionStat, []string, error)
+		DiskUsage(mountPointFilter, mountOptsExclude, fstypeExclude []string) ([]*disk.UsageStat, []*disk.PartitionStat, error)
+		Partitions(all bool) ([]disk.PartitionStat, error)
+		OSGetenv(key string) string
 	}
 }
 
@@ -44,7 +47,7 @@ func (ds *Disk) Init() error {
 }
 
 func (ds *Disk) Gather(acc telegraf.Accumulator) error {
-	disks, partitions, mounts, err := ds.ps.DiskUsageWithMounts(ds.MountPoints, ds.IgnoreMountOpts, ds.IgnoreFS, ds.ReportMountStatus)
+	disks, partitions, err := ds.ps.DiskUsage(ds.MountPoints, ds.IgnoreMountOpts, ds.IgnoreFS)
 	if err != nil {
 		return fmt.Errorf("error getting disk usage info: %w", err)
 	}
@@ -98,7 +101,7 @@ func (ds *Disk) Gather(acc telegraf.Accumulator) error {
 	}
 
 	if ds.ReportMountStatus {
-		if err := ds.gatherMountStatus(acc, mounts); err != nil {
+		if err := ds.gatherMountStatus(acc); err != nil {
 			acc.AddError(err)
 		}
 	}
@@ -106,7 +109,7 @@ func (ds *Disk) Gather(acc telegraf.Accumulator) error {
 	return nil
 }
 
-func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator, mounts []string) error {
+func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator) error {
 	fstabPath := ds.FstabPath
 	if fstabPath == "" {
 		fstabPath = defaultFstabPath
@@ -116,9 +119,22 @@ func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator, mounts []string) err
 		return fmt.Errorf("error reading fstab: %w", err)
 	}
 
+	mounts, err := ds.ps.Partitions(true)
+	if err != nil {
+		return fmt.Errorf("error reading mount table: %w", err)
+	}
+
+	hostMountPrefix := ds.ps.OSGetenv("HOST_MOUNT_PREFIX")
 	mountedPaths := make(map[string]struct{}, len(mounts))
-	for _, p := range mounts {
-		mountedPaths[normalizeMountPath(p)] = struct{}{}
+	automountPaths := make(map[string]struct{})
+	for _, mount := range mounts {
+		path := filepath.Join(string(os.PathSeparator), strings.TrimPrefix(mount.Mountpoint, hostMountPrefix))
+		path = normalizeMountPath(path)
+		if mount.Fstype == "autofs" {
+			automountPaths[path] = struct{}{}
+		} else {
+			mountedPaths[path] = struct{}{}
+		}
 	}
 
 	mountPointFilter := make(map[string]struct{}, len(ds.MountPoints))
@@ -166,6 +182,10 @@ func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator, mounts []string) err
 			"fstype": entry.fstype,
 		}
 		_, mounted := mountedPaths[entry.mountpoint]
+		if !mounted && slices.Contains(entry.opts, systemdAutomountOpt) {
+			// An idle automount is ready to mount on access.
+			_, mounted = automountPaths[entry.mountpoint]
+		}
 		acc.AddGauge("disk_mount_status", map[string]any{"mounted": mounted}, tags)
 	}
 	return nil

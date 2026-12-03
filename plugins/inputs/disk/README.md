@@ -82,11 +82,14 @@ docker run -v /:/hostfs:ro -e HOST_MOUNT_PREFIX=/hostfs -e HOST_PROC=/hostfs/pro
     - device (device or source from fstab)
     - fstype (filesystem type from fstab)
   - fields:
-    - mounted (boolean, whether the mount point is present in the mount table)
+    - mounted (boolean, whether the mount point is mounted or ready to automount)
 
 The plugin emits one status metric per eligible fstab mount point. The
 `mount_points`, `ignore_fs`, and `ignore_mount_opts` settings filter the fstab
-entries. Prometheus exposes the status as `disk_mount_status_mounted` with
+entries. For an fstab entry with `x-systemd.automount`, an active `autofs`
+trigger counts as mounted even when the backing filesystem is idle or has
+yet to mount. The trigger indicates readiness to attempt the mount.
+Prometheus exposes the status as `disk_mount_status_mounted` with
 `1` for mounted and `0` for unmounted.
 
 ## Troubleshooting

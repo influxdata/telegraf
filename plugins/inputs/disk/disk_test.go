@@ -486,10 +486,10 @@ func TestDiskStats(t *testing.T) {
 		},
 	}
 
-	mps.On("DiskUsageWithMounts", []string(nil), []string(nil), []string(nil), false).Return(duAll, psAll, []string(nil), nil)
-	mps.On("DiskUsageWithMounts", []string{"/", "/dev"}, []string(nil), []string(nil), false).Return(duMountFiltered, psMountFiltered, []string(nil), nil)
-	mps.On("DiskUsageWithMounts", []string{"/", "/home", "/var/rootbind"}, []string(nil), []string(nil), false).Return(duAll, psAll, []string(nil), nil)
-	mps.On("DiskUsageWithMounts", []string(nil), []string{"bind"}, []string(nil), false).Return(duOptFiltered, psOptFiltered, []string(nil), nil)
+	mps.On("DiskUsage", []string(nil), []string(nil), []string(nil)).Return(duAll, psAll, nil)
+	mps.On("DiskUsage", []string{"/", "/dev"}, []string(nil), []string(nil)).Return(duMountFiltered, psMountFiltered, nil)
+	mps.On("DiskUsage", []string{"/", "/home", "/var/rootbind"}, []string(nil), []string(nil)).Return(duAll, psAll, nil)
+	mps.On("DiskUsage", []string(nil), []string{"bind"}, []string(nil)).Return(duOptFiltered, psOptFiltered, nil)
 
 	err = (&Disk{ps: &mps}).Gather(&acc)
 	require.NoError(t, err)
@@ -794,6 +794,9 @@ proc            /proc           proc    defaults       0 0
 /dev/sdi1       /mnt/options    ext4    defaults       0 0
 /dev/sdj1       /mnt/statfail   ext4    defaults       0 0
 nas:/auto       /mnt/auto       nfs     defaults       0 0
+nas:/idle       /mnt/idle       nfs     noauto,x-systemd.automount 0 0
+nas:/active     /mnt/active     nfs     x-systemd.automount 0 0
+nas:/absent     /mnt/absent     nfs     x-systemd.automount 0 0
 `
 	fstabPath := filepath.Join(t.TempDir(), "fstab")
 	require.NoError(t, os.WriteFile(fstabPath, []byte(fstabContent), 0o600))
@@ -805,16 +808,19 @@ nas:/auto       /mnt/auto       nfs     defaults       0 0
 		{Device: "/dev/sdi1", Mountpoint: "/mnt/options", Fstype: "ext4", Opts: []string{"bind"}},
 		{Device: "/dev/sdj1", Mountpoint: "/mnt/statfail", Fstype: "ext4"},
 		{Device: "systemd", Mountpoint: "/mnt/auto", Fstype: "autofs"},
+		{Device: "systemd", Mountpoint: "/mnt/idle", Fstype: "autofs"},
+		{Device: "systemd", Mountpoint: "/mnt/active", Fstype: "autofs"},
+		{Device: "nas:/active", Mountpoint: "/mnt/active", Fstype: "nfs4"},
 	}
 
-	setupMock := func(t *testing.T, parts []disk.PartitionStat, hostPrefix string) *psutiltest.MockPSDisk {
+	setupMock := func(t *testing.T, parts []disk.PartitionStat, hostPrefix string, reads int) *psutiltest.MockPSDisk {
 		t.Helper()
 		mck := &mock.Mock{}
 		mps := &psutiltest.MockPSDisk{
 			SystemPS: &psutil.SystemPS{PSDiskDeps: &psutiltest.MockDiskUsage{Mock: mck}},
 			Mock:     mck,
 		}
-		mps.On("Partitions", true).Return(parts, nil).Once()
+		mps.On("Partitions", true).Return(parts, nil).Times(reads)
 		mps.On("OSGetenv", "HOST_MOUNT_PREFIX").Return(hostPrefix)
 		mps.On("PSDiskUsage", "/").Return(&disk.UsageStat{Total: 1000, Free: 400, Used: 600}, nil).Maybe()
 		mps.On("PSDiskUsage", "/mnt/dummy").Return(&disk.UsageStat{}, nil).Maybe()
@@ -836,7 +842,7 @@ nas:/auto       /mnt/auto       nfs     defaults       0 0
 	}
 
 	t.Run("reports expected mounts independently of usage", func(t *testing.T) {
-		mps := setupMock(t, partitions, "")
+		mps := setupMock(t, partitions, "", 2)
 		plugin := &Disk{
 			ps:                mps,
 			IgnoreFS:          []string{"tmpfs", "nfs4"},
@@ -866,7 +872,10 @@ nas:/auto       /mnt/auto       nfs     defaults       0 0
 				telegraf.Gauge,
 			),
 			status("/", "sda1", "ext4", true),
+			status("/mnt/absent", "nas:/absent", "nfs", false),
+			status("/mnt/active", "nas:/active", "nfs", true),
 			status("/mnt/auto", "nas:/auto", "nfs", false),
+			status("/mnt/idle", "nas:/idle", "nfs", true),
 			status("/mnt/backup", "UUID=1234-5678", "ext4", false),
 			status("/mnt/dummy", "sdf1", "ext4", true),
 			status("/mnt/my disk", "sdc1", "xfs", false),
@@ -880,7 +889,7 @@ nas:/auto       /mnt/auto       nfs     defaults       0 0
 	t.Run("mount point filtering and host mount prefix", func(t *testing.T) {
 		mps := setupMock(t, []disk.PartitionStat{
 			{Mountpoint: "/hostfs/mnt/nfs", Fstype: "nfs4"},
-		}, "/hostfs")
+		}, "/hostfs", 2)
 		plugin := &Disk{
 			ps:                mps,
 			MountPoints:       []string{"/mnt/nfs/"},
@@ -895,7 +904,7 @@ nas:/auto       /mnt/auto       nfs     defaults       0 0
 	})
 
 	t.Run("disabled by default does not read fstab", func(t *testing.T) {
-		mps := setupMock(t, partitions[:1], "")
+		mps := setupMock(t, partitions[:1], "", 1)
 		plugin := &Disk{
 			ps:        mps,
 			FstabPath: filepath.Join(t.TempDir(), "nonexistent"),
@@ -910,8 +919,26 @@ nas:/auto       /mnt/auto       nfs     defaults       0 0
 		require.False(t, hasStatus)
 	})
 
+	t.Run("mount table error preserves usage metrics", func(t *testing.T) {
+		mps := setupMock(t, partitions[:1], "", 1)
+		readErr := errors.New("mount table unavailable")
+		mps.On("Partitions", true).Return([]disk.PartitionStat(nil), readErr).Once()
+		plugin := &Disk{
+			ps:                mps,
+			ReportMountStatus: true,
+			FstabPath:         fstabPath,
+		}
+		var acc testutil.Accumulator
+		require.NoError(t, plugin.Gather(&acc))
+		require.Len(t, acc.Errors, 1)
+		require.ErrorIs(t, acc.Errors[0], readErr)
+		actual := acc.GetTelegrafMetrics()
+		require.Len(t, actual, 1)
+		require.Equal(t, "disk", actual[0].Name())
+	})
+
 	t.Run("missing fstab preserves usage metrics", func(t *testing.T) {
-		mps := setupMock(t, partitions[:1], "")
+		mps := setupMock(t, partitions[:1], "", 1)
 		plugin := &Disk{
 			ps:                mps,
 			ReportMountStatus: true,
