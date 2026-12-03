@@ -128,7 +128,6 @@ func (p *Parser) Parse(input []byte) ([]telegraf.Metric, error) {
 		if metric == nil {
 			continue
 		}
-
 		metrics = append(metrics, metric)
 	}
 
@@ -190,6 +189,17 @@ func NewStreamParser(r io.Reader) *StreamParser {
 	}
 }
 
+func (p *Parser) CreateStreamParser(r io.Reader) *StreamParser {
+	handler := &MetricHandler{
+		timePrecision: p.handler.timePrecision,
+		timeFunc:      p.handler.timeFunc,
+	}
+	return &StreamParser{
+		machine: NewStreamMachine(r, handler),
+		handler: handler,
+	}
+}
+
 func (sp *StreamParser) SetTimeFunc(f func() time.Time) {
 	sp.handler.SetTimeFunc(f)
 }
@@ -206,8 +216,7 @@ func (sp *StreamParser) Next() (telegraf.Metric, error) {
 		return nil, err
 	}
 
-	var e *readErr
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*readErr](err); ok {
 		return nil, e.Err
 	}
 

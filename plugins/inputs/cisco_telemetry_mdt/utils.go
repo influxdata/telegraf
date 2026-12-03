@@ -2,14 +2,13 @@ package cisco_telemetry_mdt
 
 import (
 	"strconv"
-	"strings"
 
 	telemetry "github.com/cisco-ie/nx-telemetry-proto/telemetry_bis"
 
 	"github.com/influxdata/telegraf/internal"
 )
 
-func decode(field *telemetry.TelemetryField) interface{} {
+func decode(field *telemetry.TelemetryField) any {
 	switch val := field.ValueByType.(type) {
 	case *telemetry.TelemetryField_BytesValue:
 		return val.BytesValue
@@ -50,7 +49,7 @@ func xformValueString(field *telemetry.TelemetryField) string {
 }
 
 // xform Uint64 to int64
-func nxosValueXformUint64Toint64(field *telemetry.TelemetryField) interface{} {
+func nxosValueXformUint64Toint64(field *telemetry.TelemetryField) any {
 	if value := field.GetUint64Value(); value != 0 {
 		return int64(value)
 	}
@@ -58,7 +57,7 @@ func nxosValueXformUint64Toint64(field *telemetry.TelemetryField) interface{} {
 }
 
 // xform string to float
-func nxosValueXformStringTofloat(field *telemetry.TelemetryField) interface{} {
+func nxosValueXformStringTofloat(field *telemetry.TelemetryField) any {
 	if value := field.GetStringValue(); value != "" {
 		if v, err := strconv.ParseFloat(value, 64); err == nil {
 			return v
@@ -68,7 +67,7 @@ func nxosValueXformStringTofloat(field *telemetry.TelemetryField) interface{} {
 }
 
 // xform string to uint64
-func nxosValueXformStringToUint64(field *telemetry.TelemetryField) interface{} {
+func nxosValueXformStringToUint64(field *telemetry.TelemetryField) any {
 	if value := field.GetStringValue(); value != "" {
 		if v, err := strconv.ParseUint(value, 10, 64); err == nil {
 			return v
@@ -78,7 +77,7 @@ func nxosValueXformStringToUint64(field *telemetry.TelemetryField) interface{} {
 }
 
 // xform string to int64
-func nxosValueXformStringToInt64(field *telemetry.TelemetryField) interface{} {
+func nxosValueXformStringToInt64(field *telemetry.TelemetryField) any {
 	if value := field.GetStringValue(); value != "" {
 		if v, err := strconv.ParseInt(value, 10, 64); err == nil {
 			return v
@@ -88,7 +87,7 @@ func nxosValueXformStringToInt64(field *telemetry.TelemetryField) interface{} {
 }
 
 // auto-xform float properties
-func nxosValueAutoXformFloatProp(field *telemetry.TelemetryField) interface{} {
+func nxosValueAutoXformFloatProp(field *telemetry.TelemetryField) any {
 	if value := field.GetStringValue(); value != "" {
 		if v, err := strconv.ParseFloat(value, 64); err == nil {
 			return v
@@ -98,7 +97,7 @@ func nxosValueAutoXformFloatProp(field *telemetry.TelemetryField) interface{} {
 }
 
 // xform uint64 to string
-func nxosValueXformUint64ToString(field *telemetry.TelemetryField) interface{} {
+func nxosValueXformUint64ToString(field *telemetry.TelemetryField) any {
 	switch val := field.ValueByType.(type) {
 	case *telemetry.TelemetryField_StringValue:
 		if len(val.StringValue) > 0 {
@@ -111,26 +110,20 @@ func nxosValueXformUint64ToString(field *telemetry.TelemetryField) interface{} {
 }
 
 // Xform value field.
-func (c *CiscoTelemetryMDT) nxosValueXform(field *telemetry.TelemetryField, path string) interface{} {
-	if strings.ContainsRune(path, ':') {
-		// not NXOS
-		return nil
-	}
-
+func nxosValueXform(field *telemetry.TelemetryField, propMap map[string]func(*telemetry.TelemetryField) any, prop map[string]string) any {
 	value := decode(field)
 	if value == nil {
 		return nil
 	}
 
-	if _, ok := c.propMap[field.Name]; ok {
-		return c.propMap[field.Name](field)
+	if _, ok := propMap[field.Name]; ok {
+		return propMap[field.Name](field)
 	}
 	// check if we want auto xformation
-	if _, ok := c.propMap["auto-prop-xfromi"]; ok {
-		return c.propMap["auto-prop-xfrom"](field)
+	if _, ok := propMap["auto-prop-xfromi"]; ok {
+		return propMap["auto-prop-xfrom"](field)
 	}
 	// Now check path based conversion; if a mapping exists apply the transformation
-	prop := c.nxpathMap[path]
 	if prop == nil {
 		return nil
 	}

@@ -42,15 +42,23 @@ func (cl *columnList) Remove(name string) bool {
 	return true
 }
 
+// tableKey identifies a table by its schema and name.
+type tableKey struct {
+	schema string
+	name   string
+}
+
 // TableSource satisfies pgx.CopyFromSource
 type TableSource struct {
 	postgresql   *Postgresql
+	schema       string
 	metrics      []telegraf.Metric
+	batchIndices []int // Indices in the original input batch, not in metrics.
 	cursor       int
-	cursorValues []interface{}
+	cursorValues []any
 	cursorError  error
-	// tagHashSalt is so that we can use a global tag cache for all tables. The salt is unique per table, and combined
-	// with the tag ID when looked up in the cache.
+	// tagHashSalt is so that we can use a global tag cache for all tables. The salt is unique per schema and table, and
+	// combined with the tag ID when looked up in the cache.
 	tagHashSalt int64
 
 	tagColumns *columnList
@@ -64,27 +72,50 @@ type TableSource struct {
 	droppedTagColumns []string
 }
 
-func NewTableSources(p *Postgresql, metrics []telegraf.Metric) map[string]*TableSource {
-	tableSources := make(map[string]*TableSource)
+func NewTableSources(p *Postgresql, metrics []telegraf.Metric) map[tableKey]*TableSource {
+	tableSources := make(map[tableKey]*TableSource)
 
-	for _, m := range metrics {
-		tsrc := tableSources[m.Name()]
+	for i, m := range metrics {
+		schema := p.Schema
+		if p.SchemaTag != "" {
+			if value, ok := m.GetTag(p.SchemaTag); ok {
+				// An empty schema name is not a valid identifier, so fall back
+				// to the configured schema in this case.
+				if value != "" {
+					schema = value
+				}
+				if p.ExcludeSchemaTag {
+					// Avoid modifying the metric in case we need to retry the
+					// write or the metric is shared with other outputs.
+					m = m.Copy()
+					m.Accept()
+					m.RemoveTag(p.SchemaTag)
+				}
+			}
+		}
+
+		key := tableKey{schema: schema, name: m.Name()}
+		tsrc := tableSources[key]
 		if tsrc == nil {
-			tsrc = NewTableSource(p, m.Name())
-			tableSources[m.Name()] = tsrc
+			tsrc = NewTableSource(p, schema, m.Name())
+			tableSources[key] = tsrc
 		}
 		tsrc.AddMetric(m)
+		tsrc.batchIndices = append(tsrc.batchIndices, i)
 	}
 
 	return tableSources
 }
 
-func NewTableSource(postgresql *Postgresql, name string) *TableSource {
+func NewTableSource(postgresql *Postgresql, schema, name string) *TableSource {
 	h := fnv.New64a()
+	h.Write([]byte(schema))
+	h.Write([]byte{0})
 	h.Write([]byte(name))
 
 	tsrc := &TableSource{
 		postgresql:  postgresql,
+		schema:      schema,
 		cursor:      -1,
 		tagSets:     make(map[int64][]*telegraf.Tag),
 		tagHashSalt: int64(h.Sum64()),
@@ -119,6 +150,11 @@ func (tsrc *TableSource) AddMetric(metric telegraf.Metric) {
 	}
 
 	tsrc.metrics = append(tsrc.metrics, metric)
+}
+
+// Schema returns the database schema the metrics of the source are written to.
+func (tsrc *TableSource) Schema() string {
+	return tsrc.schema
 }
 
 func (tsrc *TableSource) Name() string {
@@ -255,17 +291,17 @@ func (tsrc *TableSource) Reset() {
 
 // getValues calculates the values for the metric at the cursor position.
 // If the metric cannot be emitted, such as due to dropped tags, or all fields dropped, the return value is nil.
-func (tsrc *TableSource) getValues() ([]interface{}, error) {
+func (tsrc *TableSource) getValues() ([]any, error) {
 	metric := tsrc.metrics[tsrc.cursor]
 
-	values := []interface{}{
+	values := []any{
 		metric.Time().UTC(),
 	}
 
 	if !tsrc.postgresql.TagsAsForeignKeys {
 		if !tsrc.postgresql.TagsAsJsonb {
 			// tags_as_foreignkey=false, tags_as_json=false
-			tagValues := make([]interface{}, len(tsrc.tagColumns.columns))
+			tagValues := make([]any, len(tsrc.tagColumns.columns))
 			for _, tag := range metric.TagList() {
 				tagPos, ok := tsrc.tagColumns.indices[tag.Key]
 				if !ok {
@@ -293,7 +329,7 @@ func (tsrc *TableSource) getValues() ([]interface{}, error) {
 
 	if !tsrc.postgresql.FieldsAsJsonb {
 		// fields_as_json is false
-		fieldValues := make([]interface{}, len(tsrc.fieldColumns.columns))
+		fieldValues := make([]any, len(tsrc.fieldColumns.columns))
 		fieldsEmpty := true
 		for _, field := range metric.FieldList() {
 			// we might have dropped the field due to the table missing the column & schema updates being turned off
@@ -319,7 +355,7 @@ func (tsrc *TableSource) getValues() ([]interface{}, error) {
 	return values, nil
 }
 
-func (tsrc *TableSource) Values() ([]interface{}, error) {
+func (tsrc *TableSource) Values() ([]any, error) {
 	return tsrc.cursorValues, tsrc.cursorError
 }
 
@@ -332,7 +368,7 @@ type TagTableSource struct {
 	tagIDs []int64
 
 	cursor       int
-	cursorValues []interface{}
+	cursorValues []any
 	cursorError  error
 }
 
@@ -400,18 +436,18 @@ func (ttsrc *TagTableSource) Reset() {
 	ttsrc.cursor = -1
 }
 
-func (ttsrc *TagTableSource) getValues() []interface{} {
+func (ttsrc *TagTableSource) getValues() []any {
 	tagID := ttsrc.tagIDs[ttsrc.cursor]
 	tagSet := ttsrc.tagSets[tagID]
 
-	var values []interface{}
+	var values []any
 	if !ttsrc.postgresql.TagsAsJsonb {
-		values = make([]interface{}, len(ttsrc.TableSource.tagColumns.indices)+1)
+		values = make([]any, len(ttsrc.TableSource.tagColumns.indices)+1)
 		for _, tag := range tagSet {
 			values[ttsrc.TableSource.tagColumns.indices[tag.Key]+1] = tag.Value // +1 to account for tag_id column
 		}
 	} else {
-		values = make([]interface{}, 2)
+		values = make([]any, 2)
 		values[1] = utils.TagListToJSON(tagSet)
 	}
 	values[0] = tagID
@@ -419,7 +455,7 @@ func (ttsrc *TagTableSource) getValues() []interface{} {
 	return values
 }
 
-func (ttsrc *TagTableSource) Values() ([]interface{}, error) {
+func (ttsrc *TagTableSource) Values() ([]any, error) {
 	return ttsrc.cursorValues, ttsrc.cursorError
 }
 

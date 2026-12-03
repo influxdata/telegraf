@@ -21,6 +21,7 @@ import (
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/metric"
 	"github.com/influxdata/telegraf/models"
+	"github.com/influxdata/telegraf/plugins/outputs/postgresql/sqltemplate"
 	"github.com/influxdata/telegraf/plugins/outputs/postgresql/utils"
 	"github.com/influxdata/telegraf/testutil"
 )
@@ -28,12 +29,12 @@ import (
 type Log struct {
 	level  tracelog.LogLevel
 	format string
-	args   []interface{}
+	args   []any
 }
 
 func (l Log) String() string {
 	// We have to use Errorf() as Sprintf() doesn't allow usage of %w.
-	return fmt.Errorf("%s: "+l.format, append([]interface{}{l.level}, l.args...)...).Error()
+	return fmt.Errorf("%s: "+l.format, append([]any{l.level}, l.args...)...).Error()
 }
 
 // LogAccumulator is a log collector that satisfies telegraf.Logger.
@@ -66,9 +67,9 @@ func (la *LogAccumulator) Level() telegraf.LogLevel {
 }
 
 // Unused
-func (*LogAccumulator) AddAttribute(string, interface{}) {}
+func (*LogAccumulator) AddAttribute(string, any) {}
 
-func (la *LogAccumulator) append(level tracelog.LogLevel, format string, args []interface{}) {
+func (la *LogAccumulator) append(level tracelog.LogLevel, format string, args []any) {
 	la.tb.Helper()
 
 	la.cond.L.Lock()
@@ -173,52 +174,52 @@ func (la *LogAccumulator) Logs() []Log {
 	return la.logs[:]
 }
 
-func (la *LogAccumulator) Errorf(format string, args ...interface{}) {
+func (la *LogAccumulator) Errorf(format string, args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelError, format, args)
 }
 
-func (la *LogAccumulator) Error(args ...interface{}) {
+func (la *LogAccumulator) Error(args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelError, "%v", args)
 }
 
-func (la *LogAccumulator) Warnf(format string, args ...interface{}) {
+func (la *LogAccumulator) Warnf(format string, args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelWarn, format, args)
 }
 
-func (la *LogAccumulator) Warn(args ...interface{}) {
+func (la *LogAccumulator) Warn(args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelWarn, "%v", args)
 }
 
-func (la *LogAccumulator) Infof(format string, args ...interface{}) {
+func (la *LogAccumulator) Infof(format string, args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelInfo, format, args)
 }
 
-func (la *LogAccumulator) Info(args ...interface{}) {
+func (la *LogAccumulator) Info(args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelInfo, "%v", args)
 }
 
-func (la *LogAccumulator) Debugf(format string, args ...interface{}) {
+func (la *LogAccumulator) Debugf(format string, args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelDebug, format, args)
 }
 
-func (la *LogAccumulator) Debug(args ...interface{}) {
+func (la *LogAccumulator) Debug(args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelDebug, "%v", args)
 }
 
-func (la *LogAccumulator) Tracef(format string, args ...interface{}) {
+func (la *LogAccumulator) Tracef(format string, args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelDebug, format, args)
 }
 
-func (la *LogAccumulator) Trace(args ...interface{}) {
+func (la *LogAccumulator) Trace(args ...any) {
 	la.tb.Helper()
 	la.append(tracelog.LogLevelDebug, "%v", args)
 }
@@ -386,16 +387,20 @@ func newMetric(
 	t *testing.T,
 	suffix string,
 	tags map[string]string,
-	fields map[string]interface{},
+	fields map[string]any,
 ) telegraf.Metric {
 	return metric.New(t.Name()+suffix, tags, fields, time.Now())
 }
 
 type MSS = map[string]string
-type MSI = map[string]interface{}
+type MSI = map[string]any
 
 func dbTableDump(t *testing.T, db *pgxpool.Pool, suffix string) []MSI {
-	rows, err := db.Query(ctx, "SELECT * FROM "+pgx.Identifier{t.Name() + suffix}.Sanitize())
+	return dbIdentifierDump(t, db, pgx.Identifier{t.Name() + suffix})
+}
+
+func dbIdentifierDump(t *testing.T, db *pgxpool.Pool, ident pgx.Identifier) []MSI {
+	rows, err := db.Query(ctx, "SELECT * FROM "+ident.Sanitize())
 	require.NoError(t, err)
 	defer rows.Close()
 
@@ -530,7 +535,11 @@ func TestWriteIntegration_sequentialPermError(t *testing.T) {
 		newMetric(t, "_a", MSS{}, MSI{"v": "a"}),
 		newMetric(t, "_b", MSS{}, MSI{"v": 3}),
 	}
-	require.NoError(t, p.Write(metrics))
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.ElementsMatch(t, []int{1}, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{0}, writeErr.MetricsReject)
 
 	dumpA := dbTableDump(t, p.db, "_a")
 	dumpB := dbTableDump(t, p.db, "_b")
@@ -547,7 +556,38 @@ func TestWriteIntegration_sequentialPermError(t *testing.T) {
 	require.True(t, haveError, "write error not found in log")
 }
 
-// Test that in a bach with only 1 sub-batch, that we don't return an error.
+func TestWriteIntegration_sequentialPermErrorBatchIndices(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	p, err := newPostgresqlTest(t)
+	require.NoError(t, err)
+	require.NoError(t, p.Connect())
+
+	metrics := []telegraf.Metric{
+		newMetric(t, "_a", MSS{}, MSI{"v": 1}),
+		newMetric(t, "_b", MSS{}, MSI{"v": 1}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	metrics = []telegraf.Metric{
+		newMetric(t, "_a", MSS{}, MSI{"v": "x"}),
+		newMetric(t, "_b", MSS{}, MSI{"v": 2}),
+		newMetric(t, "_a", MSS{}, MSI{"v": "x"}),
+		newMetric(t, "_b", MSS{}, MSI{"v": 3}),
+	}
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.ElementsMatch(t, []int{1, 3}, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{0, 2}, writeErr.MetricsReject)
+
+	require.Len(t, dbTableDump(t, p.db, "_a"), 1)
+	require.Len(t, dbTableDump(t, p.db, "_b"), 3)
+}
+
+// Test that a permanent error in a single sub-batch rejects the whole batch.
 func TestWriteIntegration_sequentialSinglePermError(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
@@ -565,7 +605,127 @@ func TestWriteIntegration_sequentialSinglePermError(t *testing.T) {
 	metrics = []telegraf.Metric{
 		newMetric(t, "", MSS{}, MSI{"v": "a"}),
 	}
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.Empty(t, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{0}, writeErr.MetricsReject)
+}
+
+// Test that a column added in a dropped sub-batch is added again by the next write.
+func TestWriteIntegration_sequentialPermErrorAddColumn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	p, err := newPostgresqlTest(t)
+	require.NoError(t, err)
+	require.NoError(t, p.Connect())
+
+	metrics := []telegraf.Metric{
+		newMetric(t, "_a", MSS{}, MSI{"v": 1}),
+		newMetric(t, "_b", MSS{}, MSI{"v": 1}),
+	}
 	require.NoError(t, p.Write(metrics))
+
+	// The ALTER TABLE adding "g" is rolled back together with the sub-batch.
+	metrics = []telegraf.Metric{
+		newMetric(t, "_a", MSS{}, MSI{"v": "a", "g": 1}),
+		newMetric(t, "_b", MSS{}, MSI{"v": 2}),
+	}
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.ElementsMatch(t, []int{1}, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{0}, writeErr.MetricsReject)
+
+	metrics = []telegraf.Metric{
+		newMetric(t, "_a", MSS{}, MSI{"v": 3, "g": 1}),
+		newMetric(t, "_b", MSS{}, MSI{"v": 3}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	dumpA := dbTableDump(t, p.db, "_a")
+	require.Len(t, dumpA, 2)
+	require.EqualValues(t, 3, dumpA[1]["v"])
+	require.EqualValues(t, 1, dumpA[1]["g"])
+	require.Len(t, dbTableDump(t, p.db, "_b"), 3)
+}
+
+// Test that a column added in a rolled back transaction is added again by the next write.
+func TestWriteIntegration_sequentialSinglePermErrorAddColumn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	p, err := newPostgresqlTest(t)
+	require.NoError(t, err)
+	require.NoError(t, p.Connect())
+
+	metrics := []telegraf.Metric{
+		newMetric(t, "", MSS{}, MSI{"v": 1}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	metrics = []telegraf.Metric{
+		newMetric(t, "", MSS{}, MSI{"v": "a", "g": 1}),
+	}
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.Empty(t, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{0}, writeErr.MetricsReject)
+
+	metrics = []telegraf.Metric{
+		newMetric(t, "", MSS{}, MSI{"v": 3, "g": 1}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	dump := dbTableDump(t, p.db, "")
+	require.Len(t, dump, 2)
+	require.EqualValues(t, 3, dump[1]["v"])
+	require.EqualValues(t, 1, dump[1]["g"])
+}
+
+// Test that a tag inserted in a dropped sub-batch is inserted again by the next write.
+func TestWriteIntegration_sequentialPermErrorTagCache(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	p, err := newPostgresqlTest(t)
+	require.NoError(t, err)
+	p.TagsAsForeignKeys = true
+	p.ForeignTagConstraint = true
+	require.NoError(t, p.Connect())
+
+	metrics := []telegraf.Metric{
+		newMetric(t, "_a", MSS{"tag": "foo"}, MSI{"v": 1}),
+		newMetric(t, "_b", MSS{"tag": "foo"}, MSI{"v": 1}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	// The tag row for "bar" is rolled back together with the sub-batch.
+	metrics = []telegraf.Metric{
+		newMetric(t, "_a", MSS{"tag": "bar"}, MSI{"v": "a"}),
+		newMetric(t, "_b", MSS{"tag": "foo"}, MSI{"v": 2}),
+	}
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.ElementsMatch(t, []int{1}, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{0}, writeErr.MetricsReject)
+
+	metrics = []telegraf.Metric{
+		newMetric(t, "_a", MSS{"tag": "bar"}, MSI{"v": 3}),
+		newMetric(t, "_b", MSS{"tag": "foo"}, MSI{"v": 3}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	dumpA := dbTableDump(t, p.db, "_a")
+	require.Len(t, dumpA, 2)
+	require.EqualValues(t, 3, dumpA[1]["v"])
+	require.Len(t, dbTableDump(t, p.db, "_a_tag"), 2)
 }
 
 // Test that the bad metric is dropped, and the rest of the batch succeeds.
@@ -730,7 +890,7 @@ func TestTimestampColumnNameIntegration(t *testing.T) {
 	require.NoError(t, p.Connect())
 
 	metrics := []telegraf.Metric{
-		metric.New(t.Name(), map[string]string{}, map[string]interface{}{"v": 42}, time.Unix(1691747345, 0)),
+		metric.New(t.Name(), map[string]string{}, map[string]any{"v": 42}, time.Unix(1691747345, 0)),
 	}
 	require.NoError(t, p.Write(metrics))
 
@@ -788,6 +948,125 @@ func TestWriteTagTableIntegration(t *testing.T) {
 	require.Equal(t, 3, stmtCount) // BEGIN, COPY metrics table, COMMIT
 }
 
+func TestWriteIntegration_schemaTag(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	tests := []struct {
+		name              string
+		tagsAsForeignKeys bool
+		maxConns          int
+	}{
+		{name: "sequential"},
+		{name: "sequential with tag tables", tagsAsForeignKeys: true},
+		{name: "concurrent", maxConns: 2},
+		{name: "concurrent with tag tables", tagsAsForeignKeys: true, maxConns: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := newPostgresqlTest(t)
+			require.NoError(t, err)
+			p.SchemaTag = "schema"
+			p.ExcludeSchemaTag = true
+			p.TagsAsForeignKeys = tt.tagsAsForeignKeys
+			if tt.maxConns > 0 {
+				p.dbConfig.MaxConns = int32(tt.maxConns)
+			}
+			require.NoError(t, p.Connect())
+			defer p.Close()
+
+			for _, schema := range []string{"schema_a", "schema_b"} {
+				_, err := p.db.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize())
+				require.NoError(t, err)
+			}
+
+			// Use a fixed name as the subtest names exceed the table name length limit
+			const name = "schema_tag_metric"
+			now := time.Now()
+			metrics := []telegraf.Metric{
+				metric.New(name, MSS{"schema": "schema_a", "host": "h1"}, MSI{"v": 1}, now),
+				metric.New(name, MSS{"schema": "schema_b", "host": "h1"}, MSI{"v": 2}, now),
+				metric.New(name, MSS{"host": "h1"}, MSI{"v": 3}, now),
+				metric.New(name, MSS{"schema": "schema_a", "host": "h1"}, MSI{"v": 4}, now),
+			}
+			require.NoError(t, p.Write(metrics))
+
+			// The original metrics must not be modified
+			require.True(t, metrics[0].HasTag("schema"))
+
+			expected := map[string][]int64{
+				"schema_a": {1, 4},
+				"schema_b": {2},
+				"public":   {3},
+			}
+			for schema, values := range expected {
+				ident := pgx.Identifier{schema, name}
+				// Writes in concurrent mode are asynchronous, so wait for the rows to arrive
+				require.Eventually(t, func() bool {
+					var count int
+					err := p.db.QueryRow(ctx, "SELECT count(*) FROM "+ident.Sanitize()).Scan(&count)
+					return err == nil && count == len(values)
+				}, 5*time.Second, 50*time.Millisecond, "schema %q", schema)
+				dump := dbIdentifierDump(t, p.db, ident)
+
+				actual := make([]int64, 0, len(dump))
+				for _, row := range dump {
+					require.NotContains(t, row, "schema")
+					actual = append(actual, row["v"].(int64))
+				}
+				require.ElementsMatch(t, values, actual, "schema %q", schema)
+
+				if tt.tagsAsForeignKeys {
+					// Each schema has its own tag table, so the tag cache must not prevent writing the same
+					// tag set into the tag table of another schema.
+					dumpTags := dbIdentifierDump(t, p.db, pgx.Identifier{schema, name + p.TagTableSuffix})
+					require.Len(t, dumpTags, 1, "schema %q", schema)
+					require.Equal(t, "h1", dumpTags[0]["host"])
+					require.NotContains(t, dumpTags[0], "schema")
+					require.Equal(t, dumpTags[0]["tag_id"], dump[0]["tag_id"])
+				} else {
+					require.Equal(t, "h1", dump[0]["host"])
+				}
+			}
+		})
+	}
+}
+
+// Verify that the schema can be created from the templates as documented in the README.
+func TestWriteIntegration_schemaTagCreateSchema(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	p, err := newPostgresqlTest(t)
+	require.NoError(t, err)
+	p.SchemaTag = "schema"
+	p.TagsAsForeignKeys = true
+
+	createSchema := &sqltemplate.Template{}
+	require.NoError(t, createSchema.UnmarshalText([]byte(`CREATE SCHEMA IF NOT EXISTS {{ .table.Schema|quoteIdentifier }}`)))
+	p.CreateTemplates = append([]*sqltemplate.Template{createSchema}, p.CreateTemplates...)
+	p.TagTableCreateTemplates = append([]*sqltemplate.Template{createSchema}, p.TagTableCreateTemplates...)
+	require.NoError(t, p.Connect())
+	defer p.Close()
+
+	metrics := []telegraf.Metric{
+		newMetric(t, "", MSS{"schema": "new schema", "host": "h1"}, MSI{"v": 1}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	dump := dbIdentifierDump(t, p.db, pgx.Identifier{"new schema", t.Name()})
+	require.Len(t, dump, 1)
+	require.EqualValues(t, 1, dump[0]["v"])
+
+	dumpTags := dbIdentifierDump(t, p.db, pgx.Identifier{"new schema", t.Name() + p.TagTableSuffix})
+	require.Len(t, dumpTags, 1)
+	require.Equal(t, "new schema", dumpTags[0]["schema"])
+	require.Equal(t, "h1", dumpTags[0]["host"])
+}
+
 // Verify that when using TagsAsForeignKeys and a tag can't be written, that we still add the metrics.
 func TestWriteIntegration_tagError(t *testing.T) {
 	if testing.Short() {
@@ -843,7 +1122,11 @@ func TestWriteIntegration_tagError_foreignConstraint(t *testing.T) {
 	metrics = []telegraf.Metric{
 		newMetric(t, "", MSS{"tag": "bar"}, MSI{"v": 2}),
 	}
-	require.NoError(t, p.Write(metrics))
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.Empty(t, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{0}, writeErr.MetricsReject)
 	haveError := false
 	for _, l := range p.Logger.Logs() {
 		if strings.Contains(l.String(), "write error") {
@@ -933,11 +1216,11 @@ func TestStressConcurrencyIntegration(t *testing.T) {
 	pctl.Logger.emitLevel = tracelog.LogLevelWarn
 	require.NoError(t, pctl.Connect())
 
-	for i := 0; i < loops; i++ {
+	for range loops {
 		var wgStart, wgDone sync.WaitGroup
 		wgStart.Add(concurrency)
 		wgDone.Add(concurrency)
-		for j := 0; j < concurrency; j++ {
+		for range concurrency {
 			go func() {
 				mShuf := make([]telegraf.Metric, len(metrics))
 				copy(mShuf, metrics)
@@ -994,7 +1277,7 @@ func TestLongColumnNamesErrorIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_a_some_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(0),
 				"value": 42,
 			},
@@ -1003,7 +1286,7 @@ func TestLongColumnNamesErrorIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_a_some_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(1),
 				"value": 43,
 			},
@@ -1012,7 +1295,7 @@ func TestLongColumnNamesErrorIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_a_some_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(2),
 				"value": 44,
 			},
@@ -1021,7 +1304,7 @@ func TestLongColumnNamesErrorIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_another_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(99),
 				"value": 45,
 			},
@@ -1047,7 +1330,7 @@ func TestLongColumnNamesErrorIntegration(t *testing.T) {
 	require.ElementsMatch(t, excpectedLongColumns, longColLogErrs)
 
 	// Denote the expected data in the table
-	expected := []map[string]interface{}{
+	expected := []map[string]any{
 		{"time": time.Unix(0, 0).Unix(), "value": int64(42)},
 		{"time": time.Unix(0, 1).Unix(), "value": int64(43)},
 		{"time": time.Unix(0, 2).Unix(), "value": int64(44)},
@@ -1089,7 +1372,7 @@ func TestLongColumnNamesClipIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_a_some_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(0),
 				"value": 42,
 			},
@@ -1098,7 +1381,7 @@ func TestLongColumnNamesClipIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_a_some_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(1),
 				"value": 43,
 			},
@@ -1107,7 +1390,7 @@ func TestLongColumnNamesClipIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_a_some_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(2),
 				"value": 44,
 			},
@@ -1116,7 +1399,7 @@ func TestLongColumnNamesClipIntegration(t *testing.T) {
 		metric.New(
 			t.Name(),
 			map[string]string{},
-			map[string]interface{}{
+			map[string]any{
 				"a_field_with_another_very_long_name_exceeding_the_column_name_limit_of_postgres_of_63": int64(99),
 				"value": 45,
 			},
@@ -1149,7 +1432,7 @@ func TestLongColumnNamesClipIntegration(t *testing.T) {
 	require.Empty(t, longColLogErrs)
 
 	// Denote the expected data in the table
-	expected := []map[string]interface{}{
+	expected := []map[string]any{
 		{
 			"time": time.Unix(0, 0).Unix(),
 			"a_field_with_a_some_very_long_name_exceeding_the_column_name_li": int64(0),
@@ -1212,4 +1495,32 @@ func TestLongColumnNamesClipIntegration(t *testing.T) {
 		}
 		require.EqualValues(t, expected[i], actual)
 	}
+}
+
+func TestWriteMetricsFromMeasureRejectsEmptyName(t *testing.T) {
+	p := newPostgresql()
+	m := metric.New("cpu", map[string]string{}, map[string]any{"value": int64(1)}, time.Unix(0, 0))
+	m.SetName("")
+	src := NewTableSource(p, p.Schema, "")
+	src.AddMetric(m)
+	require.Empty(t, src.Name())
+
+	err := p.writeMetricsFromMeasure(context.Background(), nil, src)
+	require.ErrorContains(t, err, "empty measurement name")
+}
+
+func TestTagTempTableName(t *testing.T) {
+	name := tagTempTableName("public", "cpu_tag")
+	require.True(t, strings.HasSuffix(name, "_temp"))
+	require.Equal(t, name, tagTempTableName("public", "cpu_tag"))
+
+	// The same table name in another schema must not share the temp table
+	require.NotEqual(t, name, tagTempTableName("other", "cpu_tag"))
+	require.NotEqual(t, tagTempTableName("ab", "c"), tagTempTableName("a", "bc"))
+
+	// PostgreSQL truncates identifiers to 63 bytes
+	long := strings.Repeat("x", 63)
+	longName := tagTempTableName(long, long)
+	require.LessOrEqual(t, len(longName), 63)
+	require.NotEqual(t, longName, tagTempTableName(long, long[:62]+"y"))
 }

@@ -419,6 +419,48 @@ func TestConnectAndWriteX509AuthFailIntegration(t *testing.T) {
 	}
 }
 
+func TestWriteBatchUnorderedIntegration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	const port = "27017"
+	container := testutil.Container{
+		Image:              "mongo",
+		ExposedPorts:       []string{port},
+		WaitingFor:         wait.ForLog("Waiting for connections"),
+		HostConfigModifier: testutil.RaiseNofileLimit,
+	}
+	require.NoError(t, container.Start())
+	defer container.Terminate()
+	dsn := "mongodb://" + container.Address + ":" + container.Ports[port]
+
+	// Seed a regular collection so MongoDB enforces uniqueness of _id.
+	ctx := t.Context()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(dsn))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	collection := client.Database("telegraf").Collection("metrics")
+	_, err = collection.InsertOne(ctx, bson.M{"_id": "duplicate"})
+	require.NoError(t, err)
+
+	plugin := &MongoDB{
+		Dsn:                 dsn,
+		WriteBatch:          true,
+		WriteBatchUnordered: true,
+	}
+	require.NoError(t, plugin.Init())
+	require.NoError(t, plugin.Connect())
+	defer plugin.Close()
+
+	err = plugin.Write([]telegraf.Metric{
+		metric.New("metrics", nil, map[string]any{"_id": "duplicate"}, time.Now()),
+		metric.New("metrics", nil, map[string]any{"_id": "valid"}, time.Now()),
+	})
+	require.True(t, mongo.IsDuplicateKeyError(err), "got %v", err)
+	require.NoError(t, collection.FindOne(ctx, bson.M{"_id": "valid"}).Err())
+}
+
 func TestWriteIntegration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
@@ -979,43 +1021,43 @@ func TestWriteIntegration(t *testing.T) {
 		metric.New(
 			"test1",
 			map[string]string{"source": "foo", "version": "v1.2"},
-			map[string]interface{}{"value": 1},
+			map[string]any{"value": 1},
 			time.Unix(0, 0),
 		),
 		metric.New(
 			"test1",
 			map[string]string{"source": "foo", "version": "v1.2"},
-			map[string]interface{}{"value": 2},
+			map[string]any{"value": 2},
 			time.Unix(10, 0),
 		),
 		metric.New(
 			"test1",
 			map[string]string{"source": "foo", "version": "v1.2"},
-			map[string]interface{}{"value": 3},
+			map[string]any{"value": 3},
 			time.Unix(20, 0),
 		),
 		metric.New(
 			"test2",
 			map[string]string{"source": "bar", "version": "v1.2"},
-			map[string]interface{}{"value": 10},
+			map[string]any{"value": 10},
 			time.Unix(0, 10),
 		),
 		metric.New(
 			"test2",
 			map[string]string{"source": "bar", "version": "v1.2"},
-			map[string]interface{}{"value": 20},
+			map[string]any{"value": 20},
 			time.Unix(10, 20),
 		),
 		metric.New(
 			"test2",
 			map[string]string{"source": "bar", "version": "v1.2"},
-			map[string]interface{}{"value": 30},
+			map[string]any{"value": 30},
 			time.Unix(20, 30),
 		),
 		metric.New(
 			"test2",
 			map[string]string{"source": "bar", "version": "v1.2"},
-			map[string]interface{}{"value": 40},
+			map[string]any{"value": 40},
 			time.Unix(30, 40),
 		),
 	}

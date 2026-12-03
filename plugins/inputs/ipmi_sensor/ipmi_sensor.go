@@ -20,6 +20,7 @@ import (
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/internal/choice"
+	"github.com/influxdata/telegraf/plugins/common/sudo"
 	"github.com/influxdata/telegraf/plugins/inputs"
 )
 
@@ -132,20 +133,19 @@ func (m *Ipmi) parse(acc telegraf.Accumulator, server, sensor string) error {
 		opts = conn.options()
 	}
 
-	opts = append(opts, command...)
-
 	if m.UseCache {
 		cacheFile := filepath.Join(m.CachePath, server+"_ipmi_cache")
 		_, err := os.Stat(cacheFile)
 		if os.IsNotExist(err) {
-			dumpOpts := opts
 			// init cache file
-			dumpOpts = append(dumpOpts, "dump", cacheFile)
+			dumpOpts := make([]string, 0, len(opts)+3)
+			dumpOpts = append(dumpOpts, opts...)
+			dumpOpts = append(dumpOpts, "sdr", "dump", cacheFile)
 			name := m.Path
 			if m.UseSudo {
 				// -n - avoid prompting the user for input of any kind
 				dumpOpts = append([]string{"-n", name}, dumpOpts...)
-				name = "sudo"
+				name = sudo.Binary()
 			}
 			cmd := execCommand(name, dumpOpts...)
 			out, err := internal.CombinedOutputTimeout(cmd, time.Duration(m.Timeout))
@@ -153,8 +153,12 @@ func (m *Ipmi) parse(acc telegraf.Accumulator, server, sensor string) error {
 				return fmt.Errorf("failed to run command %q: %w - %s", strings.Join(sanitizeIPMICmd(cmd.Args), " "), err, string(out))
 			}
 		}
+		// -S is a general option of ipmitool and has to come before the
+		// command, ipmitool builds without GNU getopt reject it otherwise
 		opts = append(opts, "-S", cacheFile)
 	}
+	opts = append(opts, command...)
+
 	if m.MetricVersion == 2 && sensor == "sdr" {
 		opts = append(opts, "elist")
 	}
@@ -162,7 +166,7 @@ func (m *Ipmi) parse(acc telegraf.Accumulator, server, sensor string) error {
 	if m.UseSudo {
 		// -n - avoid prompting the user for input of any kind
 		opts = append([]string{"-n", name}, opts...)
-		name = "sudo"
+		name = sudo.Binary()
 	}
 	cmd := execCommand(name, opts...)
 	out, err := internal.CombinedOutputTimeout(cmd, time.Duration(m.Timeout))
@@ -194,9 +198,9 @@ func parseChassisPowerStatus(acc telegraf.Accumulator, hostname string, cmdOut [
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.Contains(line, "Chassis Power is on") {
-			acc.AddFields("ipmi_sensor", map[string]interface{}{"value": 1}, map[string]string{"name": "chassis_power_status", "server": hostname}, measuredAt)
+			acc.AddFields("ipmi_sensor", map[string]any{"value": 1}, map[string]string{"name": "chassis_power_status", "server": hostname}, measuredAt)
 		} else if strings.Contains(line, "Chassis Power is off") {
-			acc.AddFields("ipmi_sensor", map[string]interface{}{"value": 0}, map[string]string{"name": "chassis_power_status", "server": hostname}, measuredAt)
+			acc.AddFields("ipmi_sensor", map[string]any{"value": 0}, map[string]string{"name": "chassis_power_status", "server": hostname}, measuredAt)
 		}
 	}
 
@@ -222,7 +226,7 @@ func (m *Ipmi) parseDCMIPowerReading(acc telegraf.Accumulator, hostname string, 
 			tags["server"] = hostname
 		}
 
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		valunit := strings.Split(ipmiFields["value"], " ")
 		if len(valunit) != 2 {
 			continue
@@ -262,7 +266,7 @@ func (m *Ipmi) parseV1(acc telegraf.Accumulator, hostname string, cmdOut []byte,
 			tags["server"] = hostname
 		}
 
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		if strings.EqualFold("ok", trim(ipmiFields["status_code"])) {
 			fields["status"] = 1
 		} else {
@@ -322,7 +326,7 @@ func (m *Ipmi) parseV2(acc telegraf.Accumulator, hostname string, cmdOut []byte,
 		}
 		tags["entity_id"] = transform(ipmiFields["entity_id"])
 		tags["status_code"] = trim(ipmiFields["status_code"])
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		descriptionResults := m.extractFieldsFromRegex(reV2ParseDescription, trim(ipmiFields["description"]))
 		// This is an analog value with a unit
 		if descriptionResults["analogValue"] != "" && len(descriptionResults["analogUnit"]) >= 1 {

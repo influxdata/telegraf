@@ -8,11 +8,13 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mdlayher/vsock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf"
@@ -35,19 +37,19 @@ func TestListenData(t *testing.T) {
 		metric.New(
 			"test",
 			map[string]string{"foo": "bar"},
-			map[string]interface{}{"v": int64(1)},
+			map[string]any{"v": int64(1)},
 			time.Unix(0, 123456789),
 		),
 		metric.New(
 			"test",
 			map[string]string{"foo": "baz"},
-			map[string]interface{}{"v": int64(2)},
+			map[string]any{"v": int64(2)},
 			time.Unix(0, 123456790),
 		),
 		metric.New(
 			"test",
 			map[string]string{"foo": "zab"},
-			map[string]interface{}{"v": int64(3)},
+			map[string]any{"v": int64(3)},
 			time.Unix(0, 123456791),
 		),
 	}
@@ -228,6 +230,55 @@ func TestListenData(t *testing.T) {
 	}
 }
 
+func TestListenMulticastOwnGroupOnly(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Skipping on non-Linux, other systems filter groups per socket already")
+	}
+
+	// Both listeners need the same port
+	reserve, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	require.NoError(t, err)
+	port := reserve.LocalAddr().(*net.UDPAddr).Port
+	require.NoError(t, reserve.Close())
+
+	groups := []string{"239.255.0.1", "239.255.0.2"}
+	received := [2]chan string{make(chan string, 2), make(chan string, 2)}
+	for i, group := range groups {
+		cfg := &Config{}
+		sock, err := cfg.NewSocket("udp4://"+group+":"+strconv.Itoa(port), &SplitConfig{}, &testutil.Logger{})
+		require.NoError(t, err)
+		require.NoError(t, sock.Setup())
+		sock.Listen(
+			func(_ net.Addr, data []byte, _ time.Time) { received[i] <- string(data) },
+			func(err error) { t.Error(err) },
+		)
+		t.Cleanup(sock.Close)
+	}
+
+	// Packets from one socket arrive in order, so a packet leaked from the
+	// first group reaches the second listener before its own packet does.
+	client, err := net.ListenUDP("udp4", nil)
+	require.NoError(t, err)
+	defer client.Close()
+	for _, group := range groups {
+		_, err = client.WriteToUDP([]byte(group), &net.UDPAddr{IP: net.ParseIP(group), Port: port})
+		require.NoError(t, err)
+	}
+
+	for i, group := range groups {
+		var data string
+		require.Eventuallyf(t, func() bool {
+			select {
+			case data = <-received[i]:
+				return true
+			default:
+				return false
+			}
+		}, 3*time.Second, 100*time.Millisecond, "listener %d received nothing", i)
+		require.Equal(t, group, data, "listener %d received a packet of another group", i)
+	}
+}
+
 func TestListenConnection(t *testing.T) {
 	messages := [][]byte{
 		[]byte("test,foo=bar v=1i 123456789\ntest,foo=baz v=2i 123456790\n"),
@@ -237,19 +288,19 @@ func TestListenConnection(t *testing.T) {
 		metric.New(
 			"test",
 			map[string]string{"foo": "bar"},
-			map[string]interface{}{"v": int64(1)},
+			map[string]any{"v": int64(1)},
 			time.Unix(0, 123456789),
 		),
 		metric.New(
 			"test",
 			map[string]string{"foo": "baz"},
-			map[string]interface{}{"v": int64(2)},
+			map[string]any{"v": int64(2)},
 			time.Unix(0, 123456790),
 		),
 		metric.New(
 			"test",
 			map[string]string{"foo": "zab"},
-			map[string]interface{}{"v": int64(3)},
+			map[string]any{"v": int64(3)},
 			time.Unix(0, 123456791),
 		),
 	}
@@ -642,19 +693,19 @@ func TestNoSplitter(t *testing.T) {
 		metric.New(
 			"test",
 			map[string]string{"foo": "bar"},
-			map[string]interface{}{"v": int64(1)},
+			map[string]any{"v": int64(1)},
 			time.Unix(0, 123456789),
 		),
 		metric.New(
 			"test",
 			map[string]string{"foo": "baz"},
-			map[string]interface{}{"v": int64(2)},
+			map[string]any{"v": int64(2)},
 			time.Unix(0, 123456790),
 		),
 		metric.New(
 			"test",
 			map[string]string{"foo": "zab"},
-			map[string]interface{}{"v": int64(3)},
+			map[string]any{"v": int64(3)},
 			time.Unix(0, 123456791),
 		),
 	}
@@ -793,15 +844,13 @@ func TestTLSMemLeak(t *testing.T) {
 		var errs []error
 		var wg sync.WaitGroup
 		for count := 1; count < connections; count++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				if err := write(); err != nil {
 					mu.Lock()
 					errs = append(errs, err)
 					mu.Unlock()
 				}
-			}()
+			})
 			if count%maxConcurrency == 0 {
 				wg.Wait()
 				mu.Lock()
@@ -852,4 +901,134 @@ func createClient(endpoint string, addr net.Addr, tlsCfg *tls.Config) (net.Conn,
 		tlsCfg.InsecureSkipVerify = true
 	}
 	return tls.Dial(protocol, addr.String(), tlsCfg)
+}
+
+func TestNewSocketServiceAddressParsing(t *testing.T) {
+	tests := []struct {
+		name          string
+		address       string
+		url           string
+		interfaceName string
+	}{
+		{name: "tcp localhost no interface name", address: "tcp://localhost:400", url: "tcp://localhost:400"},
+		{name: "tcp all addresses no interface name", address: "tcp://:8094", url: "tcp://:8094"},
+		{name: "tcp4 all addresses no interface name", address: "tcp4://:8094", url: "tcp4://:8094"},
+		{name: "tcp6 all addresses no interface name", address: "tcp6://:8094", url: "tcp6://:8094"},
+		{name: "tcp6 ipv6 with port no interface name", address: "tcp6://[2001:db8::1]:8094", url: "tcp6://[2001:db8::1]:8094"},
+		{name: "udp all addresses no interface name", address: "udp://:8094", url: "udp://:8094"},
+		{name: "udp4 all interfaces no interface name", address: "udp4://:8094", url: "udp4://:8094"},
+		{name: "udp6 all interfaces no interface name", address: "udp6://:8094", url: "udp6://:8094"},
+		{name: "vsock with port", address: "vsock://3:80", url: "vsock://3:80"},
+		{name: "unix no interface name", address: "unix:///tmp/telegraf.sock", url: "unix:///tmp/telegraf.sock"},
+		{name: "unixgram no interface name", address: "unixgram:///tmp/telegraf.sock", url: "unixgram:///tmp/telegraf.sock"},
+		{name: "unix with encoded path", address: "unix:///tmp/my%20path.sock", url: "unix:///tmp/my%20path.sock"},
+		{name: "unixgram with encoded path", address: "unixgram:///tmp/my%20path.sock", url: "unixgram:///tmp/my%20path.sock"},
+		{name: "udp6 multicast no interface name", address: "udp6://[ff02::1]:8094", url: "udp6://[ff02::1]:8094"},
+		{name: "udp6 multicast with zone id", address: "udp6://[ff02::1%eth0]:8094", interfaceName: "eth0", url: "udp6://[ff02::1]:8094"},
+		{name: "udp6 ipv4 mapped host", address: "udp6://[::ffff:239.0.0.1]:8094%eth0",
+			url: "udp6://[::ffff:239.0.0.1]:8094", interfaceName: "eth0"},
+		{name: "udp4 multicast with interface name", address: "udp4://239.0.0.1:40000%enp101s0f1np1",
+			interfaceName: "enp101s0f1np1", url: "udp4://239.0.0.1:40000"},
+		{name: "tcp6 ipv6 with interface name", address: "tcp6://[2001:db8::1]:8094%br-interface",
+			interfaceName: "br-interface", url: "tcp6://[2001:db8::1]:8094"},
+		{name: "tcp all addresses with interface name with period", address: "tcp://:8094%dev.name", interfaceName: "dev.name", url: "tcp://:8094"},
+		{name: "udp4 multicast with interface name with brackets", address: "udp4://239.0.0.1:40000%Ethernet [2]",
+			interfaceName: "Ethernet [2]", url: "udp4://239.0.0.1:40000"},
+		{name: "udp4 multicast with interface name with spaces", address: "udp4://239.0.0.1:40000%vEthernet (Default Switch)",
+			interfaceName: "vEthernet (Default Switch)", url: "udp4://239.0.0.1:40000"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg Config
+			s, err := cfg.NewSocket(tt.address, nil, testutil.Logger{})
+			require.NoError(t, err)
+			require.Equal(t, tt.interfaceName, s.interfaceName)
+			require.Equal(t, tt.url, s.url.String())
+		})
+	}
+}
+
+func TestInterfaceNameFromServiceAddressInvalid(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		err     string
+	}{
+		{name: "empty string not allowed", address: "tcp://localhost:400%",
+			err: `empty interface name in address "tcp://localhost:400%"`},
+		{name: "udp6 multicast with zone id and interface name", address: "udp6://[ff02::1%eth0]:8094%enp0",
+			err: `ipv6 zone id and interface name are mutually exclusive in address "udp6://[ff02::1%eth0]:8094%enp0"`},
+		{name: "udp6 multicast with empty zone id", address: "udp6://[ff02::1%]:8094",
+			err: `empty interface name in address "udp6://[ff02::1%]:8094"`},
+		{name: "udp6 multicast with empty zone id and interface name", address: "udp6://[ff02::1%]:8094%eth0",
+			err: `ipv6 zone id and interface name are mutually exclusive in address "udp6://[ff02::1%]:8094%eth0"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, err := interfaceNameFromServiceAddress(tt.address)
+			require.Empty(t, name)
+			require.EqualError(t, err, tt.err)
+		})
+	}
+}
+
+func TestVsockAddressParsing(t *testing.T) {
+	cid, err := vsock.ContextID()
+	if err != nil {
+		t.Skipf("vsock not available on this host: %v", err)
+	}
+
+	var cfg Config
+	s, err := cfg.NewSocket(fmt.Sprintf("vsock://%d:8790", cid), nil, testutil.Logger{})
+	require.NoError(t, err)
+
+	l := newStreamListener(s.Config, nil, testutil.Logger{})
+	require.NoError(t, l.setupVsock(s.url))
+	defer l.listener.Close()
+
+	addr, ok := l.listener.Addr().(*vsock.Addr)
+	require.True(t, ok)
+	require.Equal(t, cid, addr.ContextID)
+	require.Equal(t, uint32(8790), addr.Port)
+}
+
+func TestVsockForeignContextID(t *testing.T) {
+	if _, err := vsock.ContextID(); err != nil {
+		t.Skipf("vsock not available on this host: %v", err)
+	}
+
+	// The highest context ID below the wildcard can never belong to this
+	// machine, so binding it has to fail instead of silently using our own.
+	var cfg Config
+	s, err := cfg.NewSocket("vsock://4294967294:8790", nil, testutil.Logger{})
+	require.NoError(t, err)
+
+	// The exact errno depends on the kernel, so only require that binding is
+	// refused and that the CID is named in the error.
+	l := newStreamListener(s.Config, nil, testutil.Logger{})
+	require.ErrorContains(t, l.setupVsock(s.url), "listening on CID 4294967294 failed")
+}
+
+func TestVsockAddressParsingInvalid(t *testing.T) {
+	tests := []struct {
+		name     string
+		address  string
+		expected string
+	}{
+		{name: "missing port", address: "vsock://2", expected: "port and/or CID number missing"},
+		{name: "invalid CID", address: "vsock://cid:8790", expected: "failed to parse CID cid"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg Config
+			s, err := cfg.NewSocket(tt.address, nil, testutil.Logger{})
+			require.NoError(t, err)
+
+			l := newStreamListener(s.Config, nil, testutil.Logger{})
+			require.ErrorContains(t, l.setupVsock(s.url), tt.expected)
+		})
+	}
 }

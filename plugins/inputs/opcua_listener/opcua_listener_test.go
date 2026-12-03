@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	gopcua "github.com/gopcua/opcua"
+	"github.com/gopcua/opcua/id"
+	"github.com/gopcua/opcua/server"
 	"github.com/gopcua/opcua/ua"
+	"github.com/gopcua/opcua/uasc"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -28,7 +34,7 @@ type opcTags struct {
 	namespace      string
 	identifierType string
 	identifier     string
-	want           interface{}
+	want           any
 }
 
 func mapOPCTag(tags opcTags) (out input.NodeSettings) {
@@ -41,23 +47,17 @@ func mapOPCTag(tags opcTags) (out input.NodeSettings) {
 
 func TestInitPluginWithBadConnectFailBehaviorValue(t *testing.T) {
 	plugin := OpcUaListener{
-		subscribeClientConfig: subscribeClientConfig{
-			InputClientConfig: input.InputClientConfig{
-				OpcUAClientConfig: opcua.OpcUAClientConfig{
-					Endpoint:       "opc.tcp://notarealserver:4840",
-					SecurityPolicy: "None",
-					SecurityMode:   "None",
-					ConnectTimeout: config.Duration(5 * time.Second),
-					RequestTimeout: config.Duration(10 * time.Second),
-				},
-				MetricName: "opcua",
-				Timestamp:  input.TimestampSourceTelegraf,
-				RootNodes:  make([]input.NodeSettings, 0),
-			},
-			ConnectFailBehavior:  "notanoption",
-			SubscriptionInterval: config.Duration(100 * time.Millisecond),
-		},
-		Log: testutil.Logger{},
+		Endpoint:             "opc.tcp://notarealserver:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		ConnectTimeout:       config.Duration(5 * time.Second),
+		RequestTimeout:       config.Duration(10 * time.Second),
+		MetricName:           "opcua",
+		Timestamp:            input.TimestampSourceTelegraf,
+		RootNodes:            make([]input.NodeSettings, 0),
+		ConnectFailBehavior:  "notanoption",
+		SubscriptionInterval: config.Duration(100 * time.Millisecond),
+		Log:                  testutil.Logger{},
 	}
 	err := plugin.Init()
 	require.ErrorContains(t, err, "unknown setting \"notanoption\" for 'connect_fail_behavior'")
@@ -65,23 +65,17 @@ func TestInitPluginWithBadConnectFailBehaviorValue(t *testing.T) {
 
 func TestInitPluginWithNegativeBatchSize(t *testing.T) {
 	plugin := OpcUaListener{
-		subscribeClientConfig: subscribeClientConfig{
-			InputClientConfig: input.InputClientConfig{
-				OpcUAClientConfig: opcua.OpcUAClientConfig{
-					Endpoint:       "opc.tcp://notarealserver:4840",
-					SecurityPolicy: "None",
-					SecurityMode:   "None",
-					ConnectTimeout: config.Duration(5 * time.Second),
-					RequestTimeout: config.Duration(10 * time.Second),
-					Workarounds:    opcua.OpcUAWorkarounds{MonitoredItemsBatchSize: -1},
-				},
-				MetricName: "opcua",
-				Timestamp:  input.TimestampSourceTelegraf,
-				RootNodes:  make([]input.NodeSettings, 0),
-			},
-			SubscriptionInterval: config.Duration(100 * time.Millisecond),
-		},
-		Log: testutil.Logger{},
+		Endpoint:             "opc.tcp://notarealserver:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		ConnectTimeout:       config.Duration(5 * time.Second),
+		RequestTimeout:       config.Duration(10 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{MonitoredItemsBatchSize: -1},
+		MetricName:           "opcua",
+		Timestamp:            input.TimestampSourceTelegraf,
+		RootNodes:            make([]input.NodeSettings, 0),
+		SubscriptionInterval: config.Duration(100 * time.Millisecond),
+		Log:                  testutil.Logger{},
 	}
 	require.ErrorContains(t, plugin.Init(), "'monitored_items_batch_size' must not be negative")
 }
@@ -94,22 +88,16 @@ func TestStartPlugin(t *testing.T) {
 	acc := &testutil.Accumulator{}
 
 	plugin := OpcUaListener{
-		subscribeClientConfig: subscribeClientConfig{
-			InputClientConfig: input.InputClientConfig{
-				OpcUAClientConfig: opcua.OpcUAClientConfig{
-					Endpoint:       "opc.tcp://notarealserver:4840",
-					SecurityPolicy: "None",
-					SecurityMode:   "None",
-					ConnectTimeout: config.Duration(5 * time.Second),
-					RequestTimeout: config.Duration(10 * time.Second),
-				},
-				MetricName: "opcua",
-				Timestamp:  input.TimestampSourceTelegraf,
-				RootNodes:  make([]input.NodeSettings, 0),
-			},
-			SubscriptionInterval: config.Duration(100 * time.Millisecond),
-		},
-		Log: testutil.Logger{},
+		Endpoint:             "opc.tcp://notarealserver:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		ConnectTimeout:       config.Duration(5 * time.Second),
+		RequestTimeout:       config.Duration(10 * time.Second),
+		MetricName:           "opcua",
+		Timestamp:            input.TimestampSourceTelegraf,
+		RootNodes:            make([]input.NodeSettings, 0),
+		SubscriptionInterval: config.Duration(100 * time.Millisecond),
+		Log:                  testutil.Logger{},
 	}
 	testopctags := []opcTags{
 		{"ProductName", "0", "i", "2261", "open62541 OPC UA Server"},
@@ -185,20 +173,16 @@ func TestSubscribeClientIntegration(t *testing.T) {
 	}
 
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	for _, tags := range testopctags {
@@ -312,7 +296,7 @@ func TestSubscribeClientIntegrationAdditionalFields(t *testing.T) {
 		tags := map[string]string{
 			"id": fmt.Sprintf("ns=%s;%s=%s", x.namespace, x.identifierType, x.identifier),
 		}
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			x.name:     x.want,
 			"Quality":  testopcquality[i],
 			"DataType": testopctypes[i],
@@ -328,21 +312,17 @@ func TestSubscribeClientIntegrationAdditionalFields(t *testing.T) {
 	}
 
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-				OptionalFields: []string{"DataType"},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		OptionalFields:       []string{"DataType"},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	for _, tags := range testopctags {
@@ -424,20 +404,16 @@ func TestSkipFailedMonitoredItemsIntegration(t *testing.T) {
 	defer container.Terminate()
 
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-			},
-			MetricName: "testing",
-			RootNodes: []input.NodeSettings{
-				{FieldName: "ProductName", Namespace: "0", IdentifierType: "i", Identifier: "2261"},
-				{FieldName: "NonExistent", Namespace: "99", IdentifierType: "i", Identifier: "99999"},
-			},
+		Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
+		SecurityPolicy: "None",
+		SecurityMode:   "None",
+		AuthMethod:     "Anonymous",
+		ConnectTimeout: config.Duration(10 * time.Second),
+		RequestTimeout: config.Duration(1 * time.Second),
+		MetricName:     "testing",
+		RootNodes: []input.NodeSettings{
+			{FieldName: "ProductName", Namespace: "0", IdentifierType: "i", Identifier: "2261"},
+			{FieldName: "NonExistent", Namespace: "99", IdentifierType: "i", Identifier: "99999"},
 		},
 	}
 
@@ -492,19 +468,15 @@ func TestMonitoredItemsBatchSizeIntegration(t *testing.T) {
 	}
 
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{MonitoredItemsBatchSize: 2},
-			},
-			MetricName: "testing",
-			RootNodes:  nodes,
-		},
+		Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
+		SecurityPolicy: "None",
+		SecurityMode:   "None",
+		AuthMethod:     "Anonymous",
+		ConnectTimeout: config.Duration(10 * time.Second),
+		RequestTimeout: config.Duration(1 * time.Second),
+		Workarounds:    opcua.OpcUAWorkarounds{MonitoredItemsBatchSize: 2},
+		MetricName:     "testing",
+		RootNodes:      nodes,
 	}
 
 	o, err := subscribeConfig.createSubscribeClient(testutil.Logger{})
@@ -538,6 +510,126 @@ func TestMonitoredItemsBatchSizeIntegration(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("Timed out waiting for metrics, only received %v", received)
 		}
+	}
+}
+
+func TestMonitoredItemsServerLimit(t *testing.T) {
+	tests := []struct {
+		name      string
+		batchSize int
+		expected  []int
+	}{
+		{
+			name:     "server limit",
+			expected: []int{16, 16, 8},
+		},
+		{
+			name:      "smaller batch size",
+			batchSize: 10,
+			expected:  []int{10, 10, 10, 10},
+		},
+		{
+			name:      "larger batch size",
+			batchSize: 32,
+			expected:  []int{16, 16, 8},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Bind a free port up front; close the listener so the server can
+			// claim it.
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			port := l.Addr().(*net.TCPAddr).Port
+			require.NoError(t, l.Close())
+
+			srv := server.New(
+				server.EnableSecurity("None", ua.MessageSecurityModeNone),
+				server.EnableAuthMode(ua.UserTokenTypeAnonymous),
+				server.EndPoint("127.0.0.1", port),
+			)
+			ns := server.NewNodeNameSpace(srv, "telegraf-test")
+			srv.AddNamespace(ns)
+
+			// The server neither reports nor enforces a MaxMonitoredItemsPerCall
+			// limit on its own, so add the property and a handler rejecting
+			// requests exceeding it to make sure the client splits them.
+			const maxMonitoredItemsPerCall = 16
+			ns0, err := srv.Namespace(0)
+			require.NoError(t, err)
+			ns0.AddNode(server.NewVariableNode(
+				ua.NewNumericNodeID(0, id.Server_ServerCapabilities_OperationLimits_MaxMonitoredItemsPerCall),
+				"MaxMonitoredItemsPerCall",
+				uint32(maxMonitoredItemsPerCall),
+			))
+			var mu sync.Mutex
+			var batches []int
+			handler := func(sc *uasc.SecureChannel, r ua.Request, reqID uint32) (ua.Response, error) {
+				req := r.(*ua.CreateMonitoredItemsRequest)
+				if len(req.ItemsToCreate) > maxMonitoredItemsPerCall {
+					return nil, ua.StatusBadTooManyOperations
+				}
+				mu.Lock()
+				batches = append(batches, len(req.ItemsToCreate))
+				mu.Unlock()
+				return srv.MonitoredItemService.CreateMonitoredItems(sc, r, reqID)
+			}
+			srv.RegisterHandler(id.CreateMonitoredItemsRequest_Encoding_DefaultBinary, handler)
+
+			const nodes = 40
+			rootNodes := make([]input.NodeSettings, 0, nodes)
+			for i := range int32(nodes) {
+				name := "node" + strconv.Itoa(int(i))
+				ns.AddNode(server.NewVariableNode(ua.NewStringNodeID(ns.ID(), name), name, i))
+				rootNodes = append(rootNodes, input.NodeSettings{
+					FieldName:      name,
+					Namespace:      strconv.Itoa(int(ns.ID())),
+					IdentifierType: "s",
+					Identifier:     name,
+				})
+			}
+
+			require.NoError(t, srv.Start(t.Context()))
+			defer srv.Close()
+			require.Eventually(t, func() bool {
+				c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
+				if err != nil {
+					return false
+				}
+				_ = c.Close()
+				return true
+			}, 5*time.Second, 50*time.Millisecond)
+
+			subscribeConfig := subscribeClientConfig{
+				Endpoint:       fmt.Sprintf("opc.tcp://127.0.0.1:%d", port),
+				SecurityPolicy: "None",
+				SecurityMode:   "None",
+				AuthMethod:     "Anonymous",
+				ConnectTimeout: config.Duration(10 * time.Second),
+				RequestTimeout: config.Duration(1 * time.Second),
+				Workarounds:    opcua.OpcUAWorkarounds{MonitoredItemsBatchSize: tt.batchSize},
+				MetricName:     "testing",
+				RootNodes:      rootNodes,
+			}
+			o, err := subscribeConfig.createSubscribeClient(testutil.Logger{})
+			require.NoError(t, err)
+			require.NoError(t, o.SetupOptions())
+			require.NoError(t, o.connect())
+			defer o.stop(t.Context())
+			require.Equal(t, maxMonitoredItemsPerCall, o.maxMonitoredItemsPerCall)
+
+			results, err := o.monitor(t.Context(), o.monitoredItemsReqs)
+			require.NoError(t, err)
+			require.Len(t, results, nodes)
+			for _, res := range results {
+				require.Equal(t, ua.StatusOK, res.StatusCode)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			require.Equal(t, tt.expected, batches)
+		})
 	}
 }
 
@@ -737,21 +829,17 @@ func TestSubscribeClientBrowseDiscoveryIntegration(t *testing.T) {
 	defer container.Terminate()
 
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-			},
-			MetricName: "browse_listener",
-			Browse: input.BrowseConfig{
-				Depth: 5,
-				Paths: []input.BrowsePathSettings{
-					{Pattern: "Server/**", MetricName: "server_vars"},
-				},
+		Endpoint:       fmt.Sprintf("opc.tcp://%s:%s", container.Address, container.Ports[servicePort]),
+		SecurityPolicy: "None",
+		SecurityMode:   "None",
+		AuthMethod:     "Anonymous",
+		ConnectTimeout: config.Duration(10 * time.Second),
+		RequestTimeout: config.Duration(1 * time.Second),
+		MetricName:     "browse_listener",
+		Browse: input.BrowseConfig{
+			Depth: 5,
+			Paths: []input.BrowsePathSettings{
+				{Pattern: "Server/**", MetricName: "server_vars"},
 			},
 		},
 		SubscriptionInterval: config.Duration(100 * time.Millisecond),
@@ -773,20 +861,16 @@ func TestSubscribeClientBrowseDiscoveryIntegration(t *testing.T) {
 
 func TestSubscribeClientConfigInvalidTrigger(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.RootNodes = append(subscribeConfig.RootNodes, input.NodeSettings{
@@ -807,20 +891,16 @@ func TestSubscribeClientConfigInvalidTrigger(t *testing.T) {
 
 func TestSubscribeClientConfigMissingTrigger(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.RootNodes = append(subscribeConfig.RootNodes, input.NodeSettings{
@@ -841,20 +921,16 @@ func TestSubscribeClientConfigMissingTrigger(t *testing.T) {
 
 func TestSubscribeClientConfigInvalidDeadbandType(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.RootNodes = append(subscribeConfig.RootNodes, input.NodeSettings{
@@ -876,20 +952,16 @@ func TestSubscribeClientConfigInvalidDeadbandType(t *testing.T) {
 
 func TestSubscribeClientConfigMissingDeadbandType(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.RootNodes = append(subscribeConfig.RootNodes, input.NodeSettings{
@@ -910,20 +982,16 @@ func TestSubscribeClientConfigMissingDeadbandType(t *testing.T) {
 
 func TestSubscribeClientConfigInvalidDeadbandValue(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	deadbandValue := -1.0
@@ -947,20 +1015,16 @@ func TestSubscribeClientConfigInvalidDeadbandValue(t *testing.T) {
 
 func TestSubscribeClientConfigMissingDeadbandValue(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.RootNodes = append(subscribeConfig.RootNodes, input.NodeSettings{
@@ -982,20 +1046,16 @@ func TestSubscribeClientConfigMissingDeadbandValue(t *testing.T) {
 
 func TestSubscribeClientConfigValidMonitoringParams(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName: "testing",
-			RootNodes:  make([]input.NodeSettings, 0),
-			Groups:     make([]input.NodeGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 
@@ -1074,21 +1134,17 @@ func TestSubscribeClientConfigValidMonitoringParamsNoDeadband(t *testing.T) {
 
 func TestSubscribeClientConfigValidMonitoringAndEventParams(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://localhost:4840",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			RootNodes:   make([]input.NodeSettings, 0),
-			Groups:      make([]input.NodeGroupSettings, 0),
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://localhost:4840",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		RootNodes:            make([]input.NodeSettings, 0),
+		Groups:               make([]input.NodeGroupSettings, 0),
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 
@@ -1160,19 +1216,15 @@ func TestSubscribeClientConfigValidMonitoringAndEventParams(t *testing.T) {
 
 func TestSubscribeClientConfigValidEventStreamingParams(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1206,19 +1258,15 @@ func TestSubscribeClientConfigValidEventStreamingParams(t *testing.T) {
 
 func TestSubscribeClientConfigEventInputMissingSamplingInterval(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1246,19 +1294,15 @@ func TestSubscribeClientConfigEventInputMissingSamplingInterval(t *testing.T) {
 
 func TestSubscribeClientConfigEventInputMissingEventType(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1282,19 +1326,15 @@ func TestSubscribeClientConfigEventInputMissingEventType(t *testing.T) {
 
 func TestSubscribeClientConfigEventMissingEventTypeNamespace(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1322,19 +1362,15 @@ func TestSubscribeClientConfigEventMissingEventTypeNamespace(t *testing.T) {
 
 func TestSubscribeClientConfigEventMissingEventTypeIdentifierType(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1362,19 +1398,15 @@ func TestSubscribeClientConfigEventMissingEventTypeIdentifierType(t *testing.T) 
 
 func TestSubscribeClientConfigEventMissingEventTypeIdentifier(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1402,19 +1434,15 @@ func TestSubscribeClientConfigEventMissingEventTypeIdentifier(t *testing.T) {
 
 func TestSubscribeClientConfigEventInputMissingNodeIDs(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1435,19 +1463,15 @@ func TestSubscribeClientConfigEventInputMissingNodeIDs(t *testing.T) {
 
 func TestSubscribeClientConfigEventInputMissingFields(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1475,19 +1499,15 @@ func TestSubscribeClientConfigEventInputMissingFields(t *testing.T) {
 
 func TestSubscribeClientConfigEventInputInvalidFields(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{
@@ -1516,19 +1536,15 @@ func TestSubscribeClientConfigEventInputInvalidFields(t *testing.T) {
 
 func TestSubscribeClientConfigValidEventStreamingDefaultNodeParams(t *testing.T) {
 	subscribeConfig := subscribeClientConfig{
-		InputClientConfig: input.InputClientConfig{
-			OpcUAClientConfig: opcua.OpcUAClientConfig{
-				Endpoint:       "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
-				SecurityPolicy: "None",
-				SecurityMode:   "None",
-				AuthMethod:     "Anonymous",
-				ConnectTimeout: config.Duration(10 * time.Second),
-				RequestTimeout: config.Duration(1 * time.Second),
-				Workarounds:    opcua.OpcUAWorkarounds{},
-			},
-			MetricName:  "testing",
-			EventGroups: make([]input.EventGroupSettings, 0),
-		},
+		Endpoint:             "opc.tcp://opcua.demo-this.com:62544/Quickstarts/AlarmConditionServer",
+		SecurityPolicy:       "None",
+		SecurityMode:         "None",
+		AuthMethod:           "Anonymous",
+		ConnectTimeout:       config.Duration(10 * time.Second),
+		RequestTimeout:       config.Duration(1 * time.Second),
+		Workarounds:          opcua.OpcUAWorkarounds{},
+		MetricName:           "testing",
+		EventGroups:          make([]input.EventGroupSettings, 0),
 		SubscriptionInterval: 0,
 	}
 	subscribeConfig.EventGroups = append(subscribeConfig.EventGroups, input.EventGroupSettings{

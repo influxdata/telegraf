@@ -2,6 +2,10 @@ package opentelemetry
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,8 +25,13 @@ import (
 	otlpmetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	otlpprofiles "go.opentelemetry.io/proto/otlp/collector/profiles/v1development"
 	otlptrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	common "go.opentelemetry.io/proto/otlp/common/v1"
+	profiles "go.opentelemetry.io/proto/otlp/profiles/v1development"
+	resource "go.opentelemetry.io/proto/otlp/resource/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/influxdata/telegraf"
@@ -95,7 +104,7 @@ func TestOpenTelemetry(t *testing.T) {
 				"telemetry.sdk.name":     "opentelemetry",
 				"telemetry.sdk.version":  "1.27.0",
 			},
-			map[string]interface{}{
+			map[string]any{
 				"counter": 7,
 			},
 			time.Unix(0, 0),
@@ -254,4 +263,415 @@ func TestCases(t *testing.T) {
 			testutil.RequireMetricsEqual(t, expected, actual, options...)
 		})
 	}
+}
+
+func TestMalformedProfileExportDoesntPanic(t *testing.T) {
+	tests := []struct {
+		name    string
+		message *otlpprofiles.ExportProfilesServiceRequest
+	}{
+		{
+			name: "nil resource profile",
+			message: &otlpprofiles.ExportProfilesServiceRequest{
+				ResourceProfiles: []*profiles.ResourceProfiles{nil},
+			},
+		},
+		{
+			name: "nil resource",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].Resource = nil
+			}),
+		},
+		{
+			name: "nil dictionary",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary = nil
+			}),
+		},
+		{
+			name: "stack index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].Samples[0].StackIndex = 999
+			}),
+		},
+		{
+			name: "negative stack index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].Samples[0].StackIndex = -1
+			}),
+		},
+		{
+			name: "location index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.StackTable[0].LocationIndices = []int32{999}
+			}),
+		},
+		{
+			name: "function index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.LocationTable[0].Lines[0].FunctionIndex = 999
+			}),
+		},
+		{
+			name: "function filename index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.FunctionTable[0].FilenameStrindex = 999
+			}),
+		},
+		{
+			name: "function name index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.FunctionTable[0].NameStrindex = 999
+			}),
+		},
+		{
+			name: "nil period type",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].PeriodType = nil
+			}),
+		},
+		{
+			name: "period type index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].PeriodType.TypeStrindex = 999
+			}),
+		},
+		{
+			name: "period unit index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].PeriodType.UnitStrindex = 999
+			}),
+		},
+		{
+			name: "nil sample type",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].SampleType = nil
+			}),
+		},
+		{
+			name: "sample type index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].SampleType.TypeStrindex = 999
+			}),
+		},
+		{
+			name: "sample unit index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].SampleType.UnitStrindex = 999
+			}),
+		},
+		{
+			name: "mapping index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.LocationTable[0].MappingIndex = 999
+			}),
+		},
+		{
+			name: "mapping filename index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.MappingTable[1].FilenameStrindex = 999
+			}),
+		},
+		{
+			name: "attribute index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].Samples[0].AttributeIndices = []int32{999}
+			}),
+		},
+		{
+			name: "attribute key index",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.AttributeTable[0].KeyStrindex = 999
+			}),
+		},
+		{
+			name: "nil attribute value",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.Dictionary.AttributeTable[0].Value = nil
+			}),
+		},
+		{
+			name: "missing timestamps",
+			message: profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+				r.ResourceProfiles[0].ScopeProfiles[0].Profiles[0].Samples[0].Values = []int64{42, 23}
+			}),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Setup the service directly instead of going through gRPC so a
+			// panic happens in the test goroutine and can be caught
+			var acc testutil.Accumulator
+			service, err := newProfileService(&acc, &testutil.Logger{Quiet: true}, nil)
+			require.NoError(t, err)
+
+			// Send a profile with invalid references into the dictionary tables
+			require.NotPanics(t, func() {
+				_, err := service.Export(t.Context(), tt.message)
+				require.NoError(t, err)
+			})
+		})
+	}
+}
+
+func TestClientCertTagsInvalid(t *testing.T) {
+	plugin := &OpenTelemetry{ClientCertTags: []string{"cn", "foo"}}
+	require.ErrorContains(t, plugin.Init(), `invalid certificate attribute "foo"`)
+}
+
+func TestClientCertTagsRequireMutualTLS(t *testing.T) {
+	plugin := &OpenTelemetry{ClientCertTags: []string{"cn"}}
+	require.ErrorContains(t, plugin.Init(), "requires 'tls_allowed_cacerts'")
+
+	plugin = &OpenTelemetry{ClientCertTags: []string{"cn"}}
+	plugin.TLSAllowedCACerts = []string{"/etc/telegraf/clientca.pem"}
+	require.NoError(t, plugin.Init())
+}
+
+func TestClientCertTags(t *testing.T) {
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(255),
+		Subject:      pkix.Name{CommonName: "client-1"},
+		Issuer:       pkix.Name{CommonName: "My CA"},
+		DNSNames:     []string{"a.example.org"},
+	}
+
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		names    []string
+		expected map[string]string
+	}{
+		{
+			name:  "requested attributes are prefixed",
+			ctx:   peerContext(cert),
+			names: []string{"cn", "issuer", "sn", "dns"},
+			expected: map[string]string{
+				"tls_client_cn":     "client-1",
+				"tls_client_issuer": "My CA",
+				"tls_client_sn":     "ff",
+				"tls_client_dns":    "a.example.org",
+			},
+		},
+		{
+			name:     "single attribute",
+			ctx:      peerContext(cert),
+			names:    []string{"cn"},
+			expected: map[string]string{"tls_client_cn": "client-1"},
+		},
+		{
+			name: "no attributes requested",
+			ctx:  peerContext(cert),
+		},
+		{
+			name:  "no peer",
+			ctx:   context.Background(),
+			names: []string{"cn"},
+		},
+		{
+			name:  "no TLS",
+			ctx:   peer.NewContext(context.Background(), &peer.Peer{}),
+			names: []string{"cn"},
+		},
+		{
+			name:  "no client certificate",
+			ctx:   peerContext(nil),
+			names: []string{"cn"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.expected, clientCertTags(tt.ctx, tt.names))
+		})
+	}
+}
+
+func TestClientCertTagsOverrideAttributes(t *testing.T) {
+	// The certificate only provides the common name
+	cert := &x509.Certificate{Subject: pkix.Name{CommonName: "client-1"}}
+	var acc testutil.Accumulator
+	w := &writeToAccumulator{accumulator: &acc, clientCertTags: []string{"cn", "org", "email"}}
+
+	// The tag derived from the certificate wins over the one sent by the
+	// client and attributes not provided by the certificate are dropped
+	sent := map[string]string{
+		"tls_client_cn":    "spoofed",
+		"tls_client_org":   "spoofed-org",
+		"tls_client_email": "spoofed@example.org",
+		"tls_client_dns":   "not-requested.example.org",
+		"other":            "x",
+	}
+	require.NoError(t, w.EnqueuePoint(
+		peerContext(cert), "test", sent,
+		map[string]any{"value": 1}, time.Unix(0, 0), 0,
+	))
+	// The tags of the sender must not be modified
+	require.Len(t, sent, 5)
+	require.Equal(t, "spoofed-org", sent["tls_client_org"])
+
+	// Also works if the sender did not provide any tags
+	require.NoError(t, w.EnqueuePoint(
+		peerContext(cert), "test", nil,
+		map[string]any{"value": 2}, time.Unix(0, 0), 0,
+	))
+
+	metrics := acc.GetTelegrafMetrics()
+	require.Len(t, metrics, 2)
+	require.Equal(t, map[string]string{
+		"tls_client_cn":  "client-1",
+		"tls_client_dns": "not-requested.example.org",
+		"other":          "x",
+	}, metrics[0].Tags())
+	require.Equal(t, map[string]string{"tls_client_cn": "client-1"}, metrics[1].Tags())
+}
+
+func TestClientCertTagsOverrideProfileAttributes(t *testing.T) {
+	// The certificate only provides the common name
+	cert := &x509.Certificate{Subject: pkix.Name{CommonName: "client-1"}}
+
+	var acc testutil.Accumulator
+	service, err := newProfileService(&acc, &testutil.Logger{Quiet: true}, []string{"tls_client_*", "other"})
+	require.NoError(t, err)
+	service.clientCertTags = []string{"cn", "org"}
+
+	attribute := func(key, value string) *common.KeyValue {
+		return &common.KeyValue{Key: key, Value: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: value}}}
+	}
+	req := profileRequest(func(r *otlpprofiles.ExportProfilesServiceRequest) {
+		r.ResourceProfiles[0].Resource = &resource.Resource{Attributes: []*common.KeyValue{
+			attribute("tls_client_cn", "spoofed"),
+			attribute("tls_client_org", "spoofed-org"),
+			attribute("tls_client_dns", "not-requested.example.org"),
+			attribute("other", "x"),
+		}}
+	})
+	_, err = service.Export(peerContext(cert), req)
+	require.NoError(t, err)
+
+	metrics := acc.GetTelegrafMetrics()
+	require.NotEmpty(t, metrics)
+	for _, m := range metrics {
+		tags := m.Tags()
+		require.Equal(t, "client-1", tags["tls_client_cn"])
+		require.NotContains(t, tags, "tls_client_org")
+		require.Equal(t, "not-requested.example.org", tags["tls_client_dns"])
+		require.Equal(t, "x", tags["other"])
+	}
+}
+
+func TestClientCertTagsMTLS(t *testing.T) {
+	pki := testutil.NewPKI("../../../testutil/pki")
+	serverCfg := pki.TLSServerConfig()
+	serverCfg.TLSCipherSuites = nil
+	serverCfg.TLSMinVersion = ""
+	serverCfg.TLSMaxVersion = ""
+
+	plugin := &OpenTelemetry{
+		ServerConfig:   *serverCfg,
+		ServiceAddress: "127.0.0.1:0",
+		ClientCertTags: []string{"cn", "dns", "issuer"},
+	}
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Start(&acc))
+	defer plugin.Stop()
+
+	clientTLS, err := pki.TLSClientConfig().TLSConfig()
+	require.NoError(t, err)
+	clientTLS.ServerName = "localhost"
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	exporter, err := otlpmetricgrpc.New(ctx,
+		otlpmetricgrpc.WithTLSCredentials(credentials.NewTLS(clientTLS)),
+		otlpmetricgrpc.WithDialOption(
+			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+				return net.Dial("tcp", plugin.listener.Addr().String())
+			})),
+	)
+	require.NoError(t, err)
+	defer exporter.Shutdown(ctx) //nolint:errcheck // nothing to do on failure
+
+	reader := sdkmetric.NewManualReader()
+	defer reader.Shutdown(ctx) //nolint:errcheck // nothing to do on failure
+	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("lib")
+	counter, err := meter.Int64Counter("mtls-counter")
+	require.NoError(t, err)
+	counter.Add(ctx, 1)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(ctx, &rm))
+	require.NoError(t, exporter.Export(ctx, &rm))
+
+	require.Empty(t, acc.Errors)
+	actual := acc.GetTelegrafMetrics()
+	require.Len(t, actual, 1)
+	tags := actual[0].Tags()
+	require.Equal(t, "localhost", tags["tls_client_cn"])
+	require.Equal(t, "localhost", tags["tls_client_dns"])
+	require.Equal(t, "Telegraf Test CA", tags["tls_client_issuer"])
+}
+
+// profileRequest creates a valid profile request with all dictionary references
+// resolvable and applies the given modification(s) to break a single reference
+func profileRequest(modify ...func(*otlpprofiles.ExportProfilesServiceRequest)) *otlpprofiles.ExportProfilesServiceRequest {
+	req := &otlpprofiles.ExportProfilesServiceRequest{
+		ResourceProfiles: []*profiles.ResourceProfiles{
+			{
+				Resource: &resource.Resource{},
+				ScopeProfiles: []*profiles.ScopeProfiles{
+					{
+						Profiles: []*profiles.Profile{
+							{
+								SampleType: &profiles.ValueType{TypeStrindex: 3, UnitStrindex: 4},
+								PeriodType: &profiles.ValueType{TypeStrindex: 3, UnitStrindex: 4},
+								Samples: []*profiles.Sample{
+									{
+										StackIndex:         0,
+										AttributeIndices:   []int32{0},
+										Values:             []int64{42},
+										TimestampsUnixNano: []uint64{1234567890},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Dictionary: &profiles.ProfilesDictionary{
+			MappingTable: []*profiles.Mapping{{}, {FilenameStrindex: 1}},
+			LocationTable: []*profiles.Location{
+				{
+					MappingIndex: 1,
+					Lines:        []*profiles.Line{{FunctionIndex: 0}},
+				},
+			},
+			FunctionTable: []*profiles.Function{{NameStrindex: 2, FilenameStrindex: 1, StartLine: 1}},
+			StringTable:   []string{"", "main.go", "main", "cpu", "nanoseconds", "thread"},
+			AttributeTable: []*profiles.KeyValueAndUnit{
+				{
+					KeyStrindex: 5,
+					Value:       &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: "worker"}},
+				},
+			},
+			StackTable: []*profiles.Stack{{LocationIndices: []int32{0}}},
+		},
+	}
+	for _, mod := range modify {
+		mod(req)
+	}
+
+	return req
+}
+
+func peerContext(cert *x509.Certificate) context.Context {
+	info := credentials.TLSInfo{}
+	if cert != nil {
+		info.State = tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+	}
+	return peer.NewContext(context.Background(), &peer.Peer{AuthInfo: info})
 }

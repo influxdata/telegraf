@@ -9,7 +9,7 @@ of Zabbix as long as the protocol doesn't change.
 💻 all
 
 [zabbix]: https://www.zabbix.com/
-[traps]: https://www.zabbix.com/documentation/current/en/manual/appendix/items/trapper
+[traps]: https://www.zabbix.com/documentation/current/en/manual/config/items/itemtypes/trapper
 
 ## Global configuration options <!-- @/docs/includes/plugin_config.md -->
 
@@ -69,8 +69,8 @@ items configured in Zabbix are [Zabbix trapper][zabbixtrapper] or
 `agent_active = true` will send data as _agent data_, expecting active Zabbix
 agent items.
 
-[zabbixtrapper]: https://www.zabbix.com/documentation/6.4/en/manual/config/items/itemtypes/trapper?hl=Trapper
-[zabbixagentactive]: https://www.zabbix.com/documentation/6.4/en/manual/config/items/itemtypes/zabbix_agent
+[zabbixtrapper]: https://www.zabbix.com/documentation/current/en/manual/config/items/itemtypes/trapper?hl=Trapper
+[zabbixagentactive]: https://www.zabbix.com/documentation/current/en/manual/config/items/itemtypes/zabbix_agent
 
 ### key_prefix
 
@@ -174,7 +174,7 @@ measurement,host=hostname valueA=0,valueB=1
 
 It will generate this Zabbix metrics:
 
-```json
+```jsonl
 {"host": "hostname", "key": "telegraf.measurement.valueA", "value": "0"}
 {"host": "hostname", "key": "telegraf.measurement.valueB", "value": "1"}
 ```
@@ -188,7 +188,7 @@ measurement,host=hostname,tagA=keyA,tagB=keyB valueA=0,valueB=1
 
 Zabbix generated metrics:
 
-```json
+```jsonl
 {"host": "hostname", "key": "telegraf.measurement.valueA[keyA,keyB]", "value": "0"}
 {"host": "hostname", "key": "telegraf.measurement.valueB[keyA,keyB]", "value": "1"}
 ```
@@ -202,7 +202,7 @@ measurement,host=hostname,aaaTag=999,zzzTag=111 value=0
 
 Will generate this Zabbix metric:
 
-```json
+```jsonl
 {"host": "hostname", "key": "telegraf.measurement.value[999,111]", "value": "0"}
 ```
 
@@ -228,7 +228,7 @@ the low-level discovery (LLD) data is sent.
 Sending LLD to Zabbix is a heavy-weight process and is only done at the interval
 per the lld_send_interval setting.
 
-[lld]: https://www.zabbix.com/documentation/current/manual/discovery/low_level_discovery
+[lld]: https://www.zabbix.com/documentation/current/en/manual/discovery/low_level_discovery
 
 ### Design
 

@@ -243,7 +243,7 @@ func (a *AzureMonitor) Push() []telegraf.Metric {
 
 			m := metric.New(agg.name,
 				tags,
-				map[string]interface{}{
+				map[string]any{
 					"min":   agg.min,
 					"max":   agg.max,
 					"sum":   agg.sum,
@@ -347,7 +347,7 @@ func (a *AzureMonitor) Write(metrics []telegraf.Metric) error {
 			if retryable, err := a.send(buffer.Bytes()); err != nil {
 				writeErr.Err = err
 				if !retryable {
-					writeErr.MetricsReject = append(writeErr.MetricsAccept, batchIndices...)
+					writeErr.MetricsReject = append(writeErr.MetricsReject, batchIndices...)
 				}
 				return writeErr
 			}
@@ -366,7 +366,7 @@ func (a *AzureMonitor) Write(metrics []telegraf.Metric) error {
 	if retryable, err := a.send(buffer.Bytes()); err != nil {
 		writeErr.Err = err
 		if !retryable {
-			writeErr.MetricsReject = append(writeErr.MetricsAccept, batchIndices...)
+			writeErr.MetricsReject = append(writeErr.MetricsReject, batchIndices...)
 		}
 		return writeErr
 	}

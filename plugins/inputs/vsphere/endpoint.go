@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand"
 	"net/url"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,20 +78,21 @@ type resourceKind struct {
 	paths            []string
 	excludePaths     []string
 	collectInstances bool
-	getObjects       func(context.Context, *endpoint, *resourceFilter) (objectMap, error)
+	getObjects       func(context.Context, *endpoint, *resourceFilter, []string) (objectMap, error)
 	include          []string
 	simple           bool
 	metrics          performance.MetricList
 	parent           string
 	latestSample     time.Time
 	lastColl         time.Time
+	propertyInclude  []string
 }
 
 type metricEntry struct {
 	tags   map[string]string
 	name   string
 	ts     time.Time
-	fields map[string]interface{}
+	fields map[string]any
 }
 
 type objectMap map[string]*objectRef
@@ -104,6 +108,7 @@ type objectRef struct {
 	dcname            string
 	rpname            string
 	customValues      map[string]string
+	customProperties  map[string]any
 	lookup            map[string]string
 }
 
@@ -127,7 +132,7 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 		initialized:       false,
 		clientFactory:     newClientFactory(address, parent),
 		customAttrFilter:  newFilterOrPanic(parent.CustomAttributeInclude, parent.CustomAttributeExclude),
-		customAttrEnabled: anythingEnabled(parent.CustomAttributeExclude),
+		customAttrEnabled: !slices.Contains(parent.CustomAttributeExclude, "*"),
 		log:               log,
 	}
 
@@ -137,7 +142,7 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			vcName:           "Datacenter",
 			pKey:             "dcname",
 			parentTag:        "",
-			enabled:          anythingEnabled(parent.DatacenterMetricExclude),
+			enabled:          !slices.Contains(parent.DatacenterMetricExclude, "*"),
 			realTime:         false,
 			sampling:         int32(time.Duration(parent.HistoricalInterval).Seconds()),
 			objects:          make(objectMap),
@@ -149,13 +154,14 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: parent.DatacenterInstances,
 			getObjects:       getDatacenters,
 			parent:           "",
+			propertyInclude:  parent.DatacenterPropertyInclude,
 		},
 		"cluster": {
 			name:             "cluster",
 			vcName:           "ClusterComputeResource",
 			pKey:             "clustername",
 			parentTag:        "dcname",
-			enabled:          anythingEnabled(parent.ClusterMetricExclude),
+			enabled:          !slices.Contains(parent.ClusterMetricExclude, "*"),
 			realTime:         false,
 			sampling:         int32(time.Duration(parent.HistoricalInterval).Seconds()),
 			objects:          make(objectMap),
@@ -167,13 +173,14 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: parent.ClusterInstances,
 			getObjects:       getClusters,
 			parent:           "datacenter",
+			propertyInclude:  parent.ClusterPropertyInclude,
 		},
 		"resourcepool": {
 			name:             "resourcepool",
 			vcName:           "ResourcePool",
 			pKey:             "rpname",
 			parentTag:        "clustername",
-			enabled:          anythingEnabled(parent.ResourcePoolMetricExclude),
+			enabled:          !slices.Contains(parent.ResourcePoolMetricExclude, "*"),
 			realTime:         false,
 			sampling:         int32(time.Duration(parent.HistoricalInterval).Seconds()),
 			objects:          make(objectMap),
@@ -185,13 +192,14 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: parent.ResourcePoolInstances,
 			getObjects:       getResourcePools,
 			parent:           "cluster",
+			propertyInclude:  parent.ResourcePoolPropertyInclude,
 		},
 		"host": {
 			name:             "host",
 			vcName:           "HostSystem",
 			pKey:             "esxhostname",
 			parentTag:        "clustername",
-			enabled:          anythingEnabled(parent.HostMetricExclude),
+			enabled:          !slices.Contains(parent.HostMetricExclude, "*"),
 			realTime:         true,
 			sampling:         20,
 			objects:          make(objectMap),
@@ -203,13 +211,14 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: parent.HostInstances,
 			getObjects:       getHosts,
 			parent:           "cluster",
+			propertyInclude:  parent.HostPropertyInclude,
 		},
 		"vm": {
 			name:             "vm",
 			vcName:           "VirtualMachine",
 			pKey:             "vmname",
 			parentTag:        "esxhostname",
-			enabled:          anythingEnabled(parent.VMMetricExclude),
+			enabled:          !slices.Contains(parent.VMMetricExclude, "*"),
 			realTime:         true,
 			sampling:         20,
 			objects:          make(objectMap),
@@ -221,12 +230,13 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: parent.VMInstances,
 			getObjects:       getVMs,
 			parent:           "host",
+			propertyInclude:  parent.VMPropertyInclude,
 		},
 		"datastore": {
 			name:             "datastore",
 			vcName:           "Datastore",
 			pKey:             "dsname",
-			enabled:          anythingEnabled(parent.DatastoreMetricExclude),
+			enabled:          !slices.Contains(parent.DatastoreMetricExclude, "*"),
 			realTime:         false,
 			sampling:         int32(time.Duration(parent.HistoricalInterval).Seconds()),
 			objects:          make(objectMap),
@@ -238,13 +248,14 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: parent.DatastoreInstances,
 			getObjects:       getDatastores,
 			parent:           "",
+			propertyInclude:  parent.DatastorePropertyInclude,
 		},
 		"vsan": {
 			name:             "vsan",
 			vcName:           "ClusterComputeResource",
 			pKey:             "clustername",
 			parentTag:        "dcname",
-			enabled:          anythingEnabled(parent.VSANMetricExclude),
+			enabled:          !slices.Contains(parent.VSANMetricExclude, "*"),
 			realTime:         false,
 			sampling:         int32(time.Duration(parent.VSANInterval).Seconds()),
 			objects:          make(objectMap),
@@ -255,6 +266,7 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 			collectInstances: false,
 			getObjects:       getClusters,
 			parent:           "datacenter",
+			propertyInclude:  nil,
 		},
 	}
 
@@ -262,15 +274,6 @@ func newEndpoint(ctx context.Context, parent *VSphere, address *url.URL, log tel
 	err := e.init(ctx)
 
 	return &e, err
-}
-
-func anythingEnabled(ex []string) bool {
-	for _, s := range ex {
-		if s == "*" {
-			return false
-		}
-	}
-	return true
 }
 
 func newFilterOrPanic(include, exclude []string) filter.Filter {
@@ -482,10 +485,12 @@ func (e *endpoint) discover(ctx context.Context) error {
 				finder:       &finder{client},
 				resType:      res.vcName,
 				paths:        res.paths,
-				excludePaths: res.excludePaths}
+				excludePaths: res.excludePaths,
+				customFields: res.propertyInclude,
+			}
 
 			ctx1, cancel1 := context.WithTimeout(ctx, time.Duration(e.parent.Timeout))
-			objects, err := res.getObjects(ctx1, e, &rf)
+			objects, err := res.getObjects(ctx1, e, &rf, res.propertyInclude)
 			cancel1()
 			if err != nil {
 				return err
@@ -591,7 +596,7 @@ func (e *endpoint) complexMetadataSelect(ctx context.Context, res *resourceKind,
 	n := len(sampledObjects)
 	if n > maxMetadataSamples {
 		// Shuffle samples into the maxMetadataSamples positions
-		for i := 0; i < maxMetadataSamples; i++ {
+		for i := range maxMetadataSamples {
 			j := int(rand.Int31n(int32(i + 1))) //nolint:gosec // G404: not security critical
 			t := sampledObjects[i]
 			sampledObjects[i] = sampledObjects[j]
@@ -637,11 +642,11 @@ func (e *endpoint) complexMetadataSelect(ctx context.Context, res *resourceKind,
 	te.wait()
 }
 
-func getDatacenters(ctx context.Context, e *endpoint, resourceFilter *resourceFilter) (objectMap, error) {
+func getDatacenters(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclude []string) (objectMap, error) {
 	var resources []mo.Datacenter
 	ctx1, cancel1 := context.WithTimeout(ctx, time.Duration(e.parent.Timeout))
 	defer cancel1()
-	err := resourceFilter.findAll(ctx1, &resources)
+	err := rf.findAll(ctx1, &resources)
 	if err != nil {
 		return nil, err
 	}
@@ -650,21 +655,22 @@ func getDatacenters(ctx context.Context, e *endpoint, resourceFilter *resourceFi
 		r := &resources[i]
 
 		m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{
-			name:         r.Name,
-			ref:          r.ExtensibleManagedObject.Reference(),
-			parentRef:    r.Parent,
-			dcname:       r.Name,
-			customValues: e.loadCustomAttributes(r.ManagedEntity),
+			name:             r.Name,
+			ref:              r.ExtensibleManagedObject.Reference(),
+			parentRef:        r.Parent,
+			dcname:           r.Name,
+			customValues:     e.loadCustomAttributes(r.ManagedEntity),
+			customProperties: e.loadCustomProperties(r, propertyInclude),
 		}
 	}
 	return m, nil
 }
 
-func getClusters(ctx context.Context, e *endpoint, resourceFilter *resourceFilter) (objectMap, error) {
+func getClusters(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclude []string) (objectMap, error) {
 	var resources []mo.ClusterComputeResource
 	ctx1, cancel1 := context.WithTimeout(ctx, time.Duration(e.parent.Timeout))
 	defer cancel1()
-	err := resourceFilter.findAll(ctx1, &resources)
+	err := rf.findAll(ctx1, &resources)
 	if err != nil {
 		return nil, err
 	}
@@ -699,10 +705,11 @@ func getClusters(ctx context.Context, e *endpoint, resourceFilter *resourceFilte
 				}
 			}
 			m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{
-				name:         r.Name,
-				ref:          r.ExtensibleManagedObject.Reference(),
-				parentRef:    p,
-				customValues: e.loadCustomAttributes(r.ManagedEntity),
+				name:             r.Name,
+				ref:              r.ExtensibleManagedObject.Reference(),
+				parentRef:        p,
+				customValues:     e.loadCustomAttributes(r.ManagedEntity),
+				customProperties: e.loadCustomProperties(r, propertyInclude),
 			}
 			return nil
 		}()
@@ -714,9 +721,9 @@ func getClusters(ctx context.Context, e *endpoint, resourceFilter *resourceFilte
 }
 
 // noinspection GoUnusedParameter
-func getResourcePools(ctx context.Context, e *endpoint, resourceFilter *resourceFilter) (objectMap, error) {
+func getResourcePools(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclude []string) (objectMap, error) {
 	var resources []mo.ResourcePool
-	err := resourceFilter.findAll(ctx, &resources)
+	err := rf.findAll(ctx, &resources)
 	if err != nil {
 		return nil, err
 	}
@@ -725,10 +732,11 @@ func getResourcePools(ctx context.Context, e *endpoint, resourceFilter *resource
 		r := &resources[i]
 
 		m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{
-			name:         r.Name,
-			ref:          r.ExtensibleManagedObject.Reference(),
-			parentRef:    r.Parent,
-			customValues: e.loadCustomAttributes(r.ManagedEntity),
+			name:             r.Name,
+			ref:              r.ExtensibleManagedObject.Reference(),
+			parentRef:        r.Parent,
+			customValues:     e.loadCustomAttributes(r.ManagedEntity),
+			customProperties: e.loadCustomProperties(r, propertyInclude),
 		}
 	}
 	return m, nil
@@ -745,9 +753,9 @@ func getResourcePoolName(rp types.ManagedObjectReference, rps objectMap) string 
 }
 
 // noinspection GoUnusedParameter
-func getHosts(ctx context.Context, e *endpoint, resourceFilter *resourceFilter) (objectMap, error) {
+func getHosts(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclude []string) (objectMap, error) {
 	var resources []mo.HostSystem
-	err := resourceFilter.findAll(ctx, &resources)
+	err := rf.findAll(ctx, &resources)
 	if err != nil {
 		return nil, err
 	}
@@ -756,16 +764,18 @@ func getHosts(ctx context.Context, e *endpoint, resourceFilter *resourceFilter) 
 		r := &resources[i]
 
 		m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{
-			name:         r.Name,
-			ref:          r.ExtensibleManagedObject.Reference(),
-			parentRef:    r.Parent,
-			customValues: e.loadCustomAttributes(r.ManagedEntity),
+			name:             r.Name,
+			ref:              r.ExtensibleManagedObject.Reference(),
+			parentRef:        r.Parent,
+			customValues:     e.loadCustomAttributes(r.ManagedEntity),
+			customProperties: e.loadCustomProperties(r, propertyInclude),
+			lookup:           make(map[string]string),
 		}
 	}
 	return m, nil
 }
 
-func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter) (objectMap, error) {
+func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclude []string) (objectMap, error) {
 	var resources []mo.VirtualMachine
 	ctx1, cancel1 := context.WithTimeout(ctx, time.Duration(e.parent.Timeout))
 	defer cancel1()
@@ -779,12 +789,12 @@ func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter) (objectMap, er
 		return nil, err
 	}
 	// Create a ResourcePool Filter and get the list of Resource Pools
-	rprf := resourceFilter{
-		finder:       &finder{client},
-		resType:      "ResourcePool",
-		paths:        []string{"/*/host/**"},
-		excludePaths: nil}
-	resourcePools, err := getResourcePools(ctx, e, &rprf)
+	rfrp := resourceFilter{
+		finder:  &finder{client},
+		resType: "ResourcePool",
+		paths:   []string{"/*/host/**"},
+	}
+	resourcePools, err := getResourcePools(ctx, e, &rfrp, make([]string, 0))
 	if err != nil {
 		return nil, err
 	}
@@ -803,7 +813,6 @@ func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter) (objectMap, er
 		if r.Guest != nil && r.Guest.HostName != "" {
 			lookup["guesthostname"] = r.Guest.HostName
 		}
-
 		// Collect network information
 		for _, net := range r.Guest.Net {
 			if net.DeviceConfigId == -1 {
@@ -846,23 +855,6 @@ func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter) (objectMap, er
 			uuid = r.Config.Uuid
 		}
 
-		cvs := make(map[string]string)
-		if e.customAttrEnabled {
-			for _, cv := range r.Summary.CustomValue {
-				val := cv.(*types.CustomFieldStringValue)
-				if val.Value == "" {
-					continue
-				}
-				key, ok := e.customFields[val.Key]
-				if !ok {
-					e.log.Warnf("Metadata for custom field %d not found. Skipping", val.Key)
-					continue
-				}
-				if e.customAttrFilter.Match(key) {
-					cvs[key] = val.Value
-				}
-			}
-		}
 		m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{
 			name:              r.Name,
 			ref:               r.ExtensibleManagedObject.Reference(),
@@ -873,17 +865,18 @@ func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter) (objectMap, er
 			altID:             uuid,
 			rpname:            rpname,
 			customValues:      e.loadCustomAttributes(r.ManagedEntity),
+			customProperties:  e.loadCustomProperties(r, propertyInclude),
 			lookup:            lookup,
 		}
 	}
 	return m, nil
 }
 
-func getDatastores(ctx context.Context, e *endpoint, resourceFilter *resourceFilter) (objectMap, error) {
+func getDatastores(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclude []string) (objectMap, error) {
 	var resources []mo.Datastore
 	ctx1, cancel1 := context.WithTimeout(ctx, time.Duration(e.parent.Timeout))
 	defer cancel1()
-	err := resourceFilter.findAll(ctx1, &resources)
+	err := rf.findAll(ctx1, &resources)
 	if err != nil {
 		return nil, err
 	}
@@ -899,11 +892,12 @@ func getDatastores(ctx context.Context, e *endpoint, resourceFilter *resourceFil
 			}
 		}
 		m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{
-			name:         r.Name,
-			ref:          r.ExtensibleManagedObject.Reference(),
-			parentRef:    r.Parent,
-			altID:        lunID,
-			customValues: e.loadCustomAttributes(r.ManagedEntity),
+			name:             r.Name,
+			ref:              r.ExtensibleManagedObject.Reference(),
+			parentRef:        r.Parent,
+			altID:            lunID,
+			customValues:     e.loadCustomAttributes(r.ManagedEntity),
+			customProperties: e.loadCustomProperties(r, propertyInclude),
 		}
 	}
 	return m, nil
@@ -927,6 +921,18 @@ func (e *endpoint) loadCustomAttributes(entity mo.ManagedEntity) map[string]stri
 		}
 		if e.customAttrFilter.Match(key) {
 			cvs[key] = cv.Value
+		}
+	}
+	return cvs
+}
+
+func (e *endpoint) loadCustomProperties(entity any, propertyInclude []string) map[string]any {
+	cvs := make(map[string]any, len(propertyInclude))
+	for _, property := range propertyInclude {
+		value := e.getExtraProperty(entity, property)
+		if value != nil {
+			key := strings.ReplaceAll(property, ".", e.parent.Separator)
+			cvs[key] = value
 		}
 	}
 	return cvs
@@ -1003,10 +1009,7 @@ func submitChunkJob(ctx context.Context, te *throttledExecutor, job queryJob, pq
 
 func (e *endpoint) chunkify(ctx context.Context, res *resourceKind, now, latest time.Time, job queryJob) {
 	te := newThrottledExecutor(e.parent.CollectConcurrency)
-	maxMetrics := e.parent.MaxQueryMetrics
-	if maxMetrics < 1 {
-		maxMetrics = 1
-	}
+	maxMetrics := max(e.parent.MaxQueryMetrics, 1)
 
 	// Workaround for vCenter weirdness. Cluster metrics seem to count multiple times
 	// when checking query size, so keep it at a low value.
@@ -1115,10 +1118,7 @@ func (e *endpoint) collectResource(ctx context.Context, resourceType string, acc
 		s := time.Duration(res.sampling) * time.Second
 		rawInterval := localNow.Sub(res.lastColl)
 		paddedInterval := rawInterval + time.Duration(res.sampling/2)*time.Second
-		estInterval = paddedInterval.Truncate(s)
-		if estInterval < s {
-			estInterval = s
-		}
+		estInterval = max(paddedInterval.Truncate(s), s)
 		e.log.Debugf("Raw interval %s, padded: %s, estimated: %s", rawInterval, paddedInterval, estInterval)
 	}
 	e.log.Debugf("Interval estimated to %s", estInterval)
@@ -1272,7 +1272,6 @@ func (e *endpoint) collectChunk(
 			nValues := 0
 			alignedInfo, alignedValues := e.alignSamples(em.SampleInfo, v.Value, interval)
 			globalFields := e.populateGlobalFields(objectRef, resourceType, prefix)
-
 			for idx, sample := range alignedInfo {
 				// According to the docs, SampleInfo and Value should have the same length, but we've seen corrupted
 				// data coming back with missing values. Take care of that gracefully!
@@ -1291,10 +1290,7 @@ func (e *endpoint) collectChunk(
 				bKey := mn + " " + v.Instance + " " + strconv.FormatInt(ts.UnixNano(), 10)
 				bucket, found := buckets[bKey]
 				if !found {
-					fields := make(map[string]interface{})
-					for k, v := range globalFields {
-						fields[k] = v
-					}
+					fields := maps.Clone(globalFields)
 					bucket = metricEntry{name: mn, ts: ts, fields: fields, tags: t}
 					buckets[bKey] = bucket
 				}
@@ -1325,10 +1321,24 @@ func (e *endpoint) collectChunk(
 				continue
 			}
 		}
+
 		// We've iterated through all the metrics and collected buckets for each
 		// measurement name. Now emit them!
 		for _, bucket := range buckets {
 			acc.AddFields(bucket.name, bucket.fields, bucket.tags, bucket.ts)
+		}
+
+		// Custom properties belong to the object, not to an instance, so emit
+		// them once per object.
+		if len(instInfo.customProperties) != 0 && len(em.Value) != 0 {
+			t := map[string]string{
+				"vcenter": e.url.Host,
+				"source":  instInfo.name,
+				"moid":    moid,
+			}
+			e.populateTags(instInfo, resourceType, res, t, performance.MetricSeries{})
+			mn, _ := e.makeMetricIdentifier(prefix, "properties")
+			acc.AddFields(mn, maps.Clone(instInfo.customProperties), t, latestSample)
 		}
 	}
 	return count, latestSample, nil
@@ -1422,8 +1432,8 @@ func (e *endpoint) populateTags(objectRef *objectRef, resourceType string, resou
 	}
 }
 
-func (e *endpoint) populateGlobalFields(objectRef *objectRef, resourceType, prefix string) map[string]interface{} {
-	globalFields := make(map[string]interface{})
+func (e *endpoint) populateGlobalFields(objectRef *objectRef, resourceType, prefix string) map[string]any {
+	globalFields := make(map[string]any)
 	if resourceType == "vm" && objectRef.memorySizeMB != 0 {
 		_, fieldName := e.makeMetricIdentifier(prefix, "memorySizeMB")
 		globalFields[fieldName] = strconv.Itoa(int(objectRef.memorySizeMB))
@@ -1458,4 +1468,54 @@ func round(x float64) float64 {
 		return t + math.Copysign(1, x)
 	}
 	return t
+}
+
+func (e *endpoint) getExtraProperty(entity any, fieldPath string) any {
+	v := reflect.ValueOf(entity)
+
+	// If it's a pointer, we dereference it.
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			// The value is a nil pointer; cannot continue.
+			return nil
+		}
+		v = v.Elem()
+	}
+
+	for field := range strings.SplitSeq(fieldPath, ".") {
+		field = strings.ToUpper(field[:1]) + field[1:]
+		if v.Kind() != reflect.Struct {
+			e.parent.Log.Warnf("Field %s in %s of %s not struct %s. Skipping", field, fieldPath, reflect.TypeOf(entity), v.Kind())
+			return nil
+		}
+		v = v.FieldByName(field)
+		// If the field does not exist or is not accessible
+		if !v.IsValid() {
+			e.parent.Log.Warnf("Field %s in %s of %s not valid. Skipping", field, fieldPath, reflect.TypeOf(entity))
+			return nil
+		}
+		// If it is a pointer, dereference it.
+		if v.Kind() == reflect.Pointer {
+			v = v.Elem()
+		}
+	}
+
+	// Return the value as a string.
+	if v.IsValid() && v.CanInterface() {
+		switch v.Kind() {
+		case reflect.String:
+			return v.String()
+		case reflect.Bool:
+			return v.Bool()
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return v.Int()
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return v.Uint()
+		case reflect.Float32, reflect.Float64:
+			return v.Float()
+		}
+		return v.Interface()
+	}
+	e.parent.Log.Warnf("Field %s of %s no interface. Skipping", fieldPath, reflect.TypeOf(entity))
+	return nil
 }

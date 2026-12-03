@@ -14,6 +14,7 @@ import (
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/internal"
+	"github.com/influxdata/telegraf/plugins/common/sudo"
 	"github.com/influxdata/telegraf/plugins/inputs"
 )
 
@@ -125,10 +126,9 @@ func (n *Openntpd) Gather(acc telegraf.Accumulator) error {
 //
 //	12/12 peers valid, 1/1 sensors valid, constraint offset -1s, clock synced, stratum 1
 func parseStatusLine(line string, acc telegraf.Accumulator) {
-	fields := make(map[string]interface{}, 7)
+	fields := make(map[string]any, 7)
 
-	parts := strings.Split(line, ", ")
-	for _, part := range parts {
+	for part := range strings.SplitSeq(line, ", ") {
 		part = strings.TrimSpace(part)
 		switch {
 		case strings.HasSuffix(part, "peers valid"):
@@ -197,7 +197,7 @@ func parsePeer(scanner *bufio.Scanner, headerLine string, acc telegraf.Accumulat
 		return
 	}
 
-	mFields := make(map[string]interface{}, 7)
+	mFields := make(map[string]any, 7)
 	tags := make(map[string]string, 3)
 
 	// DNS resolution error → keep DNS name as remote
@@ -296,7 +296,7 @@ func parseSensor(scanner *bufio.Scanner, headerLine string, acc telegraf.Accumul
 		statsFields = statsFields[1:]
 	}
 
-	mFields := make(map[string]interface{}, 7)
+	mFields := make(map[string]any, 7)
 
 	for key, index := range sensorIntI {
 		if index >= len(statsFields) || statsFields[index] == "-" {
@@ -338,7 +338,7 @@ func openntpdRunner(cmdName string, timeout config.Duration, useSudo bool) (*byt
 
 	if useSudo {
 		cmdArgs = append([]string{cmdName}, cmdArgs...)
-		cmd = exec.Command("sudo", cmdArgs...)
+		cmd = exec.Command(sudo.Binary(), cmdArgs...)
 	}
 
 	var out bytes.Buffer

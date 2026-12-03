@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"fmt"
 	"net/url"
-	"strings"
 
 	"github.com/kolo/xmlrpc"
 
@@ -39,7 +38,7 @@ type processInfo struct {
 	StdoutLogfile string `xmlrpc:"stdout_logfile"`
 	StderrLogfile string `xmlrpc:"stderr_logfile"`
 	SpawnErr      string `xmlrpc:"spawnerr"`
-	ExitStatus    int8   `xmlrpc:"exitstatus"`
+	ExitStatus    int32  `xmlrpc:"exitstatus"`
 	Pid           int32  `xmlrpc:"pid"`
 }
 
@@ -111,12 +110,12 @@ func (s *Supervisor) Gather(acc telegraf.Accumulator) error {
 	return nil
 }
 
-func (s *Supervisor) parseProcessData(pInfo processInfo, status supervisorInfo) (map[string]string, map[string]interface{}, error) {
+func (s *Supervisor) parseProcessData(pInfo processInfo, status supervisorInfo) (map[string]string, map[string]any, error) {
 	tags := map[string]string{
 		"process": pInfo.Name,
 		"group":   pInfo.Group,
 	}
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"uptime": pInfo.Now - pInfo.Start,
 		"state":  pInfo.State,
 	}
@@ -137,7 +136,7 @@ func (s *Supervisor) parseProcessData(pInfo processInfo, status supervisorInfo) 
 }
 
 // Parsing of supervisor instance data
-func (s *Supervisor) parseInstanceData(status supervisorInfo) (map[string]string, map[string]interface{}, error) {
+func (s *Supervisor) parseInstanceData(status supervisorInfo) (map[string]string, map[string]any, error) {
 	splittedURL, err := beautifyServerString(s.Server)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse server string: %w", err)
@@ -147,7 +146,7 @@ func (s *Supervisor) parseInstanceData(status supervisorInfo) (map[string]string
 		"source": splittedURL[0],
 		"port":   splittedURL[1],
 	}
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"state": status.StateCode,
 	}
 	return tags, fields, nil
@@ -156,11 +155,11 @@ func (s *Supervisor) parseInstanceData(status supervisorInfo) (map[string]string
 // Function to get only address and port from URL
 func beautifyServerString(rawurl string) ([]string, error) {
 	parsedURL, err := url.Parse(rawurl)
-	splittedURL := strings.Split(parsedURL.Host, ":")
 	if err != nil {
 		return nil, err
 	}
-	if len(splittedURL) < 2 {
+	splittedURL := []string{parsedURL.Hostname(), parsedURL.Port()}
+	if splittedURL[1] == "" {
 		if parsedURL.Scheme == "https" {
 			splittedURL[1] = "443"
 		} else {

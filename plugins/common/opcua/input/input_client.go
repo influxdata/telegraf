@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -153,10 +154,8 @@ func (e *EventGroupSettings) Validate() error {
 	if len(e.Fields) == 0 {
 		return errors.New("at least one Field must be specified")
 	}
-	for _, field := range e.Fields {
-		if field == "" {
-			return errors.New("empty field name in fields stanza")
-		}
+	if slices.Contains(e.Fields, "") {
+		return errors.New("empty field name in fields stanza")
 	}
 	return nil
 }
@@ -344,7 +343,7 @@ type NodeMetricMapping struct {
 
 // NewNodeMetricMapping builds a new NodeMetricMapping from the given argument
 func NewNodeMetricMapping(metricName string, node NodeSettings, groupTags map[string]string) (*NodeMetricMapping, error) {
-	mergedTags := make(map[string]string)
+	mergedTags := make(map[string]string, len(groupTags)+len(node.DefaultTags))
 	maps.Copy(mergedTags, groupTags)
 	maps.Copy(mergedTags, node.DefaultTags)
 
@@ -368,7 +367,7 @@ type EventNodeMetricMapping struct {
 // NodeValue The received value for a node
 type NodeValue struct {
 	TagName    string
-	Value      interface{}
+	Value      any
 	Quality    ua.StatusCode
 	ServerTime time.Time
 	SourceTime time.Time
@@ -447,9 +446,7 @@ type metricParts struct {
 func newMP(n *NodeMetricMapping) metricParts {
 	// Include the node ID as the "id" tag since MetricForNode always adds it
 	tags := map[string]string{"id": n.idStr}
-	for k, v := range n.MetricTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, n.MetricTags)
 	keys := make([]string, 0, len(tags))
 	for key := range tags {
 		keys = append(keys, key)
@@ -661,19 +658,42 @@ func (o *OpcUAInputClient) UpdateNodeValue(nodeIdx int, d *ua.DataValue) {
 		return
 	}
 
-	if d.Value != nil {
-		o.LastReceivedData[nodeIdx].DataType = d.Value.Type()
-		o.LastReceivedData[nodeIdx].IsArray = d.Value.Has(ua.VariantArrayValues)
-
-		o.LastReceivedData[nodeIdx].Value = d.Value.Value()
-		if o.LastReceivedData[nodeIdx].DataType == ua.TypeIDDateTime {
-			if t, ok := d.Value.Value().(time.Time); ok {
-				o.LastReceivedData[nodeIdx].Value = t.Format(o.Config.TimestampFormat)
-			}
-		}
-	}
 	o.LastReceivedData[nodeIdx].ServerTime = d.ServerTimestamp
 	o.LastReceivedData[nodeIdx].SourceTime = d.SourceTimestamp
+
+	if d.Value == nil {
+		return
+	}
+	o.LastReceivedData[nodeIdx].DataType = d.Value.Type()
+	o.LastReceivedData[nodeIdx].IsArray = d.Value.Has(ua.VariantArrayValues)
+
+	// Handle special value types such as localized text or date-times
+	switch raw := d.Value.Value().(type) {
+	case time.Time:
+		o.LastReceivedData[nodeIdx].Value = raw.Format(o.Config.TimestampFormat)
+	case []time.Time:
+		strs := make([]string, len(raw))
+		for i, v := range raw {
+			strs[i] = v.Format(o.Config.TimestampFormat)
+		}
+		o.LastReceivedData[nodeIdx].Value = strs
+	case *ua.LocalizedText:
+		var v string
+		if raw != nil {
+			v = raw.Text
+		}
+		o.LastReceivedData[nodeIdx].Value = v
+	case []*ua.LocalizedText:
+		strs := make([]string, len(raw))
+		for i, v := range raw {
+			if v != nil {
+				strs[i] = v.Text
+			}
+		}
+		o.LastReceivedData[nodeIdx].Value = strs
+	default:
+		o.LastReceivedData[nodeIdx].Value = raw
+	}
 }
 
 func (o *OpcUAInputClient) MetricForNode(nodeIdx int) telegraf.Metric {
@@ -681,11 +701,9 @@ func (o *OpcUAInputClient) MetricForNode(nodeIdx int) telegraf.Metric {
 	tags := map[string]string{
 		"id": nmm.idStr,
 	}
-	for k, v := range nmm.MetricTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, nmm.MetricTags)
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	if o.LastReceivedData[nodeIdx].Value != nil {
 		// Simple scalar types can be stored directly under the field name while
 		// arrays (see 5.2.5) and structures (see 5.2.6) must be unpacked.
@@ -718,28 +736,19 @@ func (o *OpcUAInputClient) MetricForNode(nodeIdx int) telegraf.Metric {
 				fields = unpack(nmm.Tag.FieldName, typedValue)
 			case []bool:
 				fields = unpack(nmm.Tag.FieldName, typedValue)
-			case []time.Time:
-				strs := make([]string, len(typedValue))
-				for i, t := range typedValue {
-					strs[i] = t.Format(o.Config.TimestampFormat)
-				}
-				fields = unpack(nmm.Tag.FieldName, strs)
 			default:
 				o.Log.Errorf("could not unpack variant array of type: %T", typedValue)
 			}
 		} else {
-			fields = map[string]interface{}{
+			fields = map[string]any{
 				nmm.Tag.FieldName: o.LastReceivedData[nodeIdx].Value,
 			}
 		}
 	}
 
 	fields["Quality"] = strings.TrimSpace(o.LastReceivedData[nodeIdx].Quality.Error())
-	for _, field := range o.Config.OptionalFields {
-		if field == "DataType" {
-			fields["DataType"] = strings.Replace(o.LastReceivedData[nodeIdx].DataType.String(), "TypeID", "", 1)
-			break
-		}
+	if slices.Contains(o.Config.OptionalFields, "DataType") {
+		fields["DataType"] = strings.Replace(o.LastReceivedData[nodeIdx].DataType.String(), "TypeID", "", 1)
 	}
 	if !o.StatusCodeOK(o.LastReceivedData[nodeIdx].Quality) {
 		mp := newMP(nmm)
@@ -760,8 +769,8 @@ func (o *OpcUAInputClient) MetricForNode(nodeIdx int) telegraf.Metric {
 	return metric.New(nmm.metricName, tags, fields, t)
 }
 
-func unpack[Slice ~[]E, E any](prefix string, value Slice) map[string]interface{} {
-	fields := make(map[string]interface{}, len(value))
+func unpack[Slice ~[]E, E any](prefix string, value Slice) map[string]any {
+	fields := make(map[string]any, len(value))
 	for i, v := range value {
 		key := fmt.Sprintf("%s[%d]", prefix, i)
 		fields[key] = v
@@ -771,7 +780,7 @@ func unpack[Slice ~[]E, E any](prefix string, value Slice) map[string]interface{
 
 func (o *OpcUAInputClient) MetricForEvent(nodeIdx int, event *ua.EventFieldList) telegraf.Metric {
 	node := o.EventNodeMetricMapping[nodeIdx]
-	fields := make(map[string]interface{}, len(event.EventFields))
+	fields := make(map[string]any, len(event.EventFields))
 	var sourceTime, serverTime time.Time
 	for i, field := range event.EventFields {
 		name := node.Fields[i]

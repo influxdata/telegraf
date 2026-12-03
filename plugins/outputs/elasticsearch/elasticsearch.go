@@ -6,253 +6,107 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
-	"text/template"
 	"time"
-
-	"github.com/olivere/elastic"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/plugins/common/tls"
 	"github.com/influxdata/telegraf/plugins/outputs"
 )
+
+type client interface {
+	close()
+	bulk(context.Context, []document) error
+	templateExists(context.Context, string) (bool, error)
+	putTemplate(context.Context, string, string) error
+}
 
 //go:embed sample.conf
 var sampleConfig string
 
 type Elasticsearch struct {
-	AuthBearerToken     config.Secret          `toml:"auth_bearer_token"`
-	DefaultPipeline     string                 `toml:"default_pipeline"`
-	DefaultTagValue     string                 `toml:"default_tag_value"`
-	EnableGzip          bool                   `toml:"enable_gzip"`
-	EnableSniffer       bool                   `toml:"enable_sniffer"`
-	FloatHandling       string                 `toml:"float_handling"`
-	FloatReplacement    float64                `toml:"float_replacement_value"`
-	ForceDocumentID     bool                   `toml:"force_document_id"`
-	HealthCheckInterval config.Duration        `toml:"health_check_interval"`
-	HealthCheckTimeout  config.Duration        `toml:"health_check_timeout"`
-	IndexName           string                 `toml:"index_name"`
-	IndexTemplate       map[string]interface{} `toml:"template_index_settings"`
-	ManageTemplate      bool                   `toml:"manage_template"`
-	OverwriteTemplate   bool                   `toml:"overwrite_template"`
-	UseOpTypeCreate     bool                   `toml:"use_optype_create"`
-	Username            config.Secret          `toml:"username"`
-	Password            config.Secret          `toml:"password"`
-	TemplateName        string                 `toml:"template_name"`
-	Timeout             config.Duration        `toml:"timeout"`
-	URLs                []string               `toml:"urls"`
-	UsePipeline         string                 `toml:"use_pipeline"`
-	Headers             map[string]interface{} `toml:"headers"`
-	Log                 telegraf.Logger        `toml:"-"`
-	majorReleaseNumber  int
-	pipelineName        string
-	pipelineTagKeys     []string
-	tagKeys             []string
+	URLs                []string        `toml:"urls"`
+	Username            config.Secret   `toml:"username"`
+	Password            config.Secret   `toml:"password"`
+	AuthBearerToken     config.Secret   `toml:"auth_bearer_token"`
+	DefaultPipeline     string          `toml:"default_pipeline"`
+	DefaultTagValue     string          `toml:"default_tag_value"`
+	EnableGzip          bool            `toml:"enable_gzip"`
+	EnableSniffer       bool            `toml:"enable_sniffer"`
+	FloatHandling       string          `toml:"float_handling"`
+	FloatReplacement    float64         `toml:"float_replacement_value"`
+	ForceDocumentID     bool            `toml:"force_document_id"`
+	HealthCheckInterval config.Duration `toml:"health_check_interval"`
+	HealthCheckTimeout  config.Duration `toml:"health_check_timeout"`
+	IndexName           string          `toml:"index_name"`
+	IndexTemplate       map[string]any  `toml:"template_index_settings"`
+	LocalAddress        string          `toml:"local_address"`
+	ManageTemplate      bool            `toml:"manage_template"`
+	OverwriteTemplate   bool            `toml:"overwrite_template"`
+	UseOpTypeCreate     bool            `toml:"use_optype_create"`
+	TemplateName        string          `toml:"template_name"`
+	Timeout             config.Duration `toml:"timeout"`
+	UsePipeline         string          `toml:"use_pipeline"`
+	Headers             map[string]any  `toml:"headers"`
+	Log                 telegraf.Logger `toml:"-"`
 	tls.ClientConfig
 
-	Client *elastic.Client
-}
-
-const telegrafTemplate = `
-{
-	{{ if (lt .Version 6) }}
-	"template": "{{.TemplatePattern}}",
-	{{ else }}
-	"index_patterns" : [ "{{.TemplatePattern}}" ],
-	{{ end }}
-	"settings": {
-		"index": {{.IndexTemplate}}
-	},
-	"mappings" : {
-		{{ if (lt .Version 7) }}
-		"metrics" : {
-			{{ if (lt .Version 6) }}
-			"_all": { "enabled": false },
-			{{ end }}
-		{{ end }}
-		"properties" : {
-			"@timestamp" : { "type" : "date" },
-			"measurement_name" : { "type" : "keyword" }
-		},
-		"dynamic_templates": [
-			{
-				"tags": {
-					"match_mapping_type": "string",
-					"path_match": "tag.*",
-					"mapping": {
-						"ignore_above": 512,
-						"type": "keyword"
-					}
-				}
-			},
-			{
-				"metrics_long": {
-					"match_mapping_type": "long",
-					"mapping": {
-						"type": "float",
-						"index": false
-					}
-				}
-			},
-			{
-				"metrics_double": {
-					"match_mapping_type": "double",
-					"mapping": {
-						"type": "float",
-						"index": false
-					}
-				}
-			},
-			{
-				"text_fields": {
-					"match": "*",
-					"mapping": {
-						"norms": false
-					}
-				}
-			}
-		]
-		{{ if (lt .Version 7) }}
-		}
-		{{ end }}
-	}
-}`
-
-const defaultTemplateIndexSettings = `
-{
-	"refresh_interval": "10s",
-	"mapping.total_fields.limit": 5000,
-	"auto_expand_replicas": "0-1",
-	"codec": "best_compression"
-}`
-
-type templatePart struct {
-	TemplatePattern string
-	Version         int
-	IndexTemplate   string
+	client             client
+	httpClient         *http.Client
+	httpHeaders        http.Header
+	majorReleaseNumber uint64
+	pipelineName       string
+	pipelineTagKeys    []string
+	tagKeys            []string
 }
 
 func (*Elasticsearch) SampleConfig() string {
 	return sampleConfig
 }
 
-func (a *Elasticsearch) Connect() error {
-	if a.URLs == nil || a.IndexName == "" {
-		return errors.New("elasticsearch urls or index_name is not defined")
+func (a *Elasticsearch) Init() error {
+	// Check settings
+	if len(a.URLs) == 0 {
+		return errors.New("no 'urls' defined")
+	}
+	if a.IndexName == "" {
+		return errors.New("no 'index_name' defined")
 	}
 
 	// Determine if we should process NaN and inf values
 	switch a.FloatHandling {
-	case "", "none":
+	case "":
 		a.FloatHandling = "none"
-	case "drop", "replace":
+	case "none", "drop", "replace":
+		// Do nothing, those are valid
 	default:
-		return fmt.Errorf("invalid float_handling type %q", a.FloatHandling)
+		return fmt.Errorf("invalid 'float_handling' type %q", a.FloatHandling)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.Timeout))
-	defer cancel()
-
-	var clientOptions []elastic.ClientOptionFunc
-
-	tlsCfg, err := a.ClientConfig.TLSConfig()
-	if err != nil {
-		return err
-	}
-	tr := &http.Transport{
-		TLSClientConfig: tlsCfg,
-	}
-
-	httpclient := &http.Client{
-		Transport: tr,
-		Timeout:   time.Duration(a.Timeout),
-	}
-
-	elasticURL, err := url.Parse(a.URLs[0])
-	if err != nil {
-		return fmt.Errorf("parsing URL failed: %w", err)
-	}
-
-	clientOptions = append(clientOptions,
-		elastic.SetHttpClient(httpclient),
-		elastic.SetSniff(a.EnableSniffer),
-		elastic.SetScheme(elasticURL.Scheme),
-		elastic.SetURL(a.URLs...),
-		elastic.SetHealthcheckInterval(time.Duration(a.HealthCheckInterval)),
-		elastic.SetHealthcheckTimeout(time.Duration(a.HealthCheckTimeout)),
-		elastic.SetGzip(a.EnableGzip),
-	)
-
-	if len(a.Headers) > 0 {
-		headers := a.processHeaders()
-		clientOptions = append(clientOptions, elastic.SetHeaders(headers))
-	}
-
-	authOptions, err := a.getAuthOptions()
-	if err != nil {
-		return err
-	}
-	clientOptions = append(clientOptions, authOptions...)
-
-	if time.Duration(a.HealthCheckInterval) == 0 {
-		clientOptions = append(clientOptions,
-			elastic.SetHealthcheck(false),
-		)
-		a.Log.Debugf("Disabling health check")
-	}
-
-	client, err := elastic.NewClient(clientOptions...)
-
-	if err != nil {
-		return err
-	}
-
-	// check for ES version on first node
-	esVersion, err := client.ElasticsearchVersion(a.URLs[0])
-
-	if err != nil {
-		return fmt.Errorf("elasticsearch version check failed: %w", err)
-	}
-
-	// quit if ES version is not supported
-	majorReleaseNumber, err := strconv.Atoi(strings.Split(esVersion, ".")[0])
-	if err != nil || majorReleaseNumber < 5 {
-		return fmt.Errorf("elasticsearch version not supported: %s", esVersion)
-	}
-
-	a.Log.Infof("Elasticsearch version: %q", esVersion)
-
-	a.Client = client
-	a.majorReleaseNumber = majorReleaseNumber
-
+	// Check template manipulation settings
 	if a.ManageTemplate {
-		err := a.manageTemplate(ctx)
-		if err != nil {
-			return err
+		if a.TemplateName == "" {
+			return errors.New("no 'template_name' defined")
+		}
+		if strings.HasPrefix(a.IndexName, "%") || strings.HasPrefix(a.IndexName, "{{") {
+			return errors.New("dynamic 'index_name' must have a static prefix")
 		}
 	}
 
-	a.IndexName, a.tagKeys = GetTagKeys(a.IndexName)
-	a.pipelineName, a.pipelineTagKeys = GetTagKeys(a.UsePipeline)
+	// Setup index, tags and pipelines
+	a.IndexName, a.tagKeys = getTagKeys(a.IndexName)
+	a.pipelineName, a.pipelineTagKeys = getTagKeys(a.UsePipeline)
 
-	return nil
-}
-
-func (a *Elasticsearch) processHeaders() http.Header {
-	headers := http.Header{}
-
-	if len(a.Headers) == 0 {
-		return headers
-	}
-
+	// Prepare the HTTP headers
+	a.httpHeaders = make(http.Header, len(a.Headers))
 	for key, value := range a.Headers {
 		switch v := value.(type) {
 		case string:
@@ -262,28 +116,237 @@ func (a *Elasticsearch) processHeaders() http.Header {
 				RemovalIn: "1.45.0",
 				Notice:    "Use array syntax instead: [\"value1\", \"value2\"]",
 			})
-			for _, headerValue := range strings.Split(v, ",") {
-				headers.Add(key, strings.TrimSpace(headerValue))
+			for headerValue := range strings.SplitSeq(v, ",") {
+				a.httpHeaders.Add(key, strings.TrimSpace(headerValue))
 			}
-		case []interface{}:
-			// TOML might parse arrays as []interface{}
+		case []any:
+			// TOML might parse arrays as []any
 			for _, headerValue := range v {
-				if strVal, ok := headerValue.(string); ok {
-					headers.Add(key, strings.TrimSpace(strVal))
-				} else {
-					a.Log.Errorf("Header %q contains non-string value in array: %v (type: %T)", key, headerValue, headerValue)
+				strVal, ok := headerValue.(string)
+				if !ok {
+					return fmt.Errorf("header %q contains non-string value in array: %v with type %T", key, headerValue, headerValue)
 				}
+				a.httpHeaders.Add(key, strings.TrimSpace(strVal))
 			}
 		default:
-			a.Log.Errorf("Header %q has invalid type %T, expected string or []string", key, value)
+			return fmt.Errorf("header %q has invalid type %T, expected string or []string", key, value)
 		}
 	}
 
-	return headers
+	return nil
 }
 
-// GetPointID generates a unique ID for a Metric Point
-func GetPointID(m telegraf.Metric) string {
+func (a *Elasticsearch) Connect() error {
+	// Create a custom HTTP client for connecting to the ES cluster
+	tlsCfg, err := a.ClientConfig.TLSConfig()
+	if err != nil {
+		return fmt.Errorf("creating TLS configuration failed: %w", err)
+	}
+	transport := &http.Transport{
+		TLSClientConfig: tlsCfg,
+	}
+	if a.LocalAddress != "" {
+		localAddr, err := internal.ResolveLocalTCPAddress(a.LocalAddress)
+		if err != nil {
+			return err
+		}
+		dialer := &net.Dialer{LocalAddr: localAddr}
+		transport.DialContext = dialer.DialContext
+	}
+
+	a.httpClient = &http.Client{
+		Transport: transport,
+		Timeout:   time.Duration(a.Timeout),
+	}
+
+	version, major, err := a.probeVersion(context.Background())
+	if err != nil {
+		a.Close()
+		return err
+	}
+
+	if major < 5 {
+		a.Close()
+		return fmt.Errorf("version %q not supported", version)
+	}
+
+	var c client
+	switch major {
+	case 5:
+		if a.EnableSniffer {
+			a.Log.Warn("'enable_sniffer' is not supported for Elasticsearch 5.x and will be ignored")
+		}
+		c, err = a.newClientV5()
+	case 6:
+		c, err = a.newClientV6()
+	default:
+		c, err = a.newClientV7()
+	}
+	if err != nil {
+		a.Close()
+		return fmt.Errorf("creating ES client failed: %w", err)
+	}
+	a.client = c
+	a.majorReleaseNumber = major
+	a.Log.Infof("Elasticsearch version: %q", version)
+
+	if a.ManageTemplate {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.Timeout))
+		defer cancel()
+
+		if err := a.manageTemplate(ctx); err != nil {
+			a.Close()
+			return fmt.Errorf("managing templates failed: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func (a *Elasticsearch) Close() error {
+	if a.client != nil {
+		a.client.close()
+		a.client = nil
+	}
+	if a.httpClient != nil {
+		a.httpClient.CloseIdleConnections()
+		a.httpClient = nil
+	}
+	return nil
+}
+
+func (a *Elasticsearch) Write(metrics []telegraf.Metric) error {
+	if len(metrics) == 0 {
+		return nil
+	}
+
+	documents := make([]document, 0, len(metrics))
+	for _, metric := range metrics {
+		documents = append(documents, a.buildDocument(metric))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.Timeout))
+	defer cancel()
+	return a.client.bulk(ctx, documents)
+}
+
+func (a *Elasticsearch) buildDocument(metric telegraf.Metric) document {
+	name := metric.Name()
+
+	// Determine the name of the index based on the given template and the
+	// actual metric data
+	tags := metric.Tags()
+	indexName := a.getIndexName(a.IndexName, metric.Time(), a.tagKeys, tags)
+
+	// Handle NaN and inf field-values
+	fields := make(map[string]any, len(metric.FieldList()))
+	for _, f := range metric.FieldList() {
+		v, ok := f.Value.(float64)
+		if !ok || a.FloatHandling == "none" || !(math.IsNaN(v) || math.IsInf(v, 0)) {
+			fields[f.Key] = f.Value
+			continue
+		}
+		if a.FloatHandling == "drop" {
+			continue
+		}
+
+		if math.IsNaN(v) || math.IsInf(v, 1) {
+			fields[f.Key] = a.FloatReplacement
+		} else {
+			fields[f.Key] = -a.FloatReplacement
+		}
+	}
+
+	doc := document{
+		index:  indexName,
+		opType: "index",
+		body: map[string]any{
+			"@timestamp":       metric.Time(),
+			"measurement_name": name,
+			"tag":              tags,
+			name:               fields,
+		},
+	}
+	if a.UseOpTypeCreate {
+		doc.opType = "create"
+	}
+	if a.ForceDocumentID {
+		doc.id = getPointID(metric)
+	}
+	if a.UsePipeline != "" {
+		doc.pipeline = a.getPipelineName(a.pipelineName, a.pipelineTagKeys, tags)
+	}
+	return doc
+}
+
+func (a *Elasticsearch) manageTemplate(ctx context.Context) error {
+	templateExists, err := a.client.templateExists(ctx, a.TemplateName)
+	if err != nil {
+		return fmt.Errorf("checking existence of template %q failed: %w", a.TemplateName, err)
+	}
+
+	if a.OverwriteTemplate || !templateExists {
+		// Create an index template
+		tmpl, err := createNewTemplate(a.IndexName, a.IndexTemplate, a.majorReleaseNumber)
+		if err != nil {
+			return fmt.Errorf("creating index template %q failed: %w", a.TemplateName, err)
+		}
+
+		if err := a.client.putTemplate(ctx, a.TemplateName, tmpl); err != nil {
+			return fmt.Errorf("sending index template %q failed: %w", a.TemplateName, err)
+		}
+		a.Log.Debugf("Template %s created or updated", a.TemplateName)
+	} else {
+		a.Log.Debug("Found existing Elasticsearch template. Skipping template management")
+	}
+	return nil
+}
+
+func (a *Elasticsearch) getIndexName(indexName string, eventTime time.Time, tagKeys []string, metricTags map[string]string) string {
+	if strings.Contains(indexName, "%") {
+		dateReplacer := strings.NewReplacer(
+			"%Y", eventTime.UTC().Format("2006"),
+			"%y", eventTime.UTC().Format("06"),
+			"%m", eventTime.UTC().Format("01"),
+			"%d", eventTime.UTC().Format("02"),
+			"%H", eventTime.UTC().Format("15"),
+			"%V", getISOWeek(eventTime.UTC()),
+		)
+		indexName = dateReplacer.Replace(indexName)
+	}
+
+	tagValues := make([]any, 0, len(tagKeys))
+	for _, key := range tagKeys {
+		if value, ok := metricTags[key]; ok {
+			tagValues = append(tagValues, value)
+		} else {
+			a.Log.Debugf("Tag %q not found, using %q on index name instead", key, a.DefaultTagValue)
+			tagValues = append(tagValues, a.DefaultTagValue)
+		}
+	}
+
+	return fmt.Sprintf(indexName, tagValues...)
+}
+
+func (a *Elasticsearch) getPipelineName(pipelineInput string, tagKeys []string, metricTags map[string]string) string {
+	if !strings.Contains(pipelineInput, "%") || len(tagKeys) == 0 {
+		return pipelineInput
+	}
+
+	tagValues := make([]any, 0, len(tagKeys))
+	for _, key := range tagKeys {
+		if value, ok := metricTags[key]; ok {
+			tagValues = append(tagValues, value)
+			continue
+		}
+		a.Log.Debugf("Tag %s not found, reverting to default pipeline instead", key)
+		return a.DefaultPipeline
+	}
+
+	return fmt.Sprintf(pipelineInput, tagValues...)
+}
+
+func getPointID(m telegraf.Metric) string {
 	var buffer bytes.Buffer
 	// Timestamp(ns),measurement name and Series Hash for compute the final SHA256 based hash ID
 
@@ -294,168 +357,7 @@ func GetPointID(m telegraf.Metric) string {
 	return fmt.Sprintf("%x", sha256.Sum256(buffer.Bytes()))
 }
 
-func (a *Elasticsearch) Write(metrics []telegraf.Metric) error {
-	if len(metrics) == 0 {
-		return nil
-	}
-
-	bulkRequest := a.Client.Bulk()
-
-	for _, metric := range metrics {
-		var name = metric.Name()
-
-		// index name has to be re-evaluated each time for telegraf
-		// to send the metric to the correct time-based index
-		indexName := a.GetIndexName(a.IndexName, metric.Time(), a.tagKeys, metric.Tags())
-
-		// Handle NaN and inf field-values
-		fields := make(map[string]interface{})
-		for k, value := range metric.Fields() {
-			v, ok := value.(float64)
-			if !ok || a.FloatHandling == "none" || !(math.IsNaN(v) || math.IsInf(v, 0)) {
-				fields[k] = value
-				continue
-			}
-			if a.FloatHandling == "drop" {
-				continue
-			}
-
-			if math.IsNaN(v) || math.IsInf(v, 1) {
-				fields[k] = a.FloatReplacement
-			} else {
-				fields[k] = -a.FloatReplacement
-			}
-		}
-
-		m := make(map[string]interface{})
-
-		m["@timestamp"] = metric.Time()
-		m["measurement_name"] = name
-		m["tag"] = metric.Tags()
-		m[name] = fields
-
-		br := elastic.NewBulkIndexRequest().Index(indexName).Doc(m)
-
-		if a.UseOpTypeCreate {
-			br.OpType("create")
-		}
-
-		if a.ForceDocumentID {
-			id := GetPointID(metric)
-			br.Id(id)
-		}
-
-		if a.majorReleaseNumber <= 6 {
-			br.Type("metrics")
-		}
-
-		if a.UsePipeline != "" {
-			if pipelineName := a.getPipelineName(a.pipelineName, a.pipelineTagKeys, metric.Tags()); pipelineName != "" {
-				br.Pipeline(pipelineName)
-			}
-		}
-
-		bulkRequest.Add(br)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.Timeout))
-	defer cancel()
-
-	res, err := bulkRequest.Do(ctx)
-
-	if err != nil {
-		return fmt.Errorf("error sending bulk request to Elasticsearch: %w", err)
-	}
-
-	if res.Errors {
-		for id, err := range res.Failed() {
-			a.Log.Errorf(
-				"Elasticsearch indexing failure, id: %d, status: %d, error: %s, caused by: %s, %s",
-				id,
-				err.Status,
-				err.Error.Reason,
-				err.Error.CausedBy["reason"],
-				err.Error.CausedBy["type"],
-			)
-			break
-		}
-		return fmt.Errorf("elasticsearch failed to index %d metrics", len(res.Failed()))
-	}
-
-	return nil
-}
-
-func (a *Elasticsearch) manageTemplate(ctx context.Context) error {
-	if a.TemplateName == "" {
-		return errors.New("elasticsearch template_name configuration not defined")
-	}
-
-	templateExists, errExists := a.Client.IndexTemplateExists(a.TemplateName).Do(ctx)
-
-	if errExists != nil {
-		return fmt.Errorf("elasticsearch template check failed, template name: %s, error: %w", a.TemplateName, errExists)
-	}
-
-	templatePattern := a.IndexName
-
-	if strings.Contains(templatePattern, "%") {
-		templatePattern = templatePattern[0:strings.Index(templatePattern, "%")]
-	}
-
-	if strings.Contains(templatePattern, "{{") {
-		templatePattern = templatePattern[0:strings.Index(templatePattern, "{{")]
-	}
-
-	if templatePattern == "" {
-		return errors.New("template cannot be created for dynamic index names without an index prefix")
-	}
-
-	if (a.OverwriteTemplate) || (!templateExists) || (templatePattern != "") {
-		data, err := a.createNewTemplate(templatePattern)
-		if err != nil {
-			return err
-		}
-
-		_, errCreateTemplate := a.Client.IndexPutTemplate(a.TemplateName).BodyString(data.String()).Do(ctx)
-		if errCreateTemplate != nil {
-			return fmt.Errorf("elasticsearch failed to create index template %s: %w", a.TemplateName, errCreateTemplate)
-		}
-
-		a.Log.Debugf("Template %s created or updated\n", a.TemplateName)
-	} else {
-		a.Log.Debug("Found existing Elasticsearch template. Skipping template management")
-	}
-	return nil
-}
-
-func (a *Elasticsearch) createNewTemplate(templatePattern string) (*bytes.Buffer, error) {
-	var indexTemplate string
-	if a.IndexTemplate != nil {
-		data, err := json.Marshal(&a.IndexTemplate)
-		if err != nil {
-			return nil, fmt.Errorf("elasticsearch failed to create index settings for template %s: %w", a.TemplateName, err)
-		}
-		indexTemplate = string(data)
-	} else {
-		indexTemplate = defaultTemplateIndexSettings
-	}
-
-	tp := templatePart{
-		TemplatePattern: templatePattern + "*",
-		Version:         a.majorReleaseNumber,
-		IndexTemplate:   indexTemplate,
-	}
-
-	t := template.Must(template.New("template").Parse(telegrafTemplate))
-	var tmpl bytes.Buffer
-
-	if err := t.Execute(&tmpl, tp); err != nil {
-		return nil, err
-	}
-	return &tmpl, nil
-}
-
-func GetTagKeys(indexName string) (string, []string) {
+func getTagKeys(indexName string) (string, []string) {
 	tagKeys := make([]string, 0)
 	startTag := strings.Index(indexName, "{{")
 
@@ -481,89 +383,9 @@ func GetTagKeys(indexName string) (string, []string) {
 	return indexName, tagKeys
 }
 
-func (a *Elasticsearch) GetIndexName(indexName string, eventTime time.Time, tagKeys []string, metricTags map[string]string) string {
-	if strings.Contains(indexName, "%") {
-		var dateReplacer = strings.NewReplacer(
-			"%Y", eventTime.UTC().Format("2006"),
-			"%y", eventTime.UTC().Format("06"),
-			"%m", eventTime.UTC().Format("01"),
-			"%d", eventTime.UTC().Format("02"),
-			"%H", eventTime.UTC().Format("15"),
-			"%V", getISOWeek(eventTime.UTC()),
-		)
-
-		indexName = dateReplacer.Replace(indexName)
-	}
-
-	tagValues := make([]interface{}, 0, len(tagKeys))
-	for _, key := range tagKeys {
-		if value, ok := metricTags[key]; ok {
-			tagValues = append(tagValues, value)
-		} else {
-			a.Log.Debugf("Tag %q not found, using %q on index name instead\n", key, a.DefaultTagValue)
-			tagValues = append(tagValues, a.DefaultTagValue)
-		}
-	}
-
-	return fmt.Sprintf(indexName, tagValues...)
-}
-
-func (a *Elasticsearch) getPipelineName(pipelineInput string, tagKeys []string, metricTags map[string]string) string {
-	if !strings.Contains(pipelineInput, "%") || len(tagKeys) == 0 {
-		return pipelineInput
-	}
-
-	var tagValues []interface{}
-
-	for _, key := range tagKeys {
-		if value, ok := metricTags[key]; ok {
-			tagValues = append(tagValues, value)
-			continue
-		}
-		a.Log.Debugf("Tag %s not found, reverting to default pipeline instead.", key)
-		return a.DefaultPipeline
-	}
-	return fmt.Sprintf(pipelineInput, tagValues...)
-}
-
 func getISOWeek(eventTime time.Time) string {
 	_, week := eventTime.ISOWeek()
 	return strconv.Itoa(week)
-}
-
-func (a *Elasticsearch) Close() error {
-	a.Client = nil
-	return nil
-}
-
-func (a *Elasticsearch) getAuthOptions() ([]elastic.ClientOptionFunc, error) {
-	var fns []elastic.ClientOptionFunc
-
-	if !a.Username.Empty() && !a.Password.Empty() {
-		username, err := a.Username.Get()
-		if err != nil {
-			return nil, fmt.Errorf("getting username failed: %w", err)
-		}
-		password, err := a.Password.Get()
-		if err != nil {
-			username.Destroy()
-			return nil, fmt.Errorf("getting password failed: %w", err)
-		}
-		fns = append(fns, elastic.SetBasicAuth(username.String(), password.String()))
-		username.Destroy()
-		password.Destroy()
-	}
-
-	if !a.AuthBearerToken.Empty() {
-		token, err := a.AuthBearerToken.Get()
-		if err != nil {
-			return nil, fmt.Errorf("getting token failed: %w", err)
-		}
-		auth := []string{"Bearer " + token.String()}
-		fns = append(fns, elastic.SetHeaders(http.Header{"Authorization": auth}))
-		token.Destroy()
-	}
-	return fns, nil
 }
 
 func init() {

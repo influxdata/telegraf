@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -166,7 +167,7 @@ func (e *Ethtool) gatherEthtoolStats(iface namespacedInterface, acc telegraf.Acc
 
 	tags[tagDriverName] = driverName
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	stats, err := e.command.stats(iface)
 	if err != nil {
 		acc.AddError(fmt.Errorf("%q stats: %w", iface.Name, err))
@@ -196,17 +197,17 @@ func (e *Ethtool) gatherEthtoolStats(iface namespacedInterface, acc telegraf.Acc
 // camelcase before trying to lower case things.
 func (e *Ethtool) normalizeKey(key string) string {
 	// must trim whitespace or this will have a leading _
-	if inStringSlice(e.NormalizeKeys, "snakecase") {
+	if slices.Contains(e.NormalizeKeys, "snakecase") {
 		key = camelCase2SnakeCase(strings.TrimSpace(key))
 	}
 	// must occur before underscore, otherwise nothing to trim
-	if inStringSlice(e.NormalizeKeys, "trim") {
+	if slices.Contains(e.NormalizeKeys, "trim") {
 		key = strings.TrimSpace(key)
 	}
-	if inStringSlice(e.NormalizeKeys, "lower") {
+	if slices.Contains(e.NormalizeKeys, "lower") {
 		key = strings.ToLower(key)
 	}
-	if inStringSlice(e.NormalizeKeys, "underscore") {
+	if slices.Contains(e.NormalizeKeys, "underscore") {
 		key = strings.ReplaceAll(key, " ", "_")
 	}
 	// aws has a conflicting name that needs to be renamed
@@ -224,16 +225,6 @@ func camelCase2SnakeCase(value string) string {
 	snake := matchFirstCap.ReplaceAllString(value, "${1}_${2}")
 	snake = matchAllCap.ReplaceAllString(snake, "${1}_${2}")
 	return strings.ToLower(snake)
-}
-
-func inStringSlice(slice []string, value string) bool {
-	for _, item := range slice {
-		if item == value {
-			return true
-		}
-	}
-
-	return false
 }
 
 func isLoopback(iface namespacedInterface) bool {
@@ -296,8 +287,16 @@ func (c *commandEthtool) interfaces(includeNamespaces bool) ([]namespacedInterfa
 	var namespaceNames []string
 	// Handles are only used to create namespaced goroutines. We don't prefill
 	// with the handle for the initial namespace because we've already created
-	// its goroutine in Init().
+	// its goroutine in Init(). The goroutine's thread keeps its own reference to
+	// the namespace after setns(2), so the handles can be released once this
+	// gather is done; otherwise every gather would leak one descriptor per
+	// namespace and eventually fail with "too many open files".
 	handles := make(map[string]netns.NsHandle)
+	defer func() {
+		for _, handle := range handles {
+			handle.Close()
+		}
+	}()
 
 	if includeNamespaces {
 		namespaces, err := os.ReadDir(namespaceDirectory)

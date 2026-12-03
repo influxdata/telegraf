@@ -53,6 +53,11 @@ to use them.
   ## will communicate solely with the kafka leader and not all defined brokers.
   brokers = ["localhost:9092"]
 
+  ## Local address to bind when connecting to the brokers
+  ## If empty or not set, the local address is automatically chosen.
+  ## Cannot be used together with the SOCKS5 proxy.
+  # local_address = ""
+
   ## Kafka topic for producer messages
   topic = "telegraf"
 
@@ -127,6 +132,28 @@ to use them.
   ## The maximum permitted size of a message. Should be set equal to or
   ## smaller than the broker's 'message.max.bytes'.
   # max_message_bytes = 1000000
+
+  ## Timeouts bounding a produce request
+  ## All of these default to the underlying client library's defaults if unset
+  ## or zero. Lower them to detect an unresponsive broker faster, at the cost
+  ## of failing writes that a slow but healthy broker would have completed.
+  ##   net_dial_timeout:  connecting to a broker
+  ##   net_read_timeout:  waiting for a response from a broker, including the
+  ##                      acknowledgement of a produce request
+  ##   net_write_timeout: sending a request to a broker
+  ##   producer_timeout:  how long the broker waits for the number of
+  ##                      acknowledgements set by 'required_acks'
+  ## Note that a single flush may exceed these timeouts, as 'max_retry'
+  ## retries are attempted within it.
+  # net_dial_timeout = "30s"
+  # net_read_timeout = "30s"
+  # net_write_timeout = "30s"
+  # producer_timeout = "10s"
+
+  ## Maximum time for delivering a batch
+  ## On timeout the producer is replaced and messages without a result are sent
+  ## again, possibly duplicating them. Set to "0s" to disable.
+  # delivery_timeout = "5m"
 
   ## Producer timestamp
   ## This option sets the timestamp of the kafka producer message, choose from:
@@ -264,3 +291,44 @@ increase during downtime.
 The option is similar to the
 [retries](https://kafka.apache.org/documentation/#producerconfigs) Producer
 option in the Java Kafka Producer.
+
+### Partial writes
+
+When Kafka reports failures for individual messages, successfully delivered
+metrics are removed from the buffer and only failed metrics are retried.
+Messages rejected for their size or timestamp, messages with headers unsupported
+by the configured Kafka version, and metrics that cannot be serialized are
+discarded individually. Other metrics in the batch are not discarded with them.
+If the producer cannot report individual results, all submitted metrics remain
+buffered; retrying them may produce duplicates.
+
+Unknown-topic-or-partition errors are retried because they can be temporary.
+Repeated failures can still fill a batch and eventually the buffer, preventing
+newer metrics from being sent. Correct the topic configuration or restore the
+missing topic or partition to let these metrics drain.
+
+### Timeouts
+
+The `net_dial_timeout`, `net_read_timeout`, `net_write_timeout` and
+`producer_timeout` options bound the individual network operations a produce
+request performs. They map to the corresponding options of the underlying
+[sarama][sarama] client, and are left at its defaults (30s for the network
+operations, 10s for the acknowledgement wait) when unset.
+
+Lowering them makes an unresponsive broker surface as a write error sooner
+instead of stalling the flush. Note that they bound the individual operations
+and not the whole write: with `max_retry` greater than `0` a single flush may
+retry, and so take longer than any one of these timeouts.
+
+The `delivery_timeout` option bounds the whole delivery of a batch, including
+waiting for a result that was lost along with a broker connection, which none
+of the above cover. On timeout the producer is replaced and messages without a
+result are sent again, so any of them that did reach Kafka are duplicated, also
+with `idempotent_writes` enabled. A producer whose delivery never finishes keeps
+its connections and messages until Telegraf is restarted.
+
+Metrics that couldn't be delivered stay in the output buffer. To keep them
+across a long outage or a restart, try the experimental disk buffer by setting
+`buffer_strategy = "disk"` in the agent configuration.
+
+[sarama]: https://github.com/IBM/sarama

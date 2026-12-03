@@ -25,7 +25,6 @@ import (
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/metric"
-	common_http "github.com/influxdata/telegraf/plugins/common/http"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -33,6 +32,387 @@ const (
 	servicePort = "9200"
 	testindex   = "test-elasticsearch"
 )
+
+func TestCheckForError(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		body       string
+		expected   string
+	}{
+		{
+			name:       "informational response",
+			statusCode: http.StatusContinue,
+			expected:   "received error 100 (Continue)",
+		},
+		{
+			name:       "type and reason",
+			statusCode: http.StatusNotFound,
+			body:       `{"error":{"type":"index_not_found_exception","reason":"no such index"}}`,
+			expected:   "received error 404 (Not Found): no such index [type=index_not_found_exception]",
+		},
+		{
+			name:       "reason without type",
+			statusCode: http.StatusBadGateway,
+			body:       `{"error":{"reason":"upstream failed"}}`,
+			expected:   "received error 502 (Bad Gateway): upstream failed",
+		},
+		{
+			name:       "unstructured response",
+			statusCode: http.StatusBadGateway,
+			body:       " proxy failed\n",
+			expected:   "received error 502 (Bad Gateway): proxy failed",
+		},
+		{
+			name:       "empty response",
+			statusCode: http.StatusBadGateway,
+			expected:   "received error 502 (Bad Gateway)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.EqualError(t, checkForError(tt.statusCode, strings.NewReader(tt.body)), tt.expected)
+		})
+	}
+}
+
+func TestGetMetricField(t *testing.T) {
+	field := map[string]any{
+		"full_name": "size",
+		"mapping": map[string]any{
+			"size": map[string]any{"type": "long"},
+		},
+	}
+	tests := []struct {
+		name     string
+		mappings map[string]any
+		expected map[string]string
+	}{
+		{
+			name: "typed mapping",
+			mappings: map[string]any{
+				"document": map[string]any{"size": field},
+			},
+			expected: map[string]string{"size": "long"},
+		},
+		{
+			name:     "typeless mapping",
+			mappings: map[string]any{"size": field},
+			expected: map[string]string{"size": "long"},
+		},
+		{
+			name: "typed mapping with field-entry key names",
+			mappings: map[string]any{
+				"document": map[string]any{
+					"full_name": map[string]any{
+						"full_name": "full_name",
+						"mapping": map[string]any{
+							"full_name": map[string]any{"type": "keyword"},
+						},
+					},
+					"mapping": map[string]any{
+						"full_name": "mapping",
+						"mapping": map[string]any{
+							"mapping": map[string]any{"type": "long"},
+						},
+					},
+				},
+			},
+			expected: map[string]string{"full_name": "keyword", "mapping": "long"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			response := map[string]any{
+				"index": map[string]any{"mappings": tt.mappings},
+			}
+
+			actual, err := getMetricField(response)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, actual)
+		})
+	}
+}
+
+func TestGetMetricFieldError(t *testing.T) {
+	tests := []struct {
+		name          string
+		mappings      map[string]any
+		expectedError string
+	}{
+		{
+			name: "typed invalid full name",
+			mappings: map[string]any{
+				"document": map[string]any{
+					"size": map[string]any{
+						"full_name": 42,
+						"mapping": map[string]any{
+							"size": map[string]any{"type": "long"},
+						},
+					},
+				},
+			},
+			expectedError: "unexpected type int for full_name field",
+		},
+		{
+			name: "typeless invalid mapping",
+			mappings: map[string]any{
+				"size": map[string]any{
+					"full_name": "size",
+					"mapping":   42,
+				},
+			},
+			expectedError: "unexpected type int for mapping field",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			response := map[string]any{
+				"index": map[string]any{"mappings": tt.mappings},
+			}
+
+			_, err := getMetricField(response)
+			require.ErrorContains(t, err, tt.expectedError)
+		})
+	}
+}
+
+func TestClientV5Sniffer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"version":{"number":"5.6.16"}}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+
+	logger := &testutil.CaptureLogger{}
+	plugin := &ElasticsearchQuery{
+		URLs:          []string{server.URL},
+		EnableSniffer: true,
+		Log:           logger,
+	}
+
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Start(&acc))
+	defer plugin.Stop()
+
+	warnings := logger.Warnings()
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "'enable_sniffer' is not supported")
+}
+
+func TestClientV6Sniffer(t *testing.T) {
+	discovered := make(chan struct{}, 1)
+
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/_nodes/http" {
+			http.NotFound(w, r)
+			return
+		}
+
+		response := map[string]any{
+			"nodes": map[string]any{
+				"node": map[string]any{
+					"name":  "node",
+					"roles": []string{"data", "ingest"},
+					"http": map[string]string{
+						"publish_address": strings.TrimPrefix(server.URL, "http://"),
+					},
+				},
+			},
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Error(err)
+			return
+		}
+		discovered <- struct{}{}
+	}))
+	defer server.Close()
+
+	c, err := newClientV6(clientConfig{
+		urls:              []string{server.URL},
+		enableSniffer:     true,
+		discoveryInterval: time.Hour,
+		httpClient:        server.Client(),
+		log:               testutil.Logger{},
+	})
+	require.NoError(t, err)
+
+	select {
+	case <-discovered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for node discovery")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		c.close()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out stopping node discovery")
+	}
+}
+
+func TestClientV7PlusDiscovery(t *testing.T) {
+	tests := []struct {
+		name      string
+		newClient func(clientConfig) (client, error)
+	}{
+		{
+			name:      "v7",
+			newClient: newClientV7,
+		},
+		{
+			name:      "v8",
+			newClient: newClientV8,
+		},
+		{
+			name:      "v9",
+			newClient: newClientV9,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			discovered := make(chan struct{}, 1)
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/_nodes/http" {
+					http.NotFound(w, r)
+					return
+				}
+
+				const response = `{
+  "nodes": {
+    "node": {
+      "name": "node",
+      "roles": ["data", "ingest"],
+      "http": {
+        "publish_address": "127.0.0.1:9200"
+      }
+    }
+  }
+}`
+				if _, err := w.Write([]byte(response)); err != nil {
+					t.Error(err)
+					return
+				}
+				discovered <- struct{}{}
+			}))
+			defer server.Close()
+
+			c, err := tt.newClient(clientConfig{
+				urls:              []string{server.URL},
+				enableSniffer:     true,
+				discoveryInterval: time.Hour,
+				httpClient:        server.Client(),
+				log:               testutil.Logger{},
+			})
+			require.NoError(t, err)
+			defer c.close()
+
+			select {
+			case <-discovered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for node discovery")
+			}
+		})
+	}
+}
+
+func TestClientQuery(t *testing.T) {
+	tests := []struct {
+		name                   string
+		newClient              func(clientConfig) (client, error)
+		response               string
+		expectedTrackTotalHits string
+	}{
+		{
+			name:      "v5",
+			newClient: newClientV5,
+			response:  `{"hits":{"total":12345},"aggregations":{}}`,
+		},
+		{
+			name:      "v6",
+			newClient: newClientV6,
+			response:  `{"hits":{"total":12345},"aggregations":{}}`,
+		},
+		{
+			name:                   "v7",
+			newClient:              newClientV7,
+			response:               `{"hits":{"total":{"value":12345,"relation":"eq"}},"aggregations":{}}`,
+			expectedTrackTotalHits: "true",
+		},
+		{
+			name:                   "v8",
+			newClient:              newClientV8,
+			response:               `{"hits":{"total":{"value":12345,"relation":"eq"}},"aggregations":{}}`,
+			expectedTrackTotalHits: "true",
+		},
+		{
+			name:                   "v9",
+			newClient:              newClientV9,
+			response:               `{"hits":{"total":{"value":12345,"relation":"eq"}},"aggregations":{}}`,
+			expectedTrackTotalHits: "true",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var trackTotalHits string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Elastic-Product", "Elasticsearch")
+				switch r.URL.Path {
+				case "/": // The V7 client performs an implicit product check before searching.
+					if _, err := w.Write([]byte("{}")); err != nil {
+						t.Error(err)
+					}
+				case "/test/_search":
+					trackTotalHits = r.URL.Query().Get("track_total_hits")
+					if _, err := w.Write([]byte(tt.response)); err != nil {
+						t.Error(err)
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			c, err := tt.newClient(clientConfig{
+				urls:       []string{server.URL},
+				httpClient: server.Client(),
+				log:        testutil.Logger{},
+			})
+			require.NoError(t, err)
+			defer c.close()
+
+			agg := &aggregation{
+				Index:       "test",
+				DateField:   "@timestamp",
+				FilterQuery: "*",
+				QueryPeriod: config.Duration(time.Minute),
+				queries:     make([]queryData, 0),
+			}
+			result, hits, err := c.query(t.Context(), agg)
+			require.NoError(t, err)
+			require.Nil(t, result)
+			require.EqualValues(t, 12345, hits)
+			require.Equal(t, tt.expectedTrackTotalHits, trackTotalHits)
+		})
+	}
+}
 
 type nginxlog struct {
 	IPaddress    string    `json:"IP"`
@@ -68,121 +448,121 @@ func TestGatherIntegration(t *testing.T) {
 		metric.New(
 			"measurement1",
 			map[string]string{"URI_keyword": "/downloads/product_1"},
-			map[string]interface{}{"size_avg": float64(202.30038022813687), "doc_count": int64(263)},
+			map[string]any{"size_avg": float64(202.30038022813687), "doc_count": int64(263)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement2",
 			map[string]string{"URI_keyword": "/downloads/product_1"},
-			map[string]interface{}{"size_max": float64(3301), "doc_count": int64(263)},
+			map[string]any{"size_max": float64(3301), "doc_count": int64(263)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement2",
 			map[string]string{"URI_keyword": "/downloads/product_2"},
-			map[string]interface{}{"size_max": float64(3318), "doc_count": int64(237)},
+			map[string]any{"size_max": float64(3318), "doc_count": int64(237)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement3",
 			map[string]string{"response_keyword": "200"},
-			map[string]interface{}{"size_sum": float64(22790), "doc_count": int64(22)},
+			map[string]any{"size_sum": float64(22790), "doc_count": int64(22)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement3",
 			map[string]string{"response_keyword": "304"},
-			map[string]interface{}{"size_sum": float64(0), "doc_count": int64(219)},
+			map[string]any{"size_sum": float64(0), "doc_count": int64(219)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement3",
 			map[string]string{"response_keyword": "404"},
-			map[string]interface{}{"size_sum": float64(86932), "doc_count": int64(259)},
+			map[string]any{"size_sum": float64(86932), "doc_count": int64(259)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "404", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
-			map[string]interface{}{"size_min": float64(318), "response_time_min": float64(126), "doc_count": int64(146)},
+			map[string]any{"size_min": float64(318), "response_time_min": float64(126), "doc_count": int64(146)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "304", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
-			map[string]interface{}{"size_min": float64(0), "response_time_min": float64(71), "doc_count": int64(113)},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(71), "doc_count": int64(113)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
-			map[string]interface{}{"size_min": float64(490), "response_time_min": float64(1514), "doc_count": int64(3)},
+			map[string]any{"size_min": float64(490), "response_time_min": float64(1514), "doc_count": int64(3)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "404", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
-			map[string]interface{}{"size_min": float64(318), "response_time_min": float64(237), "doc_count": int64(113)},
+			map[string]any{"size_min": float64(318), "response_time_min": float64(237), "doc_count": int64(113)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "304", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
-			map[string]interface{}{"size_min": float64(0), "response_time_min": float64(134), "doc_count": int64(106)},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(134), "doc_count": int64(106)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
-			map[string]interface{}{"size_min": float64(490), "response_time_min": float64(2), "doc_count": int64(13)},
+			map[string]any{"size_min": float64(490), "response_time_min": float64(2), "doc_count": int64(13)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1", "method_keyword": "HEAD"},
-			map[string]interface{}{"size_min": float64(0), "response_time_min": float64(8479), "doc_count": int64(1)},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(8479), "doc_count": int64(1)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement4",
 			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2", "method_keyword": "HEAD"},
-			map[string]interface{}{"size_min": float64(0), "response_time_min": float64(1059), "doc_count": int64(5)},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(1059), "doc_count": int64(5)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement5",
 			map[string]string{"URI_keyword": "/downloads/product_2"},
-			map[string]interface{}{"doc_count": int64(237)},
+			map[string]any{"doc_count": int64(237)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement6",
 			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1"},
-			map[string]interface{}{"doc_count": int64(4)},
+			map[string]any{"doc_count": int64(4)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement6",
 			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2"},
-			map[string]interface{}{"doc_count": int64(18)},
+			map[string]any{"doc_count": int64(18)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement7",
 			map[string]string{},
-			map[string]interface{}{"doc_count": int64(22)},
+			map[string]any{"doc_count": int64(22)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement8",
 			map[string]string{},
-			map[string]interface{}{"size_max": float64(3318)},
+			map[string]any{"size_max": float64(3318)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 		metric.New(
 			"measurement12",
 			map[string]string{},
-			map[string]interface{}{"size_avg": float64(0)},
+			map[string]any{"size_avg": float64(0)},
 			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
 		),
 	}
@@ -304,13 +684,9 @@ func TestGatherIntegration(t *testing.T) {
 				Tags:              []string{"nothere"},
 			},
 		},
-		HTTPClientConfig: common_http.HTTPClientConfig{
-			Timeout: config.Duration(30 * time.Second),
-			TransportConfig: common_http.TransportConfig{
-				ResponseHeaderTimeout: config.Duration(30 * time.Second),
-			},
-		},
-		Log: testutil.Logger{},
+		Timeout:               config.Duration(30 * time.Second),
+		ResponseHeaderTimeout: config.Duration(30 * time.Second),
+		Log:                   testutil.Logger{},
 	}
 	require.NoError(t, plugin.Init())
 
@@ -331,6 +707,601 @@ func TestGatherIntegration(t *testing.T) {
 
 	// Check the metrics
 	testutil.RequireMetricsEqual(t, expectedMetrics, acc.GetTelegrafMetrics(), testutil.SortMetrics(), testutil.IgnoreTime())
+}
+
+func TestGatherV5Integration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	// Define expectations
+	expectedFields := []map[string]string{
+		{"size": "long"},
+		{"size": "long"},
+		{"size": "long"},
+		{"size": "long", "response_time": "long"},
+		{},
+		{},
+		{},
+		{"size": "long"},
+		{"size": "long"},
+		{"size": "long"},
+	}
+
+	expectedMetrics := []telegraf.Metric{
+		metric.New(
+			"measurement1",
+			map[string]string{"URI_keyword": "/downloads/product_1"},
+			map[string]any{"size_avg": float64(202.30038022813687), "doc_count": int64(263)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement2",
+			map[string]string{"URI_keyword": "/downloads/product_1"},
+			map[string]any{"size_max": float64(3301), "doc_count": int64(263)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement2",
+			map[string]string{"URI_keyword": "/downloads/product_2"},
+			map[string]any{"size_max": float64(3318), "doc_count": int64(237)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement3",
+			map[string]string{"response_keyword": "200"},
+			map[string]any{"size_sum": float64(22790), "doc_count": int64(22)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement3",
+			map[string]string{"response_keyword": "304"},
+			map[string]any{"size_sum": float64(0), "doc_count": int64(219)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement3",
+			map[string]string{"response_keyword": "404"},
+			map[string]any{"size_sum": float64(86932), "doc_count": int64(259)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "404", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(318), "response_time_min": float64(126), "doc_count": int64(146)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "304", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(71), "doc_count": int64(113)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(490), "response_time_min": float64(1514), "doc_count": int64(3)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "404", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(318), "response_time_min": float64(237), "doc_count": int64(113)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "304", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(134), "doc_count": int64(106)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(490), "response_time_min": float64(2), "doc_count": int64(13)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1", "method_keyword": "HEAD"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(8479), "doc_count": int64(1)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2", "method_keyword": "HEAD"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(1059), "doc_count": int64(5)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement5",
+			map[string]string{"URI_keyword": "/downloads/product_2"},
+			map[string]any{"doc_count": int64(237)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement6",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1"},
+			map[string]any{"doc_count": int64(4)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement6",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2"},
+			map[string]any{"doc_count": int64(18)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement7",
+			map[string]string{},
+			map[string]any{"doc_count": int64(22)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement8",
+			map[string]string{},
+			map[string]any{"size_max": float64(3318)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement12",
+			map[string]string{},
+			map[string]any{"size_avg": float64(0)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+	}
+
+	// Setup the container
+	container := &testutil.Container{
+		Image:        "elasticsearch:5.6.16",
+		ExposedPorts: []string{servicePort},
+		Env:          map[string]string{"ES_JAVA_OPTS": "-Xms512m -Xmx512m"},
+		WaitingFor:   wait.ForHTTP("/").WithPort(servicePort).WithStartupTimeout(5 * time.Minute),
+	}
+	require.NoError(t, container.Start(), "failed to start container")
+	defer container.Terminate()
+
+	addr := "http://" + container.Address + ":" + container.Ports[servicePort]
+
+	// Fill the database
+	require.NoError(t, sendData(t.Context(), addr))
+
+	// Setup the plugin
+	plugin := &ElasticsearchQuery{
+		URLs: []string{addr},
+		Aggregations: []aggregation{
+			{
+				Index:           testindex,
+				MeasurementName: "measurement1",
+				MetricFields:    []string{"size"},
+				FilterQuery:     "product_1",
+				MetricFunction:  "avg",
+				DateField:       "@timestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+				Tags:            []string{"URI.keyword"},
+			},
+			{
+				Index:           testindex,
+				MeasurementName: "measurement2",
+				MetricFields:    []string{"size"},
+				FilterQuery:     "downloads",
+				MetricFunction:  "max",
+				DateField:       "@timestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+				Tags:            []string{"URI.keyword"},
+			},
+			{
+				Index:           testindex,
+				MeasurementName: "measurement3",
+				MetricFields:    []string{"size"},
+				FilterQuery:     "downloads",
+				MetricFunction:  "sum",
+				DateField:       "@timestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+				Tags:            []string{"response.keyword"},
+			},
+			{
+				Index:             testindex,
+				MeasurementName:   "measurement4",
+				MetricFields:      []string{"size", "response_time"},
+				FilterQuery:       "downloads",
+				MetricFunction:    "min",
+				DateField:         "@timestamp",
+				QueryPeriod:       config.Duration(time.Second * 600),
+				IncludeMissingTag: true,
+				MissingTagValue:   "missing",
+				Tags:              []string{"response.keyword", "URI.keyword", "method.keyword"},
+			},
+			{
+				Index:           testindex,
+				MeasurementName: "measurement5",
+				FilterQuery:     "product_2",
+				DateField:       "@timestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+				Tags:            []string{"URI.keyword"},
+			},
+			{
+				Index:           testindex,
+				MeasurementName: "measurement6",
+				FilterQuery:     "response: 200",
+				DateField:       "@timestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+				Tags:            []string{"URI.keyword", "response.keyword"},
+			},
+			{
+				Index:           testindex,
+				MeasurementName: "measurement7",
+				FilterQuery:     "response: 200",
+				DateField:       "@timestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+			},
+			{
+				Index:           testindex,
+				MeasurementName: "measurement8",
+				MetricFields:    []string{"size"},
+				FilterQuery:     "downloads",
+				MetricFunction:  "max",
+				DateField:       "@timestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+			},
+			{
+				Index:           testindex,
+				MeasurementName: "measurement12",
+				MetricFields:    []string{"size"},
+				MetricFunction:  "avg",
+				DateField:       "@notatimestamp",
+				QueryPeriod:     config.Duration(time.Second * 600),
+			},
+			{
+				Index:             testindex,
+				MeasurementName:   "measurement13",
+				MetricFields:      []string{"size"},
+				MetricFunction:    "avg",
+				DateField:         "@timestamp",
+				QueryPeriod:       config.Duration(time.Second * 600),
+				IncludeMissingTag: false,
+				Tags:              []string{"nothere"},
+			},
+		},
+		Timeout:               config.Duration(30 * time.Second),
+		ResponseHeaderTimeout: config.Duration(30 * time.Second),
+		Log:                   testutil.Logger{},
+	}
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Start(&acc))
+	defer plugin.Stop()
+
+	// Check the ES field mapping
+	for i, agg := range plugin.Aggregations {
+		actual := agg.mapMetricFields
+		expected := expectedFields[i]
+		require.Equalf(t, expected, actual, "mismatch in aggregation %d", i)
+	}
+
+	// Collect metrics and check
+	require.NoError(t, acc.GatherError(plugin.Gather))
+	require.Empty(t, acc.Errors)
+
+	// Check the metrics
+	testutil.RequireMetricsEqual(t, expectedMetrics, acc.GetTelegrafMetrics(), testutil.SortMetrics(), testutil.IgnoreTime())
+}
+
+func TestGatherV7PlusIntegration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	tests := []struct {
+		name  string
+		image string
+		env   map[string]string
+	}{
+		{
+			name:  "v7",
+			image: "docker.elastic.co/elasticsearch/elasticsearch:7.17.29",
+			env: map[string]string{
+				"discovery.type": "single-node",
+				"ES_JAVA_OPTS":   "-Xms1g -Xmx1g",
+			},
+		},
+		// Security is enabled by default starting with Elasticsearch 8.
+		{
+			name:  "v8",
+			image: "docker.elastic.co/elasticsearch/elasticsearch:8.19.18",
+			env: map[string]string{
+				"discovery.type":         "single-node",
+				"xpack.security.enabled": "false",
+				"ES_JAVA_OPTS":           "-Xms1g -Xmx1g",
+			},
+		},
+		{
+			name:  "v9",
+			image: "docker.elastic.co/elasticsearch/elasticsearch:9.4.3",
+			env: map[string]string{
+				"discovery.type":         "single-node",
+				"xpack.security.enabled": "false",
+				"ES_JAVA_OPTS":           "-Xms1g -Xmx1g",
+			},
+		},
+	}
+
+	// Define expectations
+	expectedFields := []map[string]string{
+		{"size": "long"},
+		{"size": "long"},
+		{"size": "long"},
+		{"size": "long", "response_time": "long"},
+		{},
+		{},
+		{},
+		{"size": "long"},
+		{"size": "long"},
+		{"size": "long"},
+	}
+
+	expectedMetrics := []telegraf.Metric{
+		metric.New(
+			"measurement1",
+			map[string]string{"URI_keyword": "/downloads/product_1"},
+			map[string]any{"size_avg": float64(202.30038022813687), "doc_count": int64(263)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement2",
+			map[string]string{"URI_keyword": "/downloads/product_1"},
+			map[string]any{"size_max": float64(3301), "doc_count": int64(263)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement2",
+			map[string]string{"URI_keyword": "/downloads/product_2"},
+			map[string]any{"size_max": float64(3318), "doc_count": int64(237)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement3",
+			map[string]string{"response_keyword": "200"},
+			map[string]any{"size_sum": float64(22790), "doc_count": int64(22)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement3",
+			map[string]string{"response_keyword": "304"},
+			map[string]any{"size_sum": float64(0), "doc_count": int64(219)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement3",
+			map[string]string{"response_keyword": "404"},
+			map[string]any{"size_sum": float64(86932), "doc_count": int64(259)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "404", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(318), "response_time_min": float64(126), "doc_count": int64(146)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "304", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(71), "doc_count": int64(113)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(490), "response_time_min": float64(1514), "doc_count": int64(3)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "404", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(318), "response_time_min": float64(237), "doc_count": int64(113)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "304", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(134), "doc_count": int64(106)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2", "method_keyword": "GET"},
+			map[string]any{"size_min": float64(490), "response_time_min": float64(2), "doc_count": int64(13)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1", "method_keyword": "HEAD"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(8479), "doc_count": int64(1)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement4",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2", "method_keyword": "HEAD"},
+			map[string]any{"size_min": float64(0), "response_time_min": float64(1059), "doc_count": int64(5)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement5",
+			map[string]string{"URI_keyword": "/downloads/product_2"},
+			map[string]any{"doc_count": int64(237)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement6",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_1"},
+			map[string]any{"doc_count": int64(4)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement6",
+			map[string]string{"response_keyword": "200", "URI_keyword": "/downloads/product_2"},
+			map[string]any{"doc_count": int64(18)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement7",
+			map[string]string{},
+			map[string]any{"doc_count": int64(22)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement8",
+			map[string]string{},
+			map[string]any{"size_max": float64(3318)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+		metric.New(
+			"measurement12",
+			map[string]string{},
+			map[string]any{"size_avg": float64(0)},
+			time.Date(2018, 6, 14, 5, 51, 53, 266176036, time.UTC),
+		),
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Setup the container
+			container := &testutil.Container{
+				Image:        tt.image,
+				ExposedPorts: []string{servicePort},
+				Env:          tt.env,
+				WaitingFor:   wait.ForHTTP("/").WithPort(servicePort).WithStartupTimeout(120 * time.Second),
+			}
+			require.NoError(t, container.Start(), "failed to start container")
+			defer container.Terminate()
+
+			addr := "http://" + container.Address + ":" + container.Ports[servicePort]
+
+			// Fill the database
+			require.NoError(t, sendData(t.Context(), addr))
+
+			// Setup the plugin
+			plugin := &ElasticsearchQuery{
+				URLs: []string{addr},
+				Aggregations: []aggregation{
+					{
+						Index:           testindex,
+						MeasurementName: "measurement1",
+						MetricFields:    []string{"size"},
+						FilterQuery:     "product_1",
+						MetricFunction:  "avg",
+						DateField:       "@timestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+						Tags:            []string{"URI.keyword"},
+					},
+					{
+						Index:           testindex,
+						MeasurementName: "measurement2",
+						MetricFields:    []string{"size"},
+						FilterQuery:     "downloads",
+						MetricFunction:  "max",
+						DateField:       "@timestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+						Tags:            []string{"URI.keyword"},
+					},
+					{
+						Index:           testindex,
+						MeasurementName: "measurement3",
+						MetricFields:    []string{"size"},
+						FilterQuery:     "downloads",
+						MetricFunction:  "sum",
+						DateField:       "@timestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+						Tags:            []string{"response.keyword"},
+					},
+					{
+						Index:             testindex,
+						MeasurementName:   "measurement4",
+						MetricFields:      []string{"size", "response_time"},
+						FilterQuery:       "downloads",
+						MetricFunction:    "min",
+						DateField:         "@timestamp",
+						QueryPeriod:       config.Duration(time.Second * 600),
+						IncludeMissingTag: true,
+						MissingTagValue:   "missing",
+						Tags:              []string{"response.keyword", "URI.keyword", "method.keyword"},
+					},
+					{
+						Index:           testindex,
+						MeasurementName: "measurement5",
+						FilterQuery:     "product_2",
+						DateField:       "@timestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+						Tags:            []string{"URI.keyword"},
+					},
+					{
+						Index:           testindex,
+						MeasurementName: "measurement6",
+						FilterQuery:     "response: 200",
+						DateField:       "@timestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+						Tags:            []string{"URI.keyword", "response.keyword"},
+					},
+					{
+						Index:           testindex,
+						MeasurementName: "measurement7",
+						FilterQuery:     "response: 200",
+						DateField:       "@timestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+					},
+					{
+						Index:           testindex,
+						MeasurementName: "measurement8",
+						MetricFields:    []string{"size"},
+						FilterQuery:     "downloads",
+						MetricFunction:  "max",
+						DateField:       "@timestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+					},
+					{
+						Index:           testindex,
+						MeasurementName: "measurement12",
+						MetricFields:    []string{"size"},
+						MetricFunction:  "avg",
+						DateField:       "@notatimestamp",
+						QueryPeriod:     config.Duration(time.Second * 600),
+					},
+					{
+						Index:             testindex,
+						MeasurementName:   "measurement13",
+						MetricFields:      []string{"size"},
+						MetricFunction:    "avg",
+						DateField:         "@timestamp",
+						QueryPeriod:       config.Duration(time.Second * 600),
+						IncludeMissingTag: false,
+						Tags:              []string{"nothere"},
+					},
+				},
+				Timeout:               config.Duration(30 * time.Second),
+				ResponseHeaderTimeout: config.Duration(30 * time.Second),
+				Log:                   testutil.Logger{},
+			}
+			require.NoError(t, plugin.Init())
+
+			var acc testutil.Accumulator
+			require.NoError(t, plugin.Start(&acc))
+			defer plugin.Stop()
+
+			// Check the ES field mapping
+			for i, agg := range plugin.Aggregations {
+				actual := agg.mapMetricFields
+				expected := expectedFields[i]
+				require.Equalf(t, expected, actual, "mismatch in aggregation %d", i)
+			}
+
+			// Collect metrics and check
+			require.NoError(t, acc.GatherError(plugin.Gather))
+			require.Empty(t, acc.Errors)
+
+			// Check the metrics
+			testutil.RequireMetricsEqual(t, expectedMetrics, acc.GetTelegrafMetrics(), testutil.SortMetrics(), testutil.IgnoreTime())
+		})
+	}
 }
 
 func TestGatherFailStartIntegration(t *testing.T) {
@@ -393,15 +1364,11 @@ func TestGatherFailStartIntegration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Setup plugin
 			plugin := &ElasticsearchQuery{
-				URLs:         []string{addr},
-				Aggregations: []aggregation{tt.agg},
-				HTTPClientConfig: common_http.HTTPClientConfig{
-					Timeout: config.Duration(30 * time.Second),
-					TransportConfig: common_http.TransportConfig{
-						ResponseHeaderTimeout: config.Duration(30 * time.Second),
-					},
-				},
-				Log: testutil.Logger{},
+				URLs:                  []string{addr},
+				Aggregations:          []aggregation{tt.agg},
+				Timeout:               config.Duration(30 * time.Second),
+				ResponseHeaderTimeout: config.Duration(30 * time.Second),
+				Log:                   testutil.Logger{},
 			}
 			require.NoError(t, plugin.Init())
 
@@ -450,7 +1417,7 @@ func TestGatherFailGatherIntegration(t *testing.T) {
 				DateField:       "@timestamp",
 				QueryPeriod:     config.Duration(time.Second * 600),
 			},
-			expected: "Error 404 (Not Found): no such index",
+			expected: "404 (Not Found): no such index",
 		},
 		{
 			name: "invalid time format",
@@ -461,7 +1428,7 @@ func TestGatherFailGatherIntegration(t *testing.T) {
 				DateFieldFormat: "yyyy",
 				QueryPeriod:     config.Duration(time.Second * 600),
 			},
-			expected: "Error 400 (Bad Request): all shards failed",
+			expected: "400 (Bad Request): all shards failed",
 		},
 	}
 
@@ -469,15 +1436,11 @@ func TestGatherFailGatherIntegration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Setup plugin
 			plugin := &ElasticsearchQuery{
-				URLs:         []string{addr},
-				Aggregations: []aggregation{tt.agg},
-				HTTPClientConfig: common_http.HTTPClientConfig{
-					Timeout: config.Duration(30 * time.Second),
-					TransportConfig: common_http.TransportConfig{
-						ResponseHeaderTimeout: config.Duration(30 * time.Second),
-					},
-				},
-				Log: testutil.Logger{},
+				URLs:                  []string{addr},
+				Aggregations:          []aggregation{tt.agg},
+				Timeout:               config.Duration(30 * time.Second),
+				ResponseHeaderTimeout: config.Duration(30 * time.Second),
+				Log:                   testutil.Logger{},
 			}
 			require.NoError(t, plugin.Init())
 
@@ -491,10 +1454,31 @@ func TestGatherFailGatherIntegration(t *testing.T) {
 	}
 }
 
+func TestInvalidServerVersion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"version":{"number":"invalid"}}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+
+	plugin := &ElasticsearchQuery{
+		URLs: []string{server.URL},
+		Log:  testutil.Logger{},
+	}
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	err := plugin.Start(&acc)
+	require.ErrorContains(t, err, `parsing server version "invalid" failed`)
+	require.Nil(t, plugin.client)
+}
+
 func TestStartupFailureReleasesClient(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if _, err := w.Write([]byte(`{"version": {"number": "8.1.2"}}`)); err != nil {
+		if _, err := w.Write([]byte(`{"version": {"number": "10.1.2"}}`)); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -510,9 +1494,8 @@ func TestStartupFailureReleasesClient(t *testing.T) {
 	var acc testutil.Accumulator
 	require.ErrorContains(t, plugin.Start(&acc), "not supported")
 
-	// The failed start must release the client to not leak the
-	// health-check goroutine
-	require.Nil(t, plugin.client.(*clientV5).client)
+	// The failed start must not retain a client.
+	require.Nil(t, plugin.client)
 }
 
 func sendData(ctx context.Context, url string) error {

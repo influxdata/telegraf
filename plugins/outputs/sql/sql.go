@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"fmt"
 	"iter"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -19,10 +20,11 @@ import (
 	_ "github.com/microsoft/go-mssqldb"                     // mssql (sql server)
 	_ "github.com/microsoft/go-mssqldb/integratedauth/krb5" // integrated auth for mssql
 	_ "github.com/sijms/go-ora/v2"                          // oracle
-	_ "github.com/snowflakedb/gosnowflake"                  // snowflake
+	_ "github.com/snowflakedb/gosnowflake/v2"               // snowflake
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/plugins/outputs"
 )
 
@@ -182,7 +184,7 @@ func sanitizeQuoted(in string) string {
 	}, in)
 }
 
-func (p *SQL) deriveDatatype(value interface{}) string {
+func (p *SQL) deriveDatatype(value any) string {
 	var datatype string
 
 	switch value.(type) {
@@ -372,12 +374,12 @@ func (p *SQL) updateTableCache(tablename string) error {
 	return nil
 }
 
-func (p *SQL) processMetric(metric telegraf.Metric) (string, []string, []interface{}) {
+func (p *SQL) processMetric(metric telegraf.Metric) (string, []string, []any) {
 	// Preallocate the columns and values. Note we always allocate for the
 	// timestamp column even if we don't need it but that's not an issue.
 	entries := len(metric.TagList()) + len(metric.FieldList()) + 1
 	columns := make([]string, 0, entries)
-	values := make([]interface{}, 0, entries)
+	values := make([]any, 0, entries)
 	if p.TimestampColumn != "" {
 		columns = append(columns, p.TimestampColumn)
 		values = append(values, metric.Time())
@@ -399,7 +401,7 @@ func (p *SQL) processMetric(metric telegraf.Metric) (string, []string, []interfa
 	return strings.Join(append([]string{metric.Name()}, columns...), "\n"), columns, values
 }
 
-func (p *SQL) sendIndividual(sql string, values []interface{}) error {
+func (p *SQL) sendIndividual(sql string, values []any) error {
 	switch p.Driver {
 	case "clickhouse":
 		// ClickHouse needs to batch inserts with prepared statements
@@ -409,12 +411,18 @@ func (p *SQL) sendIndividual(sql string, values []interface{}) error {
 		}
 		stmt, err := tx.Prepare(sql)
 		if err != nil {
+			if errRollback := tx.Rollback(); errRollback != nil {
+				return fmt.Errorf("prepare failed: %w, unable to rollback: %w", err, errRollback)
+			}
 			return fmt.Errorf("prepare failed: %w", err)
 		}
 		defer stmt.Close()
 
 		_, err = stmt.Exec(values...)
 		if err != nil {
+			if errRollback := tx.Rollback(); errRollback != nil {
+				return fmt.Errorf("execution failed: %w, unable to rollback: %w", err, errRollback)
+			}
 			return fmt.Errorf("execution failed: %w", err)
 		}
 		err = tx.Commit()
@@ -431,7 +439,7 @@ func (p *SQL) sendIndividual(sql string, values []interface{}) error {
 	return nil
 }
 
-func (p *SQL) sendBatch(sql string, values [][]interface{}) error {
+func (p *SQL) sendBatch(sql string, values [][]any) error {
 	tx, err := p.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin failed: %w", err)
@@ -439,6 +447,9 @@ func (p *SQL) sendBatch(sql string, values [][]interface{}) error {
 
 	batch, err := tx.Prepare(sql)
 	if err != nil {
+		if errRollback := tx.Rollback(); errRollback != nil {
+			return fmt.Errorf("prepare failed: %w, unable to rollback: %w", err, errRollback)
+		}
 		return fmt.Errorf("prepare failed: %w", err)
 	}
 	defer batch.Close()
@@ -460,14 +471,18 @@ func (p *SQL) sendBatch(sql string, values [][]interface{}) error {
 }
 
 func (p *SQL) Write(metrics []telegraf.Metric) error {
-	batchedQueries := make(map[string][][]interface{})
+	// Metrics are committed as we go, so report the ones already written
+	// on failure to avoid resending them in the next write cycle
+	accepted := make([]int, 0, len(metrics))
+	batchedQueries := make(map[string][][]any)
+	batchedMetrics := make(map[string][]int)
 
-	for _, metric := range metrics {
+	for idx, metric := range metrics {
 		tablename := metric.Name()
 		// create table if needed
 		if _, found := p.tables[tablename]; !found && !p.tableExists(tablename) {
 			if err := p.createTable(metric); err != nil {
-				return err
+				return &internal.PartialWriteError{Err: err, MetricsAccept: accepted}
 			}
 		}
 		cacheKey, columns, values := p.processMetric(metric)
@@ -480,25 +495,30 @@ func (p *SQL) Write(metrics []telegraf.Metric) error {
 		if p.TableUpdateTemplate != "" {
 			for i := range len(columns) {
 				if err := p.createColumn(tablename, columns[i], p.deriveDatatype(values[i])); err != nil {
-					return err
+					return &internal.PartialWriteError{Err: err, MetricsAccept: accepted}
 				}
 			}
 		}
-		// Using BatchTx is opt-in
 		if p.BatchTx {
 			batchedQueries[sql] = append(batchedQueries[sql], values)
+			batchedMetrics[sql] = append(batchedMetrics[sql], idx)
 		} else {
 			if err := p.sendIndividual(sql, values); err != nil {
-				return err
+				return &internal.PartialWriteError{Err: err, MetricsAccept: accepted}
 			}
+			accepted = append(accepted, idx)
 		}
 	}
 
 	if p.BatchTx {
-		for query, queryParams := range batchedQueries {
-			if err := p.sendBatch(query, queryParams); err != nil {
-				return fmt.Errorf("failed to send a batched tx: %w", err)
+		for _, query := range slices.Sorted(maps.Keys(batchedQueries)) {
+			if err := p.sendBatch(query, batchedQueries[query]); err != nil {
+				return &internal.PartialWriteError{
+					Err:           fmt.Errorf("failed to send a batched tx: %w", err),
+					MetricsAccept: accepted,
+				}
 			}
+			accepted = append(accepted, batchedMetrics[query]...)
 		}
 	}
 
@@ -576,6 +596,8 @@ func init() {
 			// except max idle connections which is 2. See
 			// https://pkg.go.dev/database/sql#DB.SetMaxIdleConns
 			ConnectionMaxIdle: 2,
+
+			BatchTx: true,
 		}
 	})
 }

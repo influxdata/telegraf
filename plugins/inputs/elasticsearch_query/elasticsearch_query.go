@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
-
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	common_http "github.com/influxdata/telegraf/plugins/common/http"
@@ -19,13 +17,9 @@ import (
 )
 
 type client interface {
-	version() (string, error)
-	isRunning() bool
 	close()
-	buildQueries(aggregation *aggregation) error
-	getFieldMapping(context.Context, string, string) (map[string]interface{}, error)
-	query(context.Context, *aggregation) (interface{}, int64, error)
-	aggregate(telegraf.Accumulator, string, map[string]string, interface{}) error
+	getFieldMapping(context.Context, string, string) (map[string]any, error)
+	query(context.Context, *aggregation) (any, int64, error)
 }
 
 //go:embed sample.conf
@@ -59,7 +53,7 @@ type aggregation struct {
 
 	mapMetricFields map[string]string
 	measurements    map[string]map[string]string
-	queries         interface{} // client specific data to execute the query
+	queries         any // prepared once and reused across collections
 }
 
 func (*ElasticsearchQuery) SampleConfig() string {
@@ -89,28 +83,51 @@ func (e *ElasticsearchQuery) Init() error {
 }
 
 func (e *ElasticsearchQuery) Start(telegraf.Accumulator) error {
-	// Create a new ElasticSearch client
-	client, err := e.newClientV5()
+	// Make sure the HTTP client exists
+	httpClient, err := e.HTTPClientConfig.CreateClient(context.Background(), e.Log)
+	if err != nil {
+		return fmt.Errorf("creating HTTP client failed: %w", err)
+	}
+
+	cfg := clientConfig{
+		urls:              e.URLs,
+		username:          e.Username,
+		password:          e.Password,
+		enableSniffer:     e.EnableSniffer,
+		discoveryInterval: time.Duration(e.HealthCheckInterval),
+		httpClient:        httpClient,
+		log:               e.Log,
+	}
+
+	version, major, err := cfg.probeVersion(context.Background())
+	if err != nil {
+		httpClient.CloseIdleConnections()
+		return err
+	}
+
+	var c client
+	switch major {
+	case 5:
+		if cfg.enableSniffer {
+			e.Log.Warn("'enable_sniffer' is not supported for ElasticSearch 5.x and will be ignored")
+		}
+		c, err = newClientV5(cfg)
+	case 6:
+		c, err = newClientV6(cfg)
+	case 7:
+		c, err = newClientV7(cfg)
+	case 8:
+		c, err = newClientV8(cfg)
+	case 9:
+		c, err = newClientV9(cfg)
+	default:
+		httpClient.CloseIdleConnections()
+		return fmt.Errorf("server version %q not supported (currently supported versions are 5.x, 6.x, 7.x, 8.x and 9.x)", version)
+	}
 	if err != nil {
 		return err
 	}
-	e.client = client
-
-	// Get the ElasticSearch version on first node and check if it's supported
-	version, err := e.client.version()
-	if err != nil {
-		e.Stop()
-		return fmt.Errorf("getting server version failed: %w", err)
-	}
-	ver, err := semver.NewVersion(version)
-	if err != nil {
-		e.Stop()
-		return fmt.Errorf("parsing server version %q failed: %w", version, err)
-	}
-	if ver.Major() < 5 || ver.Major() > 6 {
-		e.Stop()
-		return fmt.Errorf("server version %q not supported (currently supported versions are 5.x and 6.x)", version)
-	}
+	e.client = c
 
 	// Setup the aggregations, this needs to be done in Start as it will require
 	// API calls to the ElasticSearch endpoint and can thus not happen in Init
@@ -136,14 +153,6 @@ func (e *ElasticsearchQuery) Stop() {
 
 // Gather writes the results of the queries from Elasticsearch to the Accumulator.
 func (e *ElasticsearchQuery) Gather(acc telegraf.Accumulator) error {
-	// Make sure we are connected
-	if !e.client.isRunning() {
-		e.Stop()
-		if err := e.Start(acc); err != nil {
-			return err
-		}
-	}
-
 	var wg sync.WaitGroup
 	for i := range e.Aggregations {
 		wg.Add(1)
@@ -181,7 +190,7 @@ func (e *ElasticsearchQuery) initAggregation(ctx context.Context, agg *aggregati
 		}
 	}
 
-	if err := e.client.buildQueries(agg); err != nil {
+	if err := agg.buildQueries(); err != nil {
 		return fmt.Errorf("building aggregation query failed: %w", err)
 	}
 
@@ -199,7 +208,7 @@ func (e *ElasticsearchQuery) gatherAggregation(acc telegraf.Accumulator, aggrega
 
 	// Handle simple non-aggregated results
 	if result == nil {
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"doc_count": hits,
 		}
 		tags := make(map[string]string)
@@ -209,7 +218,7 @@ func (e *ElasticsearchQuery) gatherAggregation(acc telegraf.Accumulator, aggrega
 
 	// Aggregate results that support aggregation
 	for measurement, aggNameFunction := range aggregation.measurements {
-		if err := e.client.aggregate(acc, measurement, aggNameFunction, result); err != nil {
+		if err := aggregate(acc, measurement, aggNameFunction, result); err != nil {
 			return fmt.Errorf("recursing response failed: %w", err)
 		}
 	}
@@ -217,10 +226,10 @@ func (e *ElasticsearchQuery) gatherAggregation(acc telegraf.Accumulator, aggrega
 	return nil
 }
 
-func getMetricField(response map[string]interface{}) (map[string]string, error) {
+func getMetricField(response map[string]any) (map[string]string, error) {
 	mapMetricFields := make(map[string]string, len(response))
 	for _, index := range response {
-		idx, ok := index.(map[string]interface{})
+		idx, ok := index.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("unexpected type %T for index", index)
 		}
@@ -229,19 +238,29 @@ func getMetricField(response map[string]interface{}) (map[string]string, error) 
 			return nil, errors.New("no mapping found in index")
 		}
 
-		types, ok := mappings.(map[string]interface{})
+		types, ok := mappings.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("unexpected type %T for mappings", mappings)
 		}
 
 		for _, t := range types {
-			fields, ok := t.(map[string]interface{})
+			fields, ok := t.(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("unexpected type %T for types", t)
 			}
 
+			// Elasticsearch 7+ field-mapping responses omit the mapping type level.
+			// Each mapping entry is therefore a field descriptor with a string "full_name"
+			// in Elasticsearch 7+, while typed mappings contain field maps at this level.
+			// See https://www.elastic.co/guide/en/elasticsearch/reference/7.17/indices-get-field-mapping.html
+			_, typeless := fields["full_name"].(string)
+			if typeless {
+				// Process every field descriptor in the mappings map.
+				fields = types
+			}
+
 			for _, f := range fields {
-				field, ok := f.(map[string]interface{})
+				field, ok := f.(map[string]any)
 				if !ok {
 					return nil, fmt.Errorf("unexpected type %T for field", f)
 				}
@@ -251,13 +270,13 @@ func getMetricField(response map[string]interface{}) (map[string]string, error) 
 					return nil, fmt.Errorf("unexpected type %T for full_name field", field["full_name"])
 				}
 
-				mapping, ok := field["mapping"].(map[string]interface{})
+				mapping, ok := field["mapping"].(map[string]any)
 				if !ok {
 					return nil, fmt.Errorf("unexpected type %T for mapping field", field["mapping"])
 				}
 
 				for _, fm := range mapping {
-					fieldType, ok := fm.(map[string]interface{})
+					fieldType, ok := fm.(map[string]any)
 					if !ok {
 						return nil, fmt.Errorf("unexpected type %T for field", fm)
 					}
@@ -269,6 +288,11 @@ func getMetricField(response map[string]interface{}) (map[string]string, error) 
 					mapMetricFields[fullname] = ftype
 				}
 			}
+
+			if typeless {
+				// Avoid processing the entire mappings map again for each remaining entry.
+				break
+			}
 		}
 	}
 
@@ -278,13 +302,9 @@ func getMetricField(response map[string]interface{}) (map[string]string, error) 
 func init() {
 	inputs.Add("elasticsearch_query", func() telegraf.Input {
 		return &ElasticsearchQuery{
-			HealthCheckInterval: config.Duration(time.Second * 10),
-			HTTPClientConfig: common_http.HTTPClientConfig{
-				Timeout: config.Duration(5 * time.Second),
-				TransportConfig: common_http.TransportConfig{
-					ResponseHeaderTimeout: config.Duration(5 * time.Second),
-				},
-			},
+			HealthCheckInterval:   config.Duration(15 * time.Minute),
+			Timeout:               config.Duration(5 * time.Second),
+			ResponseHeaderTimeout: config.Duration(5 * time.Second),
 		}
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/jeremywohl/flatten/v2"
@@ -102,7 +103,11 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
 	message = buf[:]
 
 	if p.registryObj != nil {
-		// The input must be Confluent Wire Protocol
+		// The input must be Confluent Wire Protocol: a zero byte followed by a
+		// four-byte schema ID.
+		if len(buf) < 5 {
+			return nil, errors.New("buffer too short for Confluent Wire Protocol")
+		}
 		if buf[0] != 0 {
 			return nil, errors.New("first byte is not 0: not Confluent Wire Protocol")
 		}
@@ -115,14 +120,21 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
 		codec = schemastruct.Codec
 		message = buf[5:]
 	} else {
-		// Check for single-object encoding
-		magicBytes := int(binary.BigEndian.Uint16(buf[:2]))
-		expectedMagic := int(binary.BigEndian.Uint16([]byte("c301")))
-		if magicBytes == expectedMagic {
-			message = buf[10:]
-			// We could in theory validate the fingerprint against
-			// the schema.  Maybe later.
-			// We would get the fingerprint as int(binary.LittleEndian.Uint64(buf[2:10]))
+		// Check for single-object encoding, whose two-byte marker is followed by
+		// an eight-byte schema fingerprint. A buffer too short to carry the marker
+		// cannot be single-object encoded, so fall through to bare Avro binary.
+		if len(buf) >= 2 {
+			magicBytes := int(binary.BigEndian.Uint16(buf[:2]))
+			expectedMagic := 0xc301
+			if magicBytes == expectedMagic {
+				if len(buf) < 10 {
+					return nil, errors.New("buffer too short for Avro single-object encoding")
+				}
+				message = buf[10:]
+				// We could in theory validate the fingerprint against
+				// the schema.  Maybe later.
+				// We would get the fingerprint as int(binary.LittleEndian.Uint64(buf[2:10]))
+			}
 		} // Otherwise we assume bare Avro binary
 		schema = p.Schema
 		codec, err = goavro.NewCodec(schema)
@@ -131,7 +143,7 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
 		}
 	}
 
-	var native interface{}
+	var native any
 	switch p.Format {
 	case "binary":
 		native, _, err = codec.NativeFromBinary(message)
@@ -146,16 +158,16 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
 
 	// Handle single records and arrays at root level
 	switch v := native.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		m, err := p.createMetric(v, schema)
 		if err != nil {
 			return nil, err
 		}
 		return []telegraf.Metric{m}, nil
-	case []interface{}:
+	case []any:
 		metrics := make([]telegraf.Metric, 0, len(v))
 		for idx, item := range v {
-			record, ok := item.(map[string]interface{})
+			record, ok := item.(map[string]any)
 			if !ok {
 				p.Log.Warnf("Skipping non-record array element at index %d (type %T)", idx, item)
 				continue
@@ -191,10 +203,10 @@ func (p *Parser) SetDefaultTags(tags map[string]string) {
 	p.DefaultTags = tags
 }
 
-func (p *Parser) flattenField(fldName string, fldVal map[string]interface{}) map[string]interface{} {
+func (p *Parser) flattenField(fldName string, fldVal map[string]any) map[string]any {
 	// Helper function for the "nullable" and "any" p.UnionModes
 	// fldVal is a one-item map of string-to-something
-	ret := make(map[string]interface{})
+	ret := make(map[string]any)
 	if p.UnionMode == "nullable" {
 		_, ok := fldVal["null"]
 		if ok {
@@ -210,16 +222,16 @@ func (p *Parser) flattenField(fldName string, fldVal map[string]interface{}) map
 	return ret
 }
 
-func (p *Parser) flattenItem(fld string, fldVal interface{}) (map[string]interface{}, error) {
+func (p *Parser) flattenItem(fld string, fldVal any) (map[string]any, error) {
 	sep := flatten.SeparatorStyle{
 		Before: "",
 		Middle: p.FieldSeparator,
 		After:  "",
 	}
-	candidate := make(map[string]interface{})
+	candidate := make(map[string]any)
 	candidate[fld] = fldVal
 
-	var flat map[string]interface{}
+	var flat map[string]any
 	var err error
 	// Exactly how we flatten is decided by p.UnionMode
 	if p.UnionMode == "flatten" {
@@ -229,7 +241,7 @@ func (p *Parser) flattenItem(fld string, fldVal interface{}) (map[string]interfa
 		}
 	} else {
 		// "nullable" or "any"
-		typedVal, ok := candidate[fld].(map[string]interface{})
+		typedVal, ok := candidate[fld].(map[string]any)
 		if !ok {
 			// the "key" is not a string, so ...
 			// most likely an array?  Do the default thing
@@ -245,16 +257,14 @@ func (p *Parser) flattenItem(fld string, fldVal interface{}) (map[string]interfa
 	return flat, nil
 }
 
-func (p *Parser) createMetric(data map[string]interface{}, schema string) (telegraf.Metric, error) {
+func (p *Parser) createMetric(data map[string]any, schema string) (telegraf.Metric, error) {
 	// Tags differ from fields, in that tags are inherently strings.
 	// fields can be of any type.
-	fields := make(map[string]interface{})
-	tags := make(map[string]string)
+	fields := make(map[string]any)
+	tags := make(map[string]string, len(p.DefaultTags)+len(p.Tags))
 
 	// Set default tag values
-	for k, v := range p.DefaultTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, p.DefaultTags)
 	// Avro doesn't have a Tag/Field distinction, so we have to tell
 	// Telegraf which items are our tags.
 	for _, tag := range p.Tags {
@@ -291,11 +301,9 @@ func (p *Parser) createMetric(data map[string]interface{}, schema string) (teleg
 		if err != nil {
 			return nil, fmt.Errorf("flatten field %q failed: %w", fld, err)
 		}
-		for k, v := range flat {
-			fields[k] = v
-		}
+		maps.Copy(fields, flat)
 	}
-	var schemaObj map[string]interface{}
+	var schemaObj map[string]any
 	if err := json.Unmarshal([]byte(schema), &schemaObj); err != nil {
 		return nil, fmt.Errorf("unmarshalling schema failed: %w", err)
 	}
@@ -325,15 +333,24 @@ func (p *Parser) createMetric(data map[string]interface{}, schema string) (teleg
 	}
 	separator := "."
 	if name == "" {
+		// If the root of the schema is an array and it doesn't have a non-standard
+		// name attribute, take the name from the record describing its elements.
+		nameObj := schemaObj
+		if _, hasName := schemaObj["name"]; !hasName && schemaObj["type"] == "array" {
+			if items, ok := schemaObj["items"].(map[string]any); ok {
+				nameObj = items
+			}
+		}
+
 		// Try using the namespace defined in the schema. In case there
 		// is none, just use the schema's name definition.
-		nsStr, ok := schemaObj["namespace"].(string)
+		nsStr, ok := nameObj["namespace"].(string)
 		// namespace is optional
 		if !ok {
 			separator = ""
 		}
 
-		nStr, ok := schemaObj["name"].(string)
+		nStr, ok := nameObj["name"].(string)
 		if !ok {
 			return nil, fmt.Errorf("could not determine name from schema %s", schema)
 		}

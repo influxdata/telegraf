@@ -2,15 +2,16 @@
 
 set -eux
 
-GO_VERSION="1.26.4"
+GO_VERSION="1.27.4"
 GO_ARCH="linux-amd64"
 # from https://go.dev/dl
-GO_VERSION_SHA="1153d3d50e0ac764b447adfe05c2bcf08e889d42a02e0fe0259bd47f6733ad7f"
+GO_VERSION_SHA="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
 
 # Download Go and verify Go tarball
 setup_go () {
     echo "installing go"
-    curl -L https://go.dev/dl/go${GO_VERSION}.${GO_ARCH}.tar.gz --output go${GO_VERSION}.${GO_ARCH}.tar.gz
+    curl -L --fail --retry 3 --retry-delay 2 --retry-all-errors \
+        https://go.dev/dl/go${GO_VERSION}.${GO_ARCH}.tar.gz --output go${GO_VERSION}.${GO_ARCH}.tar.gz
     if ! echo "${GO_VERSION_SHA}  go${GO_VERSION}.${GO_ARCH}.tar.gz" | shasum --algorithm 256 --check -; then
         echo "Checksum failed" >&2
         exit 1

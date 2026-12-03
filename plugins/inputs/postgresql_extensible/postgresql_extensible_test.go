@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -38,13 +39,11 @@ func queryRunner(t *testing.T, q []query) *testutil.Accumulator {
 	)
 
 	p := &Postgresql{
-		Log: testutil.Logger{},
-		Config: postgresql.Config{
-			Address:     config.NewSecret([]byte(addr)),
-			IsPgBouncer: false,
-		},
-		Databases: []string{"postgres"},
-		Query:     q,
+		Log:         testutil.Logger{},
+		Address:     config.NewSecret([]byte(addr)),
+		IsPgBouncer: false,
+		Databases:   []string{"postgres"},
+		Query:       q,
 	}
 	require.NoError(t, p.Init())
 
@@ -222,34 +221,18 @@ func TestPostgresqlFieldOutputIntegration(t *testing.T) {
 	}
 }
 
-func TestPostgresqlSqlScript(t *testing.T) {
+func TestPostgresqlSqlScriptIntegration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
 	q := []query{{
 		Script:     "testdata/test.sql",
 		MinVersion: 901,
 		Withdbname: false,
 		Tagvalue:   "",
 	}}
-
-	addr := fmt.Sprintf(
-		"host=%s user=postgres sslmode=disable",
-		testutil.GetLocalHost(),
-	)
-
-	p := &Postgresql{
-		Log: testutil.Logger{},
-		Config: postgresql.Config{
-			Address:     config.NewSecret([]byte(addr)),
-			IsPgBouncer: false,
-		},
-		Databases: []string{"postgres"},
-		Query:     q,
-	}
-	require.NoError(t, p.Init())
-
-	var acc testutil.Accumulator
-	require.NoError(t, p.Start(&acc))
-	defer p.Stop()
-	require.NoError(t, acc.GatherError(p.Gather))
+	queryRunner(t, q)
 }
 
 func TestPostgresqlIgnoresUnwantedColumnsIntegration(t *testing.T) {
@@ -257,23 +240,7 @@ func TestPostgresqlIgnoresUnwantedColumnsIntegration(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	addr := fmt.Sprintf(
-		"host=%s user=postgres sslmode=disable",
-		testutil.GetLocalHost(),
-	)
-
-	p := &Postgresql{
-		Log: testutil.Logger{},
-		Config: postgresql.Config{
-			Address: config.NewSecret([]byte(addr)),
-		},
-	}
-	require.NoError(t, p.Init())
-
-	var acc testutil.Accumulator
-	require.NoError(t, p.Start(&acc))
-	defer p.Stop()
-	require.NoError(t, acc.GatherError(p.Gather))
+	acc := queryRunner(t, nil)
 
 	require.NotEmpty(t, ignoredColumns)
 	for col := range ignoredColumns {
@@ -283,11 +250,9 @@ func TestPostgresqlIgnoresUnwantedColumnsIntegration(t *testing.T) {
 
 func TestAccRow(t *testing.T) {
 	p := Postgresql{
-		Log: testutil.Logger{},
-		Config: postgresql.Config{
-			Address:       config.NewSecret(nil),
-			OutputAddress: "server",
-		},
+		Log:           testutil.Logger{},
+		Address:       config.NewSecret(nil),
+		OutputAddress: "server",
 	}
 	require.NoError(t, p.Init())
 
@@ -301,21 +266,21 @@ func TestAccRow(t *testing.T) {
 	}{
 		{
 			fields: fakeRow{
-				fields: []interface{}{1, "gato"},
+				fields: []any{1, "gato"},
 			},
 			dbName: "postgres",
 			server: "server",
 		},
 		{
 			fields: fakeRow{
-				fields: []interface{}{nil, "gato"},
+				fields: []any{nil, "gato"},
 			},
 			dbName: "postgres",
 			server: "server",
 		},
 		{
 			fields: fakeRow{
-				fields: []interface{}{"name", "gato"},
+				fields: []any{"name", "gato"},
 			},
 			dbName: "name",
 			server: "server",
@@ -332,18 +297,76 @@ func TestAccRow(t *testing.T) {
 	}
 }
 
-type fakeRow struct {
-	fields []interface{}
+func TestGatherVersionGatedQueries(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	mock.ExpectQuery("server_version_num").WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(1700))
+	mock.ExpectQuery("SELECT 'new'").WillReturnRows(sqlmock.NewRows([]string{"which"}).AddRow("new"))
+	mock.ExpectQuery("SELECT 'any'").WillReturnRows(sqlmock.NewRows([]string{"which"}).AddRow("any"))
+
+	p := Postgresql{
+		Log:     testutil.Logger{},
+		service: &postgresql.Service{DB: db},
+		Query: []query{
+			{Sqlquery: "SELECT 'old' AS which", MaxVersion: 1400, Measurement: "test"},
+			{Sqlquery: "SELECT 'new' AS which", MinVersion: 1400, Measurement: "test"},
+			{Sqlquery: "SELECT 'any' AS which", Measurement: "test"},
+		},
+	}
+
+	var acc testutil.Accumulator
+	require.NoError(t, p.Gather(&acc))
+	require.Empty(t, acc.Errors)
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.Len(t, acc.Metrics, 2)
+	require.Equal(t, "new", acc.Metrics[0].Fields["which"])
+	require.Equal(t, "any", acc.Metrics[1].Fields["which"])
 }
 
-func (f fakeRow) Scan(dest ...interface{}) error {
+func TestGatherUnknownVersion(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	// The PgBouncer admin console cannot answer the version query
+	mock.ExpectQuery("server_version_num").WillReturnError(errors.New("version query failed"))
+	mock.ExpectQuery("SHOW LISTS").WillReturnRows(sqlmock.NewRows([]string{"list", "items"}).AddRow("databases", 1))
+
+	logger := &testutil.CaptureLogger{}
+	p := Postgresql{
+		Log:     logger,
+		service: &postgresql.Service{DB: db},
+		Query: []query{
+			{Sqlquery: "SELECT 'old' AS which", MaxVersion: 1400, Measurement: "test"},
+			{Sqlquery: "SELECT 'new' AS which", MinVersion: 1400, Measurement: "test"},
+			{Sqlquery: "SHOW LISTS", Measurement: "lists"},
+		},
+	}
+
+	var acc testutil.Accumulator
+	require.NoError(t, p.Gather(&acc))
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.Empty(t, acc.Errors)
+	require.Len(t, acc.Metrics, 1)
+	require.Equal(t, "lists", acc.Metrics[0].Measurement)
+	require.Len(t, logger.Errors(), 1)
+	require.Contains(t, logger.Errors()[0], "version query failed")
+}
+
+type fakeRow struct {
+	fields []any
+}
+
+func (f fakeRow) Scan(dest ...any) error {
 	if len(f.fields) != len(dest) {
 		return errors.New("nada matchy buddy")
 	}
 
 	for i, d := range dest {
 		switch d := d.(type) {
-		case *interface{}:
+		case *any:
 			*d = f.fields[i]
 		default:
 			return fmt.Errorf("bad type %T", d)

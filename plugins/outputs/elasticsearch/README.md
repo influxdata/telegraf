@@ -9,7 +9,7 @@ releases from v5.x up to v7.x.
 💻 all
 
 [elasticsearch]: https://www.elastic.co
-[client_lib]: http://olivere.github.io/elastic/
+[client_lib]: https://github.com/elastic/go-elasticsearch
 
 ## Elasticsearch indexes and templates
 
@@ -203,10 +203,9 @@ clients to properly work when the version needs to be checked. To enable
 compatibility mode users need to set the `override_main_response_version` to
 `true`.
 
-On existing clusters run:
+On existing clusters run `PUT /_cluster/settings` with
 
 ```json
-PUT /_cluster/settings
 {
   "persistent" : {
     "compatibility.override_main_response_version" : true
@@ -214,10 +213,11 @@ PUT /_cluster/settings
 }
 ```
 
-And on new clusters set the option to true under advanced options:
+And on new clusters execute
+`POST https://es.us-east-1.amazonaws.com/2021-01-01/opensearch/upgradeDomain`and
+set the option to `true` under advanced options
 
 ```json
-POST https://es.us-east-1.amazonaws.com/2021-01-01/opensearch/upgradeDomain
 {
   "DomainName": "domain-name",
   "TargetVersion": "OpenSearch_1.0",
@@ -255,6 +255,9 @@ to use them.
   ## Multiple urls can be specified as part of the same cluster,
   ## this means that only ONE of the urls will be written to each interval
   urls = [ "http://node1.es.example.com:9200" ] # required.
+  ## Local address to bind when connecting to the server
+  ## If empty or not set, the local address is automatically chosen.
+  # local_address = ""
   ## Elasticsearch client timeout, defaults to "5s" if not set.
   timeout = "5s"
   ## Set to true to ask Elasticsearch a list of all cluster nodes,
@@ -273,6 +276,8 @@ to use them.
   # password = "mypassword"
   ## HTTP bearer token authentication details
   # auth_bearer_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+  ## If both basic and bearer authentication are configured, both are sent with
+  ## basic authentication first.
 
   ## Index Config
   ## The target index for metrics (Elasticsearch will create if it not exists).
@@ -380,8 +385,11 @@ the `default_tag_value` will be used instead.
 ### Optional parameters
 
 * `timeout`: Elasticsearch client timeout, defaults to "5s" if not set.
-* `enable_sniffer`: Set to true to ask Elasticsearch a list of all cluster
-  nodes, thus it is not necessary to list all nodes in the urls config option.
+* `enable_sniffer`: Set to true to let the client discover cluster
+  nodes every 15 minutes. The v5 client does not support
+  discovery; the plugin logs a warning and ignores this option.
+  The v6 client selects nodes with both the `data` and `ingest` roles. The v7
+  client excludes dedicated master nodes.
 * `health_check_interval`: Set the interval to check if the nodes are available,
   in seconds. Setting to 0 will disable the health check (not recommended in
   production).

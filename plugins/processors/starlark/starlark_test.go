@@ -1,8 +1,6 @@
 package starlark
 
 import (
-	"bytes"
-	"encoding/gob"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,7 +26,7 @@ import (
 func TestInitError(t *testing.T) {
 	tests := []struct {
 		name      string
-		constants map[string]interface{}
+		constants map[string]any
 		plugin    *Starlark
 	}{
 		{
@@ -76,7 +74,7 @@ def apply(metric):
 	metric.fields["p1"] = unsupported_type
 	return metric
 `),
-			constants: map[string]interface{}{
+			constants: map[string]any{
 				"unsupported_type": time.Now(),
 			},
 		},
@@ -108,7 +106,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -122,14 +120,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -149,7 +147,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -158,7 +156,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu2",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -177,7 +175,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 1.0,
 					},
 					time.Unix(0, 0),
@@ -195,7 +193,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -204,7 +202,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -244,7 +242,7 @@ func TestMetric(t *testing.T) {
 	var tests = []struct {
 		name             string
 		source           string
-		constants        map[string]interface{}
+		constants        map[string]any
 		input            []telegraf.Metric
 		expected         []telegraf.Metric
 		expectedErrorStr string
@@ -261,7 +259,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -270,7 +268,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest": 2.0,
 					},
 					time.Unix(0, 0),
@@ -286,7 +284,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -295,14 +293,14 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
 				),
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -319,14 +317,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("howdy",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -341,7 +339,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -357,7 +355,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -366,7 +364,7 @@ def apply(metric):
 					map[string]string{
 						"measurement": "cpu",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -382,7 +380,7 @@ def apply(metric):
 				metric.New(
 					"cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -392,7 +390,7 @@ def apply(metric):
 				metric.New(
 					"cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -409,7 +407,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -426,7 +424,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -435,7 +433,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -455,7 +453,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -466,7 +464,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -486,7 +484,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -495,7 +493,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -512,7 +510,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -522,7 +520,7 @@ def apply(metric):
 						"host":   "example.org",
 						"result": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -537,7 +535,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -555,7 +553,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -565,7 +563,7 @@ def apply(metric):
 						"host":   "example.org",
 						"result": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -580,7 +578,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -589,7 +587,7 @@ def apply(metric):
 					map[string]string{
 						"result": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -605,14 +603,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -627,7 +625,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -636,7 +634,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -651,7 +649,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -669,7 +667,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -678,7 +676,7 @@ def apply(metric):
 					map[string]string{
 						"host2": "example.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -695,7 +693,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 				metric.New("cpu",
@@ -703,7 +701,7 @@ def apply(metric):
 						"host": "example.org",
 						"url":  "bar.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -713,7 +711,7 @@ def apply(metric):
 						"host":  "example.org",
 						"host2": "foo.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 				metric.New("cpu",
@@ -721,7 +719,7 @@ def apply(metric):
 						"host":  "example.org",
 						"host2": "bar.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -738,7 +736,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -747,7 +745,7 @@ def apply(metric):
 					map[string]string{
 						"result": "host=example.org",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -762,7 +760,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -778,7 +776,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -787,7 +785,7 @@ def apply(metric):
 					map[string]string{
 						"a": "b",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -804,7 +802,7 @@ def apply(metric):
 					map[string]string{
 						"a": "b",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -813,7 +811,7 @@ def apply(metric):
 					map[string]string{
 						"a": "b",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -830,7 +828,7 @@ def apply(metric):
 					map[string]string{
 						"a": "x",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -841,7 +839,7 @@ def apply(metric):
 						"b": "y",
 						"c": "z",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -858,7 +856,7 @@ def apply(metric):
 					map[string]string{
 						"a": "x",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -869,7 +867,7 @@ def apply(metric):
 						"b": "y",
 						"c": "z",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -886,7 +884,7 @@ def apply(metric):
 					map[string]string{
 						"a": "x",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -897,7 +895,7 @@ def apply(metric):
 						"b": "y",
 						"c": "z",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -914,7 +912,7 @@ def apply(metric):
 					map[string]string{
 						"a": "x",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -926,7 +924,7 @@ def apply(metric):
 						"c": "z",
 						"d": "zz",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -946,7 +944,7 @@ def apply(metric):
 						"cpu":  "cpu0",
 						"foo":  "bar",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -957,7 +955,7 @@ def apply(metric):
 						"cpu":  "cpu0",
 						"foo":  "bar",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -976,7 +974,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -986,7 +984,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"host":      "host",
 						"cpu":       "cpu",
 						"time_idle": 42,
@@ -1010,7 +1008,7 @@ def apply(metric):
 						"cpu":  "cpu0",
 						"foo":  "bar",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1021,7 +1019,7 @@ def apply(metric):
 						"cpu":  "cpu0",
 						"foo":  "bar",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1040,7 +1038,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1050,7 +1048,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"host":      "host",
 						"cpu":       "cpu",
 						"time_idle": 42,
@@ -1073,7 +1071,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1083,7 +1081,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1102,7 +1100,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1112,7 +1110,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 						"host":      "example.org",
 						"cpu":       "cpu0",
@@ -1135,7 +1133,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1145,7 +1143,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1164,7 +1162,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1174,7 +1172,7 @@ def apply(metric):
 						"host": "example.org",
 						"cpu":  "cpu0",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":   42,
 						"example.org": "example.org",
 						"cpu0":        "cpu0",
@@ -1198,14 +1196,14 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1226,7 +1224,7 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1248,7 +1246,7 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1270,7 +1268,7 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1292,7 +1290,7 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1312,14 +1310,14 @@ def apply(metric):
 					map[string]string{
 						"a": "b",
 					},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1335,7 +1333,7 @@ def apply(metric):
 				metric.New(
 					"cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -1345,7 +1343,7 @@ def apply(metric):
 				metric.New(
 					"cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -1362,7 +1360,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1380,14 +1378,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1403,14 +1401,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1426,14 +1424,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1450,14 +1448,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": "xyzzy"},
+					map[string]any{"value": "xyzzy"},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": "xyzzy"},
+					map[string]any{"value": "xyzzy"},
 					time.Unix(0, 0),
 				),
 			},
@@ -1474,14 +1472,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": 42},
+					map[string]any{"value": 42},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": 42},
+					map[string]any{"value": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1498,14 +1496,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": uint64(42)},
+					map[string]any{"value": uint64(42)},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": uint64(42)},
+					map[string]any{"value": uint64(42)},
 					time.Unix(0, 0),
 				),
 			},
@@ -1522,14 +1520,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": true},
+					map[string]any{"value": true},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": true},
+					map[string]any{"value": true},
 					time.Unix(0, 0),
 				),
 			},
@@ -1546,14 +1544,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": 42.0},
+					map[string]any{"value": 42.0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": 42.0},
+					map[string]any{"value": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1568,7 +1566,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1584,14 +1582,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 						"result":    42.0,
 					},
@@ -1609,14 +1607,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 						"result":    "example.org",
 					},
@@ -1635,14 +1633,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -1657,14 +1655,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"host": "example.org",
 					},
 					time.Unix(0, 0),
@@ -1681,14 +1679,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 					},
 					time.Unix(0, 0),
@@ -1705,14 +1703,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -1729,14 +1727,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": true,
 					},
 					time.Unix(0, 0),
@@ -1753,7 +1751,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
@@ -1771,7 +1769,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":  0,
 						"time_guest": 0,
 					},
@@ -1781,7 +1779,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_guest": 0},
+					map[string]any{"time_guest": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1796,7 +1794,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":  0,
 						"time_guest": 0,
 					},
@@ -1804,7 +1802,7 @@ def apply(metric):
 				),
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":  0,
 						"time_guest": 0,
 						"count":      0,
@@ -1815,7 +1813,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":  0,
 						"time_guest": 0,
 						"idle_count": 10,
@@ -1824,7 +1822,7 @@ def apply(metric):
 				),
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":  0,
 						"time_guest": 0,
 						"idle_count": 0,
@@ -1846,14 +1844,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_guest": 0},
+					map[string]any{"time_guest": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -1868,7 +1866,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
@@ -1884,14 +1882,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"a": "b"},
+					map[string]any{"a": "b"},
 					time.Unix(0, 0),
 				),
 			},
@@ -1906,14 +1904,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"a": "b"},
+					map[string]any{"a": "b"},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"a": "b"},
+					map[string]any{"a": "b"},
 					time.Unix(0, 0),
 				),
 			},
@@ -1928,14 +1926,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 					},
@@ -1953,14 +1951,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 					},
@@ -1978,14 +1976,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 					},
@@ -2003,14 +2001,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 						"e": "f",
@@ -2030,7 +2028,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2041,7 +2039,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2061,7 +2059,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2072,7 +2070,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2092,7 +2090,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2107,7 +2105,7 @@ def apply(metric):
 						"time_idle":   "time_idle",
 						"time_system": "time_system",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2127,7 +2125,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2138,7 +2136,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.0,
 						"time_idle":   2.0,
 						"time_system": 3.0,
@@ -2158,7 +2156,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.1,
 						"time_idle":   2.1,
 						"time_system": 3.1,
@@ -2173,7 +2171,7 @@ def apply(metric):
 						"time_idle":   "2.1",
 						"time_system": "3.1",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"time_guest":  1.1,
 						"time_idle":   2.1,
 						"time_system": 3.1,
@@ -2193,7 +2191,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 						"e": "f",
@@ -2204,7 +2202,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 						"e": "f",
@@ -2224,7 +2222,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 						"e": "f",
@@ -2239,7 +2237,7 @@ def apply(metric):
 						"d": "d",
 						"f": "f",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 						"e": "f",
@@ -2259,7 +2257,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":   0,
 						"time_guest":  0,
 						"time_system": 0,
@@ -2271,7 +2269,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"notempty": 0,
 					},
 					time.Unix(0, 0),
@@ -2289,7 +2287,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -2306,7 +2304,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -2323,7 +2321,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -2340,7 +2338,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
@@ -2359,14 +2357,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 0},
+					map[string]any{"time_idle": 0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"notempty": 0,
 					},
 					time.Unix(0, 0),
@@ -2383,7 +2381,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 					},
 					time.Unix(0, 0).UTC(),
@@ -2392,7 +2390,7 @@ def apply(metric):
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 					},
 					time.Unix(0, 42).UTC(),
@@ -2409,7 +2407,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 					},
 					time.Unix(0, 0).UTC(),
@@ -2428,7 +2426,7 @@ def apply(metric):
 				metric.New(
 					"cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 					},
 					time.Unix(42, 11).UTC(),
@@ -2438,7 +2436,7 @@ def apply(metric):
 				metric.New(
 					"cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42,
 					},
 					time.Unix(42, 0).UTC(),
@@ -2468,14 +2466,14 @@ def process(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"value": "non-json-content", "msg": "value3"},
+					map[string]any{"value": "non-json-content", "msg": "value3"},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{"tags1": "value2"},
-					map[string]interface{}{
+					map[string]any{
 						"value":  "default",
 						"field1": "value1",
 						"msg":    "value3",
@@ -2499,13 +2497,13 @@ def apply(metric):
     metric.fields["p8"] = supported_entries["3"]
     return metric
            `,
-			constants: map[string]interface{}{
+			constants: map[string]any{
 				"max_size":         10,
 				"threshold":        0.75,
 				"default_name":     "Julia",
 				"debug_mode":       true,
-				"supported_values": []interface{}{2, "3"},
-				"supported_entries": map[interface{}]interface{}{
+				"supported_values": []any{2, "3"},
+				"supported_entries": map[any]any{
 					2:   "two",
 					"3": "three",
 				},
@@ -2513,14 +2511,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"p1": 10,
 						"p2": 0.75,
 						"p3": "Julia",
@@ -2598,14 +2596,14 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{},
+					map[string]any{},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"p1": 10,
 						"p2": 0.75,
 						"p3": "Elsa",
@@ -2679,7 +2677,7 @@ func TestScript(t *testing.T) {
 						"lower": "0",
 						"upper": "10",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -2689,7 +2687,7 @@ func TestScript(t *testing.T) {
 						"min": "0",
 						"max": "10",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -2700,7 +2698,7 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("device",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": 42,
 						"b": "42",
 						"c": 42.0,
@@ -2713,7 +2711,7 @@ func TestScript(t *testing.T) {
 			expected: []telegraf.Metric{
 				metric.New("device",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": 42,
 						"c": 42.0,
 						"e": true,
@@ -2728,7 +2726,7 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("device",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": 42,
 						"b": "42",
 						"c": 42.0,
@@ -2742,7 +2740,7 @@ func TestScript(t *testing.T) {
 			expected: []telegraf.Metric{
 				metric.New("device",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": 42,
 						"c": 42.0,
 						"d": "42.0",
@@ -2759,14 +2757,14 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 10.0},
+					map[string]any{"time_idle": 10.0},
 					time.Unix(0, 0),
 				),
 			},
 			expected: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 100.0},
+					map[string]any{"time_idle": 100.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -2777,7 +2775,7 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("mem",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"used":  2,
 						"total": 10,
 					},
@@ -2787,7 +2785,7 @@ func TestScript(t *testing.T) {
 			expected: []telegraf.Metric{
 				metric.New("mem",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"used":  2,
 						"total": 10,
 						"usage": 20.0,
@@ -2802,7 +2800,7 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("log",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"debug": "a debug message",
 					},
 					time.Unix(0, 0),
@@ -2811,7 +2809,7 @@ func TestScript(t *testing.T) {
 			expected: []telegraf.Metric{
 				metric.New("log",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"debug": "a debug message",
 					},
 					time.Unix(0, 0),
@@ -2824,7 +2822,7 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("mm",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"value": "a",
 					},
 					time.Unix(0, 0),
@@ -2833,14 +2831,14 @@ func TestScript(t *testing.T) {
 			expected: []telegraf.Metric{
 				metric.New("mm2",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"value": "b",
 					},
 					time.Unix(0, 0),
 				),
 				metric.New("mm1",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"value": "a",
 					},
 					time.Unix(0, 0),
@@ -2853,7 +2851,7 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("json",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"value": "[{\"label\": \"hello\"}, {\"label\": \"world\"}]",
 					},
 					time.Unix(1618488000, 999),
@@ -2862,14 +2860,14 @@ func TestScript(t *testing.T) {
 			expected: []telegraf.Metric{
 				metric.New("json",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"value": "hello",
 					},
 					time.Unix(1618488000, 999),
 				),
 				metric.New("json",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"value": "world",
 					},
 					time.Unix(1618488000, 999),
@@ -2882,7 +2880,7 @@ func TestScript(t *testing.T) {
 			input: []telegraf.Metric{
 				metric.New("fail",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"value": 1,
 					},
 					time.Unix(0, 0),
@@ -2934,7 +2932,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -2953,7 +2951,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle": 42.0,
 					},
 					time.Unix(0, 0),
@@ -2970,7 +2968,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -2987,7 +2985,7 @@ def apply(metric):
 					map[string]string{
 						"host": "example.org",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -3007,7 +3005,7 @@ def apply(metric):
 						"c": "d",
 						"e": "f",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -3028,7 +3026,7 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 42.0},
+					map[string]any{"time_idle": 42.0},
 					time.Unix(0, 0),
 				),
 			},
@@ -3050,7 +3048,7 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -3071,7 +3069,7 @@ def apply(metric):
 						"e": "f",
 						"g": "h",
 					},
-					map[string]interface{}{"time_idle": 42},
+					map[string]any{"time_idle": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -3086,7 +3084,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"host": "example.org",
 					},
 					time.Unix(0, 0),
@@ -3104,7 +3102,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":   42.0,
 						"time_user":   42.0,
 						"time_guest":  42.0,
@@ -3126,7 +3124,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"time_idle":   42.0,
 						"time_user":   42.0,
 						"time_guest":  42.0,
@@ -3147,7 +3145,7 @@ def apply(metric):
 			input: []telegraf.Metric{
 				metric.New("cpu",
 					map[string]string{},
-					map[string]interface{}{
+					map[string]any{
 						"a": "b",
 						"c": "d",
 						"e": "f",
@@ -3170,7 +3168,7 @@ def apply(metric):
 						"tag_1": "a",
 						"tag_2": "b",
 					},
-					map[string]interface{}{"value": 42},
+					map[string]any{"value": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -3190,7 +3188,7 @@ def apply(metric):
 						"tag_3": "c",
 						"tag_4": "d",
 					},
-					map[string]interface{}{"value": 42},
+					map[string]any{"value": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -3214,7 +3212,7 @@ def apply(metric):
 						"tag_7": "g",
 						"tag_8": "h",
 					},
-					map[string]interface{}{"value": 42},
+					map[string]any{"value": 42},
 					time.Unix(0, 0),
 				),
 			},
@@ -3234,7 +3232,7 @@ def apply(metric):
 					map[string]string{
 						"tag_1": "foo",
 					},
-					map[string]interface{}{
+					map[string]any{
 						"value_1": 42,
 						"value_2": 3.1415,
 					},
@@ -3559,49 +3557,47 @@ def apply(metric):
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42},
+			map[string]any{"value": 42},
 			time.Unix(1713188113, 10),
 		),
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42},
+			map[string]any{"value": 42},
 			time.Unix(1713188113, 20),
 		),
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42},
+			map[string]any{"value": 42},
 			time.Unix(1713188113, 30),
 		)}
 	expected := []telegraf.Metric{
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42, "count": 1},
+			map[string]any{"value": 42, "count": 1},
 			time.Unix(1713188113, 10),
 		),
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42, "count": 2},
+			map[string]any{"value": 42, "count": 2},
 			time.Unix(1713188113, 20),
 		),
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42, "count": 3},
+			map[string]any{"value": 42, "count": 3},
 			time.Unix(1713188113, 30),
 		),
 	}
 
 	// Configure the plugin
 	plugin := &Starlark{
-		Common: common.Common{
-			StarlarkLoadFunc: testLoadFunc,
-			Source:           source,
-			Log:              testutil.Logger{},
-		},
+		StarlarkLoadFunc: testLoadFunc,
+		Source:           source,
+		Log:              testutil.Logger{},
 	}
 	require.NoError(t, plugin.Init())
 
@@ -3617,6 +3613,106 @@ def apply(metric):
 	// Check
 	actual := acc.GetTelegrafMetrics()
 	testutil.RequireMetricsEqual(t, expected, actual)
+}
+
+// TestStatePersistenceCompatibility verifies that we can read states in all
+// released persistence formats so far
+func TestStatePersistenceCompatibility(t *testing.T) {
+	tests := []struct {
+		name      string
+		persisted string
+	}{
+		{
+			// On-disk data for initial format with after gob-encoding and serialization to JSON
+			name:      "v0 gob format",
+			persisted: "DX8EAQL/gAABDAEQAAAe/4AAAQhpbnN0YW5jZQZzdHJpbmcMCAAGbXlob3N0",
+		},
+		{
+			// On-disk data for v1 format supporting complex types
+			name:      "v1 format",
+			persisted: `v1:["D","s:instance","s:myhost"]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := `
+def apply(metric):
+  count = state.get("count", 0)
+  count += 1
+  state["count"] = count
+
+  metric.fields["count"] = count
+  metric.tags["instance"] = state.get("instance", "unknown")
+
+  return metric
+`
+			// Define the metrics
+			input := []telegraf.Metric{
+				metric.New(
+					"test",
+					map[string]string{},
+					map[string]any{"value": 42},
+					time.Unix(1713188113, 10),
+				),
+				metric.New(
+					"test",
+					map[string]string{},
+					map[string]any{"value": 42},
+					time.Unix(1713188113, 20),
+				),
+				metric.New(
+					"test",
+					map[string]string{},
+					map[string]any{"value": 42},
+					time.Unix(1713188113, 30),
+				)}
+			expected := []telegraf.Metric{
+				metric.New(
+					"test",
+					map[string]string{"instance": "myhost"},
+					map[string]any{"value": 42, "count": 1},
+					time.Unix(1713188113, 10),
+				),
+				metric.New(
+					"test",
+					map[string]string{"instance": "myhost"},
+					map[string]any{"value": 42, "count": 2},
+					time.Unix(1713188113, 20),
+				),
+				metric.New(
+					"test",
+					map[string]string{"instance": "myhost"},
+					map[string]any{"value": 42, "count": 3},
+					time.Unix(1713188113, 30),
+				),
+			}
+
+			// Configure the plugin
+			plugin := &Starlark{
+				StarlarkLoadFunc: testLoadFunc,
+				Source:           source,
+				Log:              testutil.Logger{},
+			}
+			require.NoError(t, plugin.Init())
+
+			// Setup the "persisted", encoded state
+			var pi telegraf.StatefulPlugin = plugin
+			require.NoError(t, pi.SetState(tt.persisted))
+
+			var acc testutil.Accumulator
+			require.NoError(t, plugin.Start(&acc))
+
+			// Do the processing
+			for _, m := range input {
+				require.NoError(t, plugin.Add(m, &acc))
+			}
+			plugin.Stop()
+
+			// Check
+			actual := acc.GetTelegrafMetrics()
+			testutil.RequireMetricsEqual(t, expected, actual)
+		})
+	}
 }
 
 func TestStatePersistence(t *testing.T) {
@@ -3636,57 +3732,54 @@ def apply(metric):
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42},
+			map[string]any{"value": 42},
 			time.Unix(1713188113, 10),
 		),
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42},
+			map[string]any{"value": 42},
 			time.Unix(1713188113, 20),
 		),
 		metric.New(
 			"test",
 			map[string]string{},
-			map[string]interface{}{"value": 42},
+			map[string]any{"value": 42},
 			time.Unix(1713188113, 30),
 		)}
 	expected := []telegraf.Metric{
 		metric.New(
 			"test",
 			map[string]string{"instance": "myhost"},
-			map[string]interface{}{"value": 42, "count": 1},
+			map[string]any{"value": 42, "count": 1},
 			time.Unix(1713188113, 10),
 		),
 		metric.New(
 			"test",
 			map[string]string{"instance": "myhost"},
-			map[string]interface{}{"value": 42, "count": 2},
+			map[string]any{"value": 42, "count": 2},
 			time.Unix(1713188113, 20),
 		),
 		metric.New(
 			"test",
 			map[string]string{"instance": "myhost"},
-			map[string]interface{}{"value": 42, "count": 3},
+			map[string]any{"value": 42, "count": 3},
 			time.Unix(1713188113, 30),
 		),
 	}
 
 	// Configure the plugin
 	plugin := &Starlark{
-		Common: common.Common{
-			StarlarkLoadFunc: testLoadFunc,
-			Source:           source,
-			Log:              testutil.Logger{},
-		},
+		StarlarkLoadFunc: testLoadFunc,
+		Source:           source,
+		Log:              testutil.Logger{},
 	}
 	require.NoError(t, plugin.Init())
 
 	// Setup the "persisted" state
+	persisted := `v1:["D","s:instance","s:myhost"]`
 	var pi telegraf.StatefulPlugin = plugin
-	var buf bytes.Buffer
-	require.NoError(t, gob.NewEncoder(&buf).Encode(map[string]interface{}{"instance": "myhost"}))
-	require.NoError(t, pi.SetState(buf.Bytes()))
+	require.NoError(t, pi.SetState(persisted))
 
 	var acc testutil.Accumulator
 	require.NoError(t, plugin.Start(&acc))
@@ -3702,12 +3795,9 @@ def apply(metric):
 	testutil.RequireMetricsEqual(t, expected, actual)
 
 	// Check getting the persisted state
-	expectedState := map[string]interface{}{"instance": "myhost", "count": int64(3)}
-
-	var actualState map[string]interface{}
-	stateData, ok := pi.GetState().([]byte)
-	require.True(t, ok, "state is not a bytes array")
-	require.NoError(t, gob.NewDecoder(bytes.NewBuffer(stateData)).Decode(&actualState))
+	expectedState := `v1:["D","s:instance","s:myhost","s:count","i:3"]`
+	actualState, ok := pi.GetState().(string)
+	require.True(t, ok, "state is not a string")
 	require.EqualValues(t, expectedState, actualState, "mismatch in state")
 }
 
@@ -3718,12 +3808,10 @@ def apply(metric):
 `
 	// Configure the plugin
 	plugin := &Starlark{
-		Common: common.Common{
-			StarlarkLoadFunc: testLoadFunc,
-			Source:           source,
-			Constants:        map[string]interface{}{"state": "invalid"},
-			Log:              testutil.Logger{},
-		},
+		StarlarkLoadFunc: testLoadFunc,
+		Source:           source,
+		Constants:        map[string]any{"state": "invalid"},
+		Log:              testutil.Logger{},
 	}
 	require.ErrorContains(t, plugin.Init(), "'state' constant uses reserved name")
 }
@@ -3796,29 +3884,23 @@ func testNow(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, _ []star
 
 func newStarlarkFromSource(source string) *Starlark {
 	return &Starlark{
-		Common: common.Common{
-			StarlarkLoadFunc: testLoadFunc,
-			Log:              testutil.Logger{},
-			Source:           source,
-		},
+		StarlarkLoadFunc: testLoadFunc,
+		Log:              testutil.Logger{},
+		Source:           source,
 	}
 }
 
 func newStarlarkFromScript(script string) *Starlark {
 	return &Starlark{
-		Common: common.Common{
-			StarlarkLoadFunc: testLoadFunc,
-			Log:              testutil.Logger{},
-			Script:           script,
-		},
+		StarlarkLoadFunc: testLoadFunc,
+		Log:              testutil.Logger{},
+		Script:           script,
 	}
 }
 
 func newStarlarkNoScript() *Starlark {
 	return &Starlark{
-		Common: common.Common{
-			StarlarkLoadFunc: testLoadFunc,
-			Log:              testutil.Logger{},
-		},
+		StarlarkLoadFunc: testLoadFunc,
+		Log:              testutil.Logger{},
 	}
 }

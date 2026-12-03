@@ -32,6 +32,7 @@ type KinesisConsumer struct {
 	DynamoDB               *dynamoDB       `toml:"checkpoint_dynamodb"`
 	MaxUndeliveredMessages int             `toml:"max_undelivered_messages"`
 	ContentEncoding        string          `toml:"content_encoding"`
+	PartitionKeyTag        string          `toml:"partition_key_tag"`
 	Log                    telegraf.Logger `toml:"-"`
 	common_aws.CredentialConfig
 
@@ -174,18 +175,14 @@ func (k *KinesisConsumer) Start(acc telegraf.Accumulator) error {
 	}
 
 	// Start the go-routine handling metrics delivered to the output
-	k.wg.Add(1)
-	go func() {
-		defer k.wg.Done()
+	k.wg.Go(func() {
 		k.onDelivery(ctx)
-	}()
+	})
 
 	// Start the go-routine handling message consumption
-	k.wg.Add(1)
-	go func() {
-		defer k.wg.Done()
+	k.wg.Go(func() {
 		k.consumer.start(ctx)
-	}()
+	})
 
 	return nil
 }
@@ -213,6 +210,12 @@ func (k *KinesisConsumer) onMessage(acc telegraf.TrackingAccumulator, shard stri
 	metrics, err := k.parser.Parse(data)
 	if err != nil {
 		return err
+	}
+
+	if k.PartitionKeyTag != "" && r.PartitionKey != nil {
+		for _, m := range metrics {
+			m.AddTag(k.PartitionKeyTag, *r.PartitionKey)
+		}
 	}
 
 	if len(metrics) == 0 {

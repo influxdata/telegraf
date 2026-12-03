@@ -4,13 +4,16 @@ orbs:
   aws-cli: circleci/aws-cli@3.1.1
 
 executors:
-  telegraf-ci:
+  telegraf-ci: &telegraf-ci # YAML anchor lets telegraf-ci-gen2 reuse definition
     working_directory: '/go/src/github.com/influxdata/telegraf'
-    resource_class: large
     docker:
-      - image: 'quay.io/influxdb/telegraf-ci:1.26.4'
+      - image: 'quay.io/influxdb/telegraf-ci:1.27.4'
     environment:
       GOFLAGS: -p=4
+    resource_class: large
+  telegraf-ci-gen2: # identical to telegraf-ci except the resource_class
+    <<: *telegraf-ci # YAML merge key copies everything from telegraf-ci
+    resource_class: large.gen2
   mac:
     working_directory: '~/go/src/github.com/influxdata/telegraf'
     resource_class: m4pro.medium
@@ -19,6 +22,13 @@ executors:
     environment:
       HOMEBREW_NO_AUTO_UPDATE: 1
       GOFLAGS: -p=4
+  # self-hosted machine runners are long-lived, not ephemeral like CircleCI's
+  # own machine executors, so working_directory is keyed by pipeline.id to
+  # keep concurrent jobs on the same host from colliding on the same path.
+  self-hosted-amd:
+    machine: true
+    resource_class: runner-ns/clustered-linux-vm
+    working_directory: /home/circleci/workspace-<< pipeline.id >>
 
 commands:
   check-changed-files-or-halt:
@@ -104,7 +114,7 @@ commands:
             - 'dist'
 jobs:
   lint-linux:
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - checkout
       - run: ./scripts/make_docs.sh
@@ -115,49 +125,65 @@ jobs:
       - run: 'make check-deps'
       - run:
           name: "Install golangci-lint"
-          command: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+          command: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
       - run:
           name: "golangci-lint/Linux"
           # There are only 4 vCPUs available for this executor, so use only 4 instead of the default number
           # (the OS may report the number of CPUs on the host instead of the number of CPUs available to the guest).
-          command: GOGC=80 GOMEMLIMIT=6144MiB /go/bin/golangci-lint run --verbose --timeout=30m --concurrency 4
+          command: GOGC=80 GOMEMLIMIT=6144MiB $GOPATH/bin/golangci-lint run --verbose --timeout=30m --concurrency 4
           no_output_timeout: 30m
   lint-macos:
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - checkout
       - check-changed-files-or-halt
       - run:
           name: "Install golangci-lint"
-          command: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+          command: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
       - run:
           name: "golangci-lint/macOS"
           # There are only 4 vCPUs available for this executor, so use only 4 instead of the default number
           # (the OS may report the number of CPUs on the host instead of the number of CPUs available to the guest).
-          command: GOGC=80 GOMEMLIMIT=6144MiB GOOS=darwin /go/bin/golangci-lint run --verbose --timeout=30m --concurrency 4
+          command: GOGC=80 GOMEMLIMIT=6144MiB GOOS=darwin $GOPATH/bin/golangci-lint run --verbose --timeout=30m --concurrency 4
           no_output_timeout: 30m
   lint-windows:
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - checkout
       - check-changed-files-or-halt
       - run:
           name: "Install golangci-lint"
-          command: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+          command: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
       - run:
           name: "golangci-lint/Windows"
           # There are only 4 vCPUs available for this executor, so use only 4 instead of the default number
           # (the OS may report the number of CPUs on the host instead of the number of CPUs available to the guest).
-          command: GOGC=80 GOMEMLIMIT=6144MiB GOOS=windows /go/bin/golangci-lint run --verbose --timeout=30m --concurrency 4
+          command: GOGC=80 GOMEMLIMIT=6144MiB GOOS=windows $GOPATH/bin/golangci-lint run --verbose --timeout=30m --concurrency 4
+          no_output_timeout: 30m
+      - run:
+          name: "golangci-lint/Windows arm64"
+          # Lint only the packages with files that build for this architecture but not for amd64,
+          # everything else is covered by the amd64 run above
+          command: |
+            pkgs=$(./scripts/arch-only-packages.sh windows arm64)
+            [ -n "$pkgs" ] || exit 0
+            GOGC=80 GOMEMLIMIT=6144MiB GOOS=windows GOARCH=arm64 $GOPATH/bin/golangci-lint run --verbose --timeout=30m --concurrency 4 $pkgs
+          no_output_timeout: 30m
+      - run:
+          name: "golangci-lint/Windows 386"
+          command: |
+            pkgs=$(./scripts/arch-only-packages.sh windows 386)
+            [ -n "$pkgs" ] || exit 0
+            GOGC=80 GOMEMLIMIT=6144MiB GOOS=windows GOARCH=386 $GOPATH/bin/golangci-lint run --verbose --timeout=30m --concurrency 4 $pkgs
           no_output_timeout: 30m
   test-go-linux:
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - checkout
       - check-changed-files-or-halt
       - test-go
   test-go-linux-386:
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - checkout
       - check-changed-files-or-halt
@@ -178,8 +204,15 @@ jobs:
       - run:
           name: "Run integration tests"
           command: make test-integration
+          no_output_timeout: 30m
           environment:
             AZURE_EVENT_HUBS_EMULATOR_ACCEPT_EULA: yes
+            # The job runs on an ephemeral VM, so ryuk provides no cleanup value.
+            # Disabling it avoids a reaper lifecycle race: all packages of one
+            # "go test ./..." run share a single ryuk container, which exits 10s
+            # after the last test process disconnects; the next package then finds
+            # the dead container and times out waiting for it to become ready.
+            TESTCONTAINERS_RYUK_DISABLED: "true"
   test-go-mac:
     executor: mac
     steps:
@@ -203,8 +236,12 @@ jobs:
           name: Disable Windows HNS excluded port ranges
           shell: powershell.exe
           command: |
-            reg add "HKLM\SYSTEM\CurrentControlSet\Services\hns\State" /v EnableExcludedPortRange /d 0 /f
-            Restart-Service hns -Force
+            if (Get-Service hns -ErrorAction SilentlyContinue) {
+              reg add "HKLM\SYSTEM\CurrentControlSet\Services\hns\State" /v EnableExcludedPortRange /d 0 /f
+              Restart-Service hns -Force
+            } else {
+              Write-Host "HNS service not found, skipping"
+            }
       - run: 'sh ./scripts/installgo_windows.sh'
       - run: choco install mingw
       - run: echo 'export PATH="$PATH:/c/ProgramData/mingw64/mingw64/bin"' >> $BASH_ENV
@@ -223,7 +260,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: windows
@@ -233,7 +270,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: darwin-amd64
@@ -243,7 +280,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: darwin-arm64
@@ -253,7 +290,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: i386
@@ -263,7 +300,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: ppc64le
@@ -273,7 +310,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: riscv64
@@ -293,7 +330,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: s390x
@@ -303,7 +340,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: armel
@@ -313,7 +350,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: amd64
@@ -323,7 +360,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: arm64
@@ -333,7 +370,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: mipsel
@@ -343,7 +380,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: mips
@@ -353,7 +390,7 @@ jobs:
       nightly:
         type: boolean
         default: false
-    executor: telegraf-ci
+    executor: telegraf-ci-gen2
     steps:
       - package-build:
           type: armhf
@@ -394,16 +431,25 @@ jobs:
               --include "telegraf*.rpm" \
               --include "telegraf*.tar.gz" \
               --include "telegraf*.zip"
+      - run:
+          command: |
+            aws s3 sync /build/dist s3://dl-influxdata-com/telegraf/debug/ \
+              --exclude "*" \
+              --include "symbols-*.jsonl.gz"
   docker-nightly:
-    machine:
-      image: ubuntu-2204:current
+    executor: self-hosted-amd
     steps:
       - run:
           name: login to quay.io
           command: docker login --username="${QUAY_USER}" --password="${QUAY_PASS}" quay.io
       - run:
           name: clone influxdata/influxdata-docker
-          command: git clone https://github.com/influxdata/influxdata-docker
+          # The self-hosted runner keeps the working directory between runs, and
+          # a rerun of a failed workflow lands in the same one, so drop any clone
+          # a previous attempt left behind.
+          command: |
+            rm -rf influxdata-docker
+            git clone https://github.com/influxdata/influxdata-docker
       - run:
           name: build and push telegraf:nightly
           command: |
@@ -423,6 +469,7 @@ jobs:
   amd64-package-test-nightly:
     machine:
       image: ubuntu-2204:current
+    resource_class: medium
     steps:
       - checkout
       - attach_workspace:
@@ -470,6 +517,7 @@ jobs:
   package-consolidate:
     docker:
      - image: alpine
+    resource_class: runner-ns/docker
     steps:
       - attach_workspace:
           at: '.'
@@ -493,12 +541,12 @@ jobs:
             printf -v payload '{ "pullRequestNumber": "%s" }' "$PR"
             curl -X POST "https://182c7jdgog.execute-api.us-east-1.amazonaws.com/prod/shareArtifacts" --data "$payload"
   package-sign:
-    circleci_ip_ranges: true
     docker:
       - image: quay.io/influxdb/rsign:latest
         auth:
           username: $QUAY_RSIGN_USERNAME
           password: $QUAY_RSIGN_PASSWORD
+    resource_class: runner-ns/docker
     steps:
       - add_ssh_keys:
           fingerprints:
