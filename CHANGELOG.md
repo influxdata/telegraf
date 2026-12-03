@@ -5,11 +5,6 @@
 
 ## Unreleased
 
-- PR [#19291](https://github.com/influxdata/telegraf/pull/19291) now reports
-  powered-off VMs in the `inputs.vsphere` plugin. Please drop those machines
-  using `tagpass = {"powerstate" = ["poweredOn"]}` in your config if you don't
-  need them.
-
 ### Important Changes
 
 - PR [#19774](https://github.com/influxdata/telegraf/pull/19774) makes
@@ -90,6 +85,11 @@
   without `sum` and `count` fields is now dropped with an error. Metrics
   already typed as histogram are not affected. Please check dashboards and
   alerts using the per-field series.
+- PR [#19291](https://github.com/influxdata/telegraf/pull/19291) now reports
+  powered-off VMs in the `inputs.vsphere` plugin. Please drop those machines
+  using `tagpass = {"powerstate" = ["poweredOn"]}` in your config if you don't
+  need them.
+
 ## v1.40.4 [2026-11-23]
 
 ### Bugfixes
