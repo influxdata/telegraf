@@ -29,6 +29,8 @@ import (
 //go:embed sample.conf
 var sampleConfig string
 
+var fieldValueEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 const (
 	defaultEndpoint      = "/loki/api/v1/push"
 	defaultClientTimeout = 5 * time.Second
@@ -138,7 +140,7 @@ func (l *Loki) Write(metrics []telegraf.Metric) error {
 
 		var lineBuilder strings.Builder
 		for _, f := range m.FieldList() {
-			fmt.Fprintf(&lineBuilder, "%s=\"%v\" ", f.Key, f.Value)
+			fmt.Fprintf(&lineBuilder, "%s=\"%s\" ", f.Key, fieldValueEscaper.Replace(fmt.Sprint(f.Value)))
 		}
 		line := lineBuilder.String()
 
