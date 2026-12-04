@@ -55,7 +55,6 @@ func TestOpenTelemetry(t *testing.T) {
 		Headers:          map[string]string{"test": "header1"},
 		Attributes:       map[string]string{"attr-key": "attr-val"},
 		metricsConverter: metricsConverter,
-		timeFunc:         time.Now,
 		otlpMetricClient: &gRPCClient{
 			grpcClientConn:       m.GrpcClient(),
 			metricsServiceClient: pmetricotlp.NewGRPCClient(m.GrpcClient()),
@@ -158,7 +157,6 @@ func TestOpenTelemetryHTTPProtobuf(t *testing.T) {
 		Attributes:       map[string]string{"attr-key": "attr-val"},
 		Compression:      "none",
 		metricsConverter: metricsConverter,
-		timeFunc:         time.Now,
 		Log:              testutil.Logger{},
 	}
 	require.NoError(t, plugin.Connect())
@@ -257,7 +255,6 @@ func TestOpenTelemetryHTTPJSON(t *testing.T) {
 		Attributes:       map[string]string{"attr-key": "attr-val"},
 		Compression:      "none",
 		metricsConverter: metricsConverter,
-		timeFunc:         time.Now,
 		Log:              testutil.Logger{},
 	}
 	require.NoError(t, plugin.Connect())
@@ -299,7 +296,6 @@ func TestConnectInvalidProxy(t *testing.T) {
 			plugin: &OpenTelemetry{
 				ServiceAddress: "localhost:4317",
 				UseProxy:       true, ProxyURL: "://invalid",
-				timeFunc: time.Now,
 				Log:      testutil.Logger{},
 			},
 		},
@@ -308,7 +304,6 @@ func TestConnectInvalidProxy(t *testing.T) {
 			plugin: &OpenTelemetry{
 				ServiceAddress: "http://localhost:4318",
 				HTTPProxyURL:   "://invalid",
-				timeFunc:       time.Now,
 				Log:            testutil.Logger{},
 			},
 		},
@@ -385,7 +380,7 @@ func (m *mockOtelService) Export(ctx context.Context, request pmetricotlp.Export
 }
 
 func TestWriteMetricsExpiry(t *testing.T) {
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Now()
 	newMetric := func(ts time.Time) telegraf.Metric {
 		return metric.New("cpu", map[string]string{}, map[string]any{"value": 42.0}, ts)
 	}
@@ -462,7 +457,6 @@ func TestWriteMetricsExpiry(t *testing.T) {
 				metricsConverter: converter,
 				otlpMetricClient: client,
 				Log:              testutil.Logger{},
-				timeFunc:         func() time.Time { return now },
 			}
 
 			err = plugin.Write(tt.metrics)

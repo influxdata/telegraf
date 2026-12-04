@@ -45,8 +45,6 @@ type OpenTelemetry struct {
 	proxy.TCPProxy
 	Log telegraf.Logger `toml:"-"`
 
-	timeFunc func() time.Time
-
 	metricsConverter *influx2otel.LineProtocolToOtelMetrics
 	otlpMetricClient otlpMetricClient
 }
@@ -150,8 +148,7 @@ func (o *OpenTelemetry) Write(metrics []telegraf.Metric) error {
 	metricBatch := make(map[int64][]telegraf.Metric)
 	indexBatch := make(map[int64][]int)
 	timestamps := make([]int64, 0, len(metrics))
-	now := o.timeFunc()
-	expiry := now.Add(-time.Duration(o.MetricsExpiry))
+	expiry := time.Now().Add(-time.Duration(o.MetricsExpiry))
 
 	writeErr := &internal.PartialWriteError{
 		MetricsAccept: make([]int, 0, len(metrics)),
@@ -270,7 +267,6 @@ func init() {
 			ServiceAddress: defaultServiceAddress,
 			Timeout:        defaultTimeout,
 			Compression:    defaultCompression,
-			timeFunc:       time.Now,
 		}
 	})
 }
