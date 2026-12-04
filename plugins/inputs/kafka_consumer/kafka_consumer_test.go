@@ -386,6 +386,7 @@ func TestConsumerGroupHandlerHandle(t *testing.T) {
 		name                string
 		maxMessageLen       int
 		topicTag            string
+		msgKeyTag           string
 		msg                 *sarama.ConsumerMessage
 		expected            []telegraf.Metric
 		expectedHandleError string
@@ -444,6 +445,45 @@ func TestConsumerGroupHandlerHandle(t *testing.T) {
 				),
 			},
 		},
+		{
+			name:      "add message key tag",
+			msgKeyTag: "key",
+			msg: &sarama.ConsumerMessage{
+				Topic: "telegraf",
+				Key:   []byte("sensor-1"),
+				Value: []byte("42"),
+			},
+			expected: []telegraf.Metric{
+				metric.New(
+					"cpu",
+					map[string]string{
+						"key": "sensor-1",
+					},
+					map[string]any{
+						"value": 42,
+					},
+					time.Now(),
+				),
+			},
+		},
+		{
+			name:      "message key tag without key",
+			msgKeyTag: "key",
+			msg: &sarama.ConsumerMessage{
+				Topic: "telegraf",
+				Value: []byte("42"),
+			},
+			expected: []telegraf.Metric{
+				metric.New(
+					"cpu",
+					map[string]string{},
+					map[string]any{
+						"value": 42,
+					},
+					time.Now(),
+				),
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -456,6 +496,7 @@ func TestConsumerGroupHandlerHandle(t *testing.T) {
 			cg := newConsumerGroupHandler(acc, 1, &parser, testutil.Logger{})
 			cg.maxMessageLen = tt.maxMessageLen
 			cg.topicTag = tt.topicTag
+			cg.msgKeyTag = tt.msgKeyTag
 
 			session := &FakeConsumerGroupSession{ctx: t.Context()}
 
