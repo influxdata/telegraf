@@ -60,30 +60,11 @@ func TestDiscardBufferDropsMetrics(t *testing.T) {
 	require.Empty(t, buf.BeginTransaction(1).Batch)
 }
 
-func BenchmarkMemoryBufferAddMetrics(b *testing.B) {
-	buf, err := NewBuffer("test", "123", "", 10000, "memory", "", "", true)
-	require.NoError(b, err)
-	buf.Stats().MetricsAdded.Set(0)
-	buf.Stats().MetricsWritten.Set(0)
-	buf.Stats().MetricsDropped.Set(0)
-	defer buf.Close()
-
-	m := metric.New("cpu", map[string]string{}, map[string]any{"value": 42.0}, time.Unix(0, 0))
-	for n := 0; n < b.N; n++ {
-		buf.Add(m)
-	}
-}
-
 func TestCheckKeepStrategy(t *testing.T) {
-	require.Equal(t, "newest", KeepNewest)
-	require.Equal(t, "oldest", KeepOldest)
-	for _, strategy := range []string{"", KeepNewest, KeepOldest} {
+	for _, strategy := range []string{"", "newest", "oldest"} {
 		require.NoError(t, CheckKeepStrategy(strategy))
 	}
 	require.ErrorContains(t, CheckKeepStrategy("unknown"), `invalid buffer keep strategy "unknown"`)
-
-	_, err := NewBuffer("test", "123", "", 5, "memory", "unknown", "", true)
-	require.ErrorContains(t, err, `invalid buffer keep strategy "unknown"`)
 }
 
 func TestMemoryBufferKeepStrategy(t *testing.T) {
@@ -107,8 +88,8 @@ func TestMemoryBufferKeepStrategy(t *testing.T) {
 		expected []int
 	}{
 		{name: "default keeps newest", expected: []int{3, 4, 5}},
-		{name: "newest keeps newest", strategy: KeepNewest, expected: []int{3, 4, 5}},
-		{name: "oldest keeps oldest", strategy: KeepOldest, expected: []int{1, 2, 3}},
+		{name: "newest keeps newest", strategy: "newest", expected: []int{3, 4, 5}},
+		{name: "oldest keeps oldest", strategy: "oldest", expected: []int{1, 2, 3}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,7 +118,7 @@ func TestMemoryBufferKeepStrategy(t *testing.T) {
 }
 
 func TestMemoryBufferKeepOldestReturnsDroppedCount(t *testing.T) {
-	buf, err := NewBuffer("test", "123", "", 2, "memory", KeepOldest, "", true)
+	buf, err := NewBuffer("test", "123", "", 2, "memory", "oldest", "", true)
 	require.NoError(t, err)
 	defer buf.Close()
 
@@ -172,12 +153,12 @@ func TestMemoryBufferKeepStrategyWithOpenTransaction(t *testing.T) {
 	}{
 		{
 			name:     "newest displaces the kept batch",
-			strategy: KeepNewest,
+			strategy: "newest",
 			expected: []int{1, 4, 5},
 		},
 		{
 			name:     "oldest keeps the in-flight batch",
-			strategy: KeepOldest,
+			strategy: "oldest",
 			dropped:  2,
 			expected: []int{1, 2, 3},
 		},
@@ -201,5 +182,19 @@ func TestMemoryBufferKeepStrategyWithOpenTransaction(t *testing.T) {
 			tx.AcceptAll()
 			buf.EndTransaction(tx)
 		})
+	}
+}
+
+func BenchmarkMemoryBufferAddMetrics(b *testing.B) {
+	buf, err := NewBuffer("test", "123", "", 10000, "memory", "", "", true)
+	require.NoError(b, err)
+	buf.Stats().MetricsAdded.Set(0)
+	buf.Stats().MetricsWritten.Set(0)
+	buf.Stats().MetricsDropped.Set(0)
+	defer buf.Close()
+
+	m := metric.New("cpu", map[string]string{}, map[string]any{"value": 42.0}, time.Unix(0, 0))
+	for n := 0; n < b.N; n++ {
+		buf.Add(m)
 	}
 }

@@ -1572,6 +1572,16 @@ func TestConfig_SkipProcessorsBeforeIsOrderIndependent(t *testing.T) {
 	require.Empty(t, cProcessorFirst.Processors, "processors should be cleared when processor file is loaded first")
 }
 
+func TestConfigBufferStrategyKeep(t *testing.T) {
+	c := config.NewConfig()
+	require.NoError(t, c.LoadConfig("testdata/buffer_strategy_keep.toml"))
+	require.Len(t, c.Outputs, 1)
+	require.Equal(t, "oldest", c.Outputs[0].Config.BufferStrategyKeep)
+
+	c = config.NewConfig()
+	require.ErrorContains(t, c.LoadConfig("testdata/buffer_strategy_keep_invalid.toml"), `invalid buffer keep strategy "unknown"`)
+}
+
 // Mockup INPUT plugin for (new) parser testing to avoid cyclic dependencies
 type MockupInputPluginParserNew struct {
 	Parser     telegraf.Parser
@@ -1930,14 +1940,4 @@ func init() {
 	outputs.Add("serializer_test_new", func() telegraf.Output {
 		return &MockupOutputPluginSerializerNew{}
 	})
-}
-
-func TestConfig_BufferStrategyKeep(t *testing.T) {
-	c := config.NewConfig()
-	require.NoError(t, c.LoadConfig("testdata/buffer_strategy_keep.toml"))
-	require.Len(t, c.Outputs, 1)
-	require.Equal(t, "oldest", c.Outputs[0].Config.BufferStrategyKeep)
-
-	c = config.NewConfig()
-	require.ErrorContains(t, c.LoadConfig("testdata/buffer_strategy_keep_invalid.toml"), `invalid buffer keep strategy "unknown"`)
 }
