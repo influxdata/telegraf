@@ -2,12 +2,19 @@ package commands
 
 import "github.com/urfave/cli/v2"
 
-// AvailableCommands describes the CLI across all supported platforms for the documentation generator.
-func AvailableCommands() *cli.Command {
-	return &cli.Command{
+// DocumentationApp describes the CLI for the documentation generator.
+func DocumentationApp(goos string) *cli.App {
+	description := "Use `telegraf help` (alias `telegraf h`) to list commands.\n" +
+		"Pass `--help` or `-h` after any command to see its usage."
+	if goos == "all" {
+		description += "\nThe service command and service-related flags are Windows only."
+	}
+	return &cli.App{
 		Name:        "telegraf",
-		Flags:       RootFlags("all"),
-		Subcommands: getSubcommands("all", commandActions{}),
+		Usage:       "The plugin-driven server agent for collecting & reporting metrics.",
+		Description: description,
+		Flags:       RootFlags(goos),
+		Commands:    getSubcommands(goos, commandActions{}),
 	}
 }
 

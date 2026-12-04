@@ -64,7 +64,7 @@ func configCommand(actions commandActions) *cli.Command {
 		'--config-directory' and tries to initialize, but not start, the plugins.
 		Syntax and semantic errors detectable without starting the plugins will
 		be reported.
-		If no configuration file is	explicitly specified the command reads the
+		If no configuration file is explicitly specified the command reads the
 		default locations and uses those configuration files.
 
 		To check the file 'mysettings.conf' use
