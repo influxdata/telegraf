@@ -296,7 +296,7 @@ func TestConnectInvalidProxy(t *testing.T) {
 			plugin: &OpenTelemetry{
 				ServiceAddress: "localhost:4317",
 				UseProxy:       true, ProxyURL: "://invalid",
-				Log:      testutil.Logger{},
+				Log: testutil.Logger{},
 			},
 		},
 		{
