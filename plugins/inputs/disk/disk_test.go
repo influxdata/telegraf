@@ -954,3 +954,40 @@ nas:/absent     /mnt/absent     nfs     x-systemd.automount 0 0
 		require.Equal(t, "disk", actual[0].Name())
 	})
 }
+
+func TestMountStatusFstabPath(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		t.Run(fmt.Sprintf("custom=%t", custom), func(t *testing.T) {
+			hostPrefix := t.TempDir()
+			hostFstab := filepath.Join(hostPrefix, "etc", "fstab")
+			require.NoError(t, os.MkdirAll(filepath.Dir(hostFstab), 0o700))
+			require.NoError(t, os.WriteFile(hostFstab, []byte("/dev/sda1 /mnt/host ext4 defaults 0 2\n"), 0o600))
+
+			mck := &mock.Mock{}
+			mps := &psutiltest.MockPSDisk{
+				SystemPS: &psutil.SystemPS{PSDiskDeps: &psutiltest.MockDiskUsage{Mock: mck}},
+				Mock:     mck,
+			}
+			mps.On("Partitions", true).Return([]disk.PartitionStat(nil), nil)
+			mps.On("OSGetenv", "HOST_MOUNT_PREFIX").Return(hostPrefix)
+			t.Cleanup(func() { mps.AssertExpectations(t) })
+
+			plugin := &Disk{ps: mps, ReportMountStatus: true}
+			wantPath, wantDevice := "/mnt/host", "sda1"
+			if custom {
+				plugin.FstabPath = filepath.Join(t.TempDir(), "custom-fstab")
+				require.NoError(t, os.WriteFile(plugin.FstabPath, []byte("/dev/sdb1 /mnt/custom ext4 defaults 0 2\n"), 0o600))
+				wantPath, wantDevice = "/mnt/custom", "sdb1"
+			}
+
+			var acc testutil.Accumulator
+			require.NoError(t, plugin.Gather(&acc))
+			require.Empty(t, acc.Errors)
+			require.Len(t, acc.Metrics, 1)
+			acc.AssertContainsTaggedFields(t, "disk_mount_status",
+				map[string]any{"mounted": false},
+				map[string]string{"path": filepath.FromSlash(wantPath), "device": wantDevice, "fstype": "ext4"},
+			)
+		})
+	}
+}

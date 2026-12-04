@@ -110,9 +110,10 @@ func (ds *Disk) Gather(acc telegraf.Accumulator) error {
 }
 
 func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator) error {
+	hostMountPrefix := ds.ps.OSGetenv("HOST_MOUNT_PREFIX")
 	fstabPath := ds.FstabPath
 	if fstabPath == "" {
-		fstabPath = defaultFstabPath
+		fstabPath = filepath.Join(hostMountPrefix, defaultFstabPath)
 	}
 	expected, err := readFstabFile(fstabPath)
 	if err != nil {
@@ -124,7 +125,6 @@ func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator) error {
 		return fmt.Errorf("error reading mount table: %w", err)
 	}
 
-	hostMountPrefix := ds.ps.OSGetenv("HOST_MOUNT_PREFIX")
 	mountedPaths := make(map[string]struct{}, len(mounts))
 	automountPaths := make(map[string]struct{})
 	for _, mount := range mounts {

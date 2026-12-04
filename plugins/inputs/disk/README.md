@@ -42,7 +42,9 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   # report_mount_status = false
 
   ## Path to the fstab file used when report_mount_status is enabled.
-  # fstab_path = "/etc/fstab"
+  ## Defaults to /etc/fstab under HOST_MOUNT_PREFIX when set.
+  ## An explicit path is used as-is.
+  # fstab_path = ""
 ```
 
 ### Docker container
