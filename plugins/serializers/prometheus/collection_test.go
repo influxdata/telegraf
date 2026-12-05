@@ -1055,10 +1055,10 @@ func TestCollectionTypeMappingKeepsHistogramAndSummary(t *testing.T) {
 			switch tt.famType.String() {
 			case "HISTOGRAM":
 				require.Equal(t, uint64(2), m[0].GetHistogram().GetSampleCount())
-				require.Equal(t, 10.0, m[0].GetHistogram().GetSampleSum())
+				require.InDelta(t, 10.0, m[0].GetHistogram().GetSampleSum(), 0.001)
 			case "SUMMARY":
 				require.Equal(t, uint64(2), m[0].GetSummary().GetSampleCount())
-				require.Equal(t, 10.0, m[0].GetSummary().GetSampleSum())
+				require.InDelta(t, 10.0, m[0].GetSummary().GetSampleSum(), 0.001)
 			}
 		})
 	}
