@@ -259,6 +259,15 @@ func setTagIfUsed(m map[string]string, k, v string) {
 }
 
 func setIfUsed(t string, m map[string]any, k, v string) {
+	if t == "str" {
+		// Only the numeric readings carry a trailing unit to strip, so keep
+		// string values whole. The card series and vendor contain spaces.
+		if s := strings.TrimSpace(v); s != "" {
+			m[k] = s
+		}
+		return
+	}
+
 	vals := strings.Fields(v)
 	if len(vals) < 1 {
 		return
@@ -287,10 +296,6 @@ func setIfUsed(t string, m map[string]any, k, v string) {
 			if err == nil {
 				m[k] = i
 			}
-		}
-	case "str":
-		if val != "" {
-			m[k] = val
 		}
 	}
 }
