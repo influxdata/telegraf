@@ -58,6 +58,12 @@ func (mt *MetricTypes) Init() error {
 // DetermineType determines the type of the metric based on its name and the configured filters.
 func (mt *MetricTypes) DetermineType(name string, m telegraf.Metric) telegraf.ValueType {
 	metricType := m.Type()
+	// Histograms and summaries carry structured data (buckets, quantiles,
+	// count, sum) that cannot be represented as a scalar value, so remapping
+	// them to counter or gauge would dereference a nil value on export.
+	if metricType == telegraf.Histogram || metricType == telegraf.Summary {
+		return metricType
+	}
 	if mt.filterCounter != nil && mt.filterCounter.Match(name) {
 		metricType = telegraf.Counter
 	}
