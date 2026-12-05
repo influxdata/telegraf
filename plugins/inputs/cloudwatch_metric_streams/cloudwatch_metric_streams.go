@@ -235,12 +235,15 @@ func (cms *CloudWatchMetricStreams) serveWrite(res http.ResponseWriter, req *htt
 		return
 	}
 
-	// Decode GZIP
-	var body = req.Body
-	encoding := req.Header.Get("Content-Encoding")
+	defer req.Body.Close()
 
-	if encoding == "gzip" {
-		reader, err := gzip.NewReader(req.Body)
+	// Limit the body independent of the content-length header as a client may
+	// omit it or send the body chunked.
+	body := http.MaxBytesReader(res, req.Body, int64(cms.MaxBodySize))
+
+	// Decode GZIP
+	if req.Header.Get("Content-Encoding") == "gzip" {
+		reader, err := gzip.NewReader(body)
 		if err != nil {
 			cms.Log.Errorf("unable to uncompress metric-streams data: %v", err)
 			if err := badRequest(res); err != nil {
@@ -248,16 +251,20 @@ func (cms *CloudWatchMetricStreams) serveWrite(res http.ResponseWriter, req *htt
 			}
 			return
 		}
-		body = reader
 		defer reader.Close()
+		// Limit the decompressed size as well
+		body = http.MaxBytesReader(res, reader, int64(cms.MaxBodySize))
 	}
 
 	// Decode the request
 	var r request
-	err := json.NewDecoder(body).Decode(&r)
-	if err != nil {
+	if err := json.NewDecoder(body).Decode(&r); err != nil {
 		cms.Log.Errorf("unable to decode metric-streams request: %v", err)
-		if err := badRequest(res); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			if err := tooLarge(res); err != nil {
+				cms.Log.Debugf("error in too-large: %v", err)
+			}
+		} else if err := badRequest(res); err != nil {
 			cms.Log.Debugf("error in bad-request: %v", err)
 		}
 		return
