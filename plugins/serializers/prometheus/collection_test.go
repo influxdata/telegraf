@@ -988,3 +988,78 @@ func TestCollectionUTF8DropWhenFallbackBecomesEmpty(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionTypeMappingKeepsHistogramAndSummary(t *testing.T) {
+	histogram := metric.New(
+		"prometheus",
+		map[string]string{},
+		map[string]any{
+			"http_request_duration_seconds_sum":   10.0,
+			"http_request_duration_seconds_count": 2,
+		},
+		time.Unix(0, 0),
+		telegraf.Histogram,
+	)
+	summary := metric.New(
+		"prometheus",
+		map[string]string{},
+		map[string]any{
+			"http_request_duration_seconds_sum":   10.0,
+			"http_request_duration_seconds_count": 2,
+		},
+		time.Unix(0, 0),
+		telegraf.Summary,
+	)
+
+	tests := []struct {
+		name     string
+		mappings MetricTypes
+		metric   telegraf.Metric
+		famType  dto.MetricType
+	}{
+		{
+			name:     "histogram matched by gauge mapping keeps histogram type",
+			mappings: MetricTypes{Gauge: []string{"http_*"}},
+			metric:   histogram,
+			famType:  dto.MetricType_HISTOGRAM,
+		},
+		{
+			name:     "histogram matched by counter mapping keeps histogram type",
+			mappings: MetricTypes{Counter: []string{"http_*"}},
+			metric:   histogram,
+			famType:  dto.MetricType_HISTOGRAM,
+		},
+		{
+			name:     "summary matched by gauge mapping keeps summary type",
+			mappings: MetricTypes{Gauge: []string{"http_*"}},
+			metric:   summary,
+			famType:  dto.MetricType_SUMMARY,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mappings := tt.mappings
+			require.NoError(t, mappings.Init())
+			c := NewCollection(FormatConfig{TypeMappings: mappings})
+			c.Add(tt.metric, time.Unix(0, 0))
+
+			// Must not panic on export.
+			result := c.GetProto()
+			require.Len(t, result, 1)
+			require.Equal(t, "http_request_duration_seconds", result[0].GetName())
+			require.Equal(t, tt.famType, result[0].GetType())
+
+			m := result[0].GetMetric()
+			require.Len(t, m, 1)
+			switch tt.famType.String() {
+			case "HISTOGRAM":
+				require.Equal(t, uint64(2), m[0].GetHistogram().GetSampleCount())
+				require.InDelta(t, 10.0, m[0].GetHistogram().GetSampleSum(), 0.001)
+			case "SUMMARY":
+				require.Equal(t, uint64(2), m[0].GetSummary().GetSampleCount())
+				require.InDelta(t, 10.0, m[0].GetSummary().GetSampleSum(), 0.001)
+			}
+		})
+	}
+}
