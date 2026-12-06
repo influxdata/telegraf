@@ -56,7 +56,7 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   # add_groupby_tag = ""
 
   ## These settings provide a way to know the position of each metric in
-  ## the top k. The 'add_rank_field' setting allows to specify for which
+  ## the top k. The 'add_rank_fields' setting allows to specify for which
   ## fields the position is required. If the list is non empty, then a field
   ## will be added to each and every metric for each string present in this
   ## setting. This field will contain the ranking of the group that
@@ -66,7 +66,7 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   # add_rank_fields = []
 
   ## These settings provide a way to know what values the plugin is generating
-  ## when aggregating metrics. The 'add_aggregate_field' setting allows to
+  ## when aggregating metrics. The 'add_aggregate_fields' setting allows to
   ## specify for which fields the final aggregation value is required. If the
   ## list is non empty, then a field will be added to each every metric for
   ## each field present in this setting. This field will contain
@@ -103,7 +103,7 @@ will add a tag if set to anything other than ""
 ### Fields
 
 This processor does not add fields by default. But the settings
-`add_rank_fields` and `add_aggregation_fields` will add one or several fields if
+`add_rank_fields` and `add_aggregate_fields` will add one or several fields if
 set to anything other than ""
 
 ### Example
