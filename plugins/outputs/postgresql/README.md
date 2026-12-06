@@ -232,9 +232,8 @@ As a solution to the `uinteger`/`numeric` data type problem, there is a
 PostgreSQL extension that offers unsigned 64-bit integer support:
 [https://github.com/petere/pguint](https://github.com/petere/pguint).
 
-If this extension is installed, you can enable the `unsigned_integers` config
-parameter which will cause the plugin to use the `uint8` datatype instead of
-`numeric`.
+If this extension is installed, you can set `uint64_type = "uint8"`, which will
+cause the plugin to use the `uint8` datatype instead of `numeric`.
 
 ## Templating
 
