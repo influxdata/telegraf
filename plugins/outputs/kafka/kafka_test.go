@@ -22,9 +22,75 @@ import (
 	"github.com/influxdata/telegraf/metric"
 	"github.com/influxdata/telegraf/models"
 	"github.com/influxdata/telegraf/plugins/common/kafka"
+	"github.com/influxdata/telegraf/plugins/serializers/avro"
 	"github.com/influxdata/telegraf/plugins/serializers/influx"
 	"github.com/influxdata/telegraf/testutil"
 )
+
+func TestAvroMessageKeys(t *testing.T) {
+	valueSchema := `{"type":"record","name":"Value","fields":[{"name":"value","type":"long"}]}`
+	keySchema := `{"type":"record","name":"Key","fields":[{"name":"host","type":"string"}]}`
+	for _, tt := range []struct {
+		name   string
+		schema string
+		id     uint32
+		key    []byte
+	}{
+		{"encoded key", keySchema, 23, []byte{0, 0, 0, 0, 23, 8, 'n', 'o', 'd', 'e'}},
+		{"existing routing key", "", 0, []byte("fallback")},
+		{"explicit empty key", `{"type":"record","name":"Empty","fields":[]}`, 0, make([]byte, 0)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &avro.Serializer{Schema: valueSchema, SchemaID: 17, KeySchema: tt.schema, KeySchemaID: tt.id}
+			wrapped := models.NewRunningSerializer(s, &models.SerializerConfig{DataFormat: "avro", Parent: "kafka", Alias: t.Name()})
+			require.NoError(t, wrapped.Init())
+			producer := &mockProducer{}
+			k := &Kafka{Topic: "test", RoutingKey: "fallback", Log: testutil.Logger{}, producer: producer, serializer: wrapped}
+			require.NoError(t, k.Init())
+			m := metric.New("test", map[string]string{"host": "node"}, map[string]any{"value": int64(42)}, time.Unix(1, 0))
+			require.NoError(t, k.Write([]telegraf.Metric{m}))
+			require.Len(t, producer.sent, 1)
+			key, err := producer.sent[0].Key.Encode()
+			require.NoError(t, err)
+			require.Equal(t, tt.key, key)
+			value, err := producer.sent[0].Value.Encode()
+			require.NoError(t, err)
+			require.Equal(t, []byte{0, 0, 0, 0, 17, 84}, value)
+			require.Equal(t, int64(1), wrapped.MetricsSerialized.Get())
+			expectedBytes := len(value)
+			if tt.schema != "" {
+				expectedBytes += len(key)
+			}
+			require.Equal(t, int64(expectedBytes), wrapped.BytesSerialized.Get())
+		})
+	}
+}
+
+func TestAvroSerializationFailures(t *testing.T) {
+	s := &avro.Serializer{
+		Schema:    `{"type":"record","name":"Value","fields":[{"name":"value","type":"long"}]}`,
+		KeySchema: `{"type":"record","name":"Key","fields":[{"name":"host","type":"string"}]}`,
+	}
+	wrapped := models.NewRunningSerializer(s, &models.SerializerConfig{DataFormat: "avro", Parent: "kafka", Alias: t.Name()})
+	require.NoError(t, wrapped.Init())
+	producer := &mockProducer{}
+	k := &Kafka{Topic: "test", Log: testutil.Logger{}, producer: producer, serializer: wrapped}
+	require.NoError(t, k.Init())
+	metrics := []telegraf.Metric{
+		metric.New("test", map[string]string{"host": "node"}, map[string]any{"value": int64(42)}, time.Unix(1, 0)),
+		metric.New("test", nil, map[string]any{"value": int64(23)}, time.Unix(2, 0)),
+		metric.New("test", map[string]string{"host": "node"}, map[string]any{"value": "wrong"}, time.Unix(3, 0)),
+	}
+	err := k.Write(metrics)
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, err, &partial)
+	require.ErrorIs(t, partial, internal.ErrSerialization)
+	require.Equal(t, []int{1, 2}, partial.MetricsReject)
+	require.Len(t, partial.MetricsRejectErrors, 2)
+	require.ErrorContains(t, partial.MetricsRejectErrors[0], "message key")
+	require.Len(t, producer.sent, 1)
+	require.Equal(t, 0, producer.sent[0].Metadata)
+}
 
 func TestConnectAndWriteIntegration(t *testing.T) {
 	if testing.Short() {

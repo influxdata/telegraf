@@ -102,6 +102,18 @@ func (r *RunningSerializer) SerializeBatch(metrics []telegraf.Metric) ([]byte, e
 	return buf, err
 }
 
+func (r *RunningSerializer) SerializeKey(metric telegraf.Metric) ([]byte, error) {
+	s, ok := r.Serializer.(telegraf.KeySerializer)
+	if !ok {
+		return nil, nil
+	}
+	start := time.Now()
+	buf, err := s.SerializeKey(metric)
+	r.SerializationTime.Incr(time.Since(start).Nanoseconds())
+	r.BytesSerialized.Incr(int64(len(buf)))
+	return buf, err
+}
+
 func (r *RunningSerializer) Log() telegraf.Logger {
 	return r.log
 }

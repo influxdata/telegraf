@@ -20,6 +20,13 @@ type Serializer interface {
 	SerializeBatch(metrics []Metric) ([]byte, error)
 }
 
+// KeySerializer optionally supplies a serialized message key alongside the value.
+// A nil key preserves the output plugin's configured key selection. An empty,
+// non-nil slice represents an explicitly encoded empty key.
+type KeySerializer interface {
+	SerializeKey(metric Metric) ([]byte, error)
+}
+
 // SerializerFunc is a function to create a new instance of a serializer
 type SerializerFunc func() (Serializer, error)
 
