@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -33,11 +32,7 @@ import (
 	"github.com/influxdata/telegraf/plugins/secretstores"
 )
 
-var (
-	stop                      chan struct{}
-	defaultConfigFileLocation = "/etc/telegraf/telegraf.conf"
-	defaultConfigDirLocation  = "/etc/telegraf/telegraf.d"
-)
+var stop chan struct{}
 
 type GlobalFlags struct {
 	config                  []string
@@ -430,27 +425,46 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 	var configurations []string
 	var directories []string
 
+	var defaultLocations []string
+
 	defaults := len(t.config) == 0 && len(t.configDir) == 0
-	defaultLocations := make([]string, 0, 3)
 	if defaults {
-		f, d, r := getDefaultConfigPath()
-		if f != "" {
-			defaultLocations = append(defaultLocations, f)
-			if _, err := os.Stat(f); err == nil {
-				configurations = append(configurations, f)
+		defaultLocations = make([]string, 0, 4)
+		defaultLocations = append(defaultLocations, "$TELEGRAF_CONFIG_PATH")
+		if defaultConfigHomeLocation != "" {
+			defaultLocations = append(defaultLocations, defaultConfigHomeLocation)
+		}
+		defaultLocations = append(defaultLocations, defaultConfigFileLocation, defaultConfigDirLocation)
+
+		// Check the default config locations in order:
+		//  1. $TELEGRAF_CONFIG_PATH
+		//  2. home directory location
+		//  3. system-wide locations
+		for _, path := range []string{os.Getenv("TELEGRAF_CONFIG_PATH"), os.ExpandEnv(defaultConfigHomeLocation)} {
+			if path == "" {
+				continue
+			}
+			if isURL(path) {
+				configurations = append(configurations, path)
+				break
+			}
+			if _, err := os.Stat(path); err == nil {
+				configurations = append(configurations, path)
+				break
 			}
 		}
-		if d != "" {
-			defaultLocations = append(defaultLocations, d)
+
+		// At this point we should return the default locations for system-wide
+		// configurations. Ignore non-existing entries.
+		if len(configurations) == 0 {
+			if _, err := os.Stat(os.ExpandEnv(defaultConfigFileLocation)); err == nil {
+				configurations = append(configurations, defaultConfigFileLocation)
+			}
 
 			// Silently ignore a non-existing default directory
-			if _, err := os.Stat(d); err == nil {
-				directories = append(directories, d)
+			if _, err := os.Stat(os.ExpandEnv(defaultConfigDirLocation)); err == nil {
+				directories = append(directories, defaultConfigDirLocation)
 			}
-		}
-		if r != "" {
-			defaultLocations = append(defaultLocations, r)
-			configurations = append(configurations, r)
 		}
 	} else {
 		configurations = slices.Clone(t.config)
@@ -615,40 +629,6 @@ func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {
 	}
 
 	return ag.Run(ctx)
-}
-
-// getDefaultConfigPath will try to find a default config file at these
-// locations (in order):
-//  1. $TELEGRAF_CONFIG_PATH
-//  2. $HOME/.telegraf/telegraf.conf
-//  3. /etc/telegraf/telegraf.conf and /etc/telegraf/telegraf.d
-func getDefaultConfigPath() (file, directory, remote string) {
-	envfile := os.Getenv("TELEGRAF_CONFIG_PATH")
-	homefile := os.ExpandEnv("${HOME}/.telegraf/telegraf.conf")
-	etcfile := defaultConfigFileLocation
-	etcfolder := defaultConfigDirLocation
-
-	if runtime.GOOS == "windows" {
-		programFiles := os.Getenv("ProgramFiles")
-		if programFiles == "" { // Should never happen
-			programFiles = `C:\Program Files`
-		}
-		etcfile = programFiles + `\Telegraf\telegraf.conf`
-		etcfolder = programFiles + `\Telegraf\telegraf.d\`
-	}
-
-	for _, path := range []string{envfile, homefile} {
-		if isURL(path) {
-			return "", "", path
-		}
-		if _, err := os.Stat(path); err == nil {
-			return path, "", ""
-		}
-	}
-
-	// At this point we should return the default locations for configs being
-	// under /etc/telegraf and `C:\Program Files\Telegraf`, respectively.
-	return etcfile, etcfolder, ""
 }
 
 // isURL checks if string is valid url

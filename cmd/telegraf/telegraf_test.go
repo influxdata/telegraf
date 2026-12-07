@@ -493,13 +493,14 @@ func TestGetDefaultConfigPathFromEnvURL(t *testing.T) {
 		internal.Version = savedVersion
 	}()
 
-	c := config.NewConfig()
+	app := &Telegraf{}
 	t.Setenv("TELEGRAF_CONFIG_PATH", ts.URL)
-	f, d, r := getDefaultConfigPath()
-	require.Empty(t, d)
-	require.Empty(t, f)
-	require.Equal(t, ts.URL, r)
-	require.NoError(t, c.LoadConfig(r))
+	locations, err := app.getConfigFiles()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{ts.URL}, locations)
+
+	c := config.NewConfig()
+	require.NoError(t, c.LoadConfig(locations[0]))
 }
 
 // setDefaultConfigLocations overrides the default configuration locations for
