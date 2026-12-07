@@ -95,7 +95,9 @@ to use them.
   # topic_tag = ""
 
   ## When set, the message key will be added as a tag with this name to all
-  ## metrics. Messages without a key are not tagged.
+  ## metrics. Messages without a key are not tagged. The key is used as-is
+  ## as a string, binary keys (e.g. Avro or serialized numbers) are not
+  ## decoded and may produce non-UTF-8 tag values.
   # msg_key_as_tag = ""
 
   ## The list of Kafka message headers that should be pass as metric tags
