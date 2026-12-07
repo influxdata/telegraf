@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tdrn-org/go-hue"
+	"github.com/tdrn-org/go-hue/api"
 
 	"github.com/influxdata/telegraf"
 )
@@ -53,6 +54,7 @@ func (b *bridge) process(ctx context.Context, acc telegraf.Accumulator) error {
 	acc.AddError(b.processLightLevels(ctx, acc))
 	acc.AddError(b.processMotionSensors(ctx, acc))
 	acc.AddError(b.processDevicePowers(ctx, acc))
+	acc.AddError(b.processZigbeeConnectivities(ctx, acc))
 	return nil
 }
 
@@ -209,6 +211,39 @@ func (b *bridge) processDevicePowers(ctx context.Context, acc telegraf.Accumulat
 			"battery_state": string(*devicePower.PowerState.BatteryState),
 		}
 		acc.AddGauge("huebridge_device_power", fields, tags)
+	}
+	return nil
+}
+
+func (b *bridge) processZigbeeConnectivities(ctx context.Context, acc telegraf.Accumulator) error {
+	getZigbeeConnectivitiesResponse, err := b.resolvedClient.GetZigbeeConnectivities(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to access bridge zigbee connectivities on %s: %w", b, err)
+	}
+	if getZigbeeConnectivitiesResponse.HTTPResponse.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to fetch bridge zigbee connectivities from %s: %s", b, getZigbeeConnectivitiesResponse.HTTPResponse.Status)
+	}
+	responseData := getZigbeeConnectivitiesResponse.JSON200.Data
+	for _, zigbeeConnectivity := range responseData {
+		if zigbeeConnectivity.Status == nil {
+			continue
+		}
+		zigbeeConnectivityName := b.resolveDeviceName(zigbeeConnectivity.Id)
+		tags := map[string]string{
+			"bridge_id": b.resolvedClient.Bridge().BridgeId,
+			"room":      b.resolveResourceRoom(zigbeeConnectivity.Id, zigbeeConnectivityName),
+			"device":    zigbeeConnectivityName,
+		}
+		fields := map[string]any{
+			// A named string type is not a valid field value and would be dropped
+			"status": string(*zigbeeConnectivity.Status),
+		}
+		if *zigbeeConnectivity.Status == api.ZigbeeConnectivityGetStatusConnected {
+			fields["connected"] = 1
+		} else {
+			fields["connected"] = 0
+		}
+		acc.AddGauge("huebridge_zigbee_connectivity", fields, tags)
 	}
 	return nil
 }

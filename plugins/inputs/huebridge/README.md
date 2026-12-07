@@ -174,6 +174,15 @@ containing the persisted token.
   - fields
     - `battery_level` (int) - Battery charge level (in %)
     - `battery_state` (string) - Power source status (normal, low, critical)
+- `huebridge_zigbee_connectivity`
+  - tags
+    - `bridge_id` - The bridge id (this metrics has been queried from)
+    - `room` - The name of the room
+    - `device` - The name of the device
+  - fields
+    - `status` (string) - Zigbee connectivity status (connected, disconnected,
+      connectivity_issue, unidirectional_incoming)
+    - `connected` (int) - 0: device is not connected 1: device is connected
 
 ## Example Output
 

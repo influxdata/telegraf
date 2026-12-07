@@ -12,3 +12,15 @@ huebridge_temperature,bridge_id=0123456789ABCDEF,device=Name#1,enabled=true,room
 huebridge_light_level,bridge_id=0123456789ABCDEF,device=Name#1,enabled=true,room=Name#28 light_level=4895i,light_level_lux=3.0860289794360645 1737181537880034000
 huebridge_motion_sensor,bridge_id=0123456789ABCDEF,device=Name#1,enabled=true,room=Name#28 motion=0i 1737181537880213000
 huebridge_device_power,bridge_id=0123456789ABCDEF,device=Name#1,room=Name#28 battery_level=77i,battery_state="normal" 1737181537880360000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#24,room=Name#28 connected=0i,status="connectivity_issue" 1737181537880500000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#25,room=Name#29 connected=1i,status="connected" 1737181537880501000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#17,room=Name#28 connected=1i,status="connected" 1737181537880502000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#16,room=Name#26 connected=0i,status="disconnected" 1737181537880503000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#1,room=Name#28 connected=1i,status="connected" 1737181537880504000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#23,room=<unassigned> connected=1i,status="connected" 1737181537880505000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#19,room=Name#28 connected=1i,status="connected" 1737181537880506000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#21,room=Name#27 connected=1i,status="connected" 1737181537880507000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#15,room=Name#26 connected=1i,status="connected" 1737181537880508000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#18,room=Name#27 connected=1i,status="connected" 1737181537880509000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#20,room=Name#26 connected=1i,status="connected" 1737181537880510000
+huebridge_zigbee_connectivity,bridge_id=0123456789ABCDEF,device=Name#22,room=Name#26 connected=1i,status="connected" 1737181537880511000
