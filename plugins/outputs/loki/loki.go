@@ -219,13 +219,15 @@ func (l *Loki) writeMetrics(s Streams) error {
 	return nil
 }
 
+var (
+	invalidLabelStart = regexp.MustCompile(`^[^a-zA-Z_]`)
+	invalidLabelChars = regexp.MustCompile(`[^a-zA-Z0-9_]`)
+)
+
 // Verify the label name matches the regex [a-zA-Z_][a-zA-Z0-9_]*
 func sanitizeLabelName(name string) string {
-	re := regexp.MustCompile(`^[^a-zA-Z_]`)
-	result := re.ReplaceAllString(name, "_")
-
-	re = regexp.MustCompile(`[^a-zA-Z0-9_]`)
-	return re.ReplaceAllString(result, "_")
+	result := invalidLabelStart.ReplaceAllString(name, "_")
+	return invalidLabelChars.ReplaceAllString(result, "_")
 }
 
 func init() {
