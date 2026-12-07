@@ -618,7 +618,7 @@ func TestFlagVersion(t *testing.T) {
 }
 
 func TestGlobablBoolFlags(t *testing.T) {
-	commands := []string{
+	flags := []string{
 		"--debug",
 		"--test",
 		"--quiet",
@@ -627,7 +627,7 @@ func TestGlobablBoolFlags(t *testing.T) {
 
 	buf := new(bytes.Buffer)
 	args := os.Args[0:1]
-	args = append(args, commands...)
+	args = append(args, flags...)
 	m := NewMockTelegraf()
 	err := runApp(args, buf, NewMockServer(), NewMockConfig(buf), m)
 	require.NoError(t, err)
@@ -642,7 +642,7 @@ func TestFlagsAreSet(t *testing.T) {
 	expectedInt := 1
 	expectedString := "test"
 
-	commands := []string{
+	flags := []string{
 		"--config", expectedString,
 		"--config-directory", expectedString,
 		"--debug",
@@ -656,7 +656,7 @@ func TestFlagsAreSet(t *testing.T) {
 
 	buf := new(bytes.Buffer)
 	args := os.Args[0:1]
-	args = append(args, commands...)
+	args = append(args, flags...)
 	m := NewMockTelegraf()
 	err := runApp(args, buf, NewMockServer(), NewMockConfig(buf), m)
 	require.NoError(t, err)
