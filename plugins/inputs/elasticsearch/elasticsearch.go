@@ -148,14 +148,6 @@ func (*Elasticsearch) SampleConfig() string {
 }
 
 func (e *Elasticsearch) Init() error {
-	// The sample configuration documents `indices_include = ["_all"]` as the
-	// default, so apply that default when the option is not set at all instead
-	// of silently skipping index statistics (#20241). An explicitly empty list
-	// still means "do not collect index statistics".
-	if e.IndicesInclude == nil {
-		e.IndicesInclude = []string{"_all"}
-	}
-
 	// Compile the configured indexes to match for sorting.
 	indexMatchers, err := e.compileIndexMatchers()
 	if err != nil {
@@ -774,6 +766,7 @@ func newElasticsearch() *Elasticsearch {
 	return &Elasticsearch{
 		ClusterStatsOnlyFromMaster: true,
 		ClusterHealthLevel:         "indices",
+		IndicesInclude:             []string{"_all"},
 		Timeout:                    config.Duration(5 * time.Second),
 		ResponseHeaderTimeout:      config.Duration(5 * time.Second),
 	}

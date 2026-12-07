@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -403,6 +404,31 @@ func TestGatherIndicesStatsDefault(t *testing.T) {
 	acc.AssertContainsTaggedFields(t, "elasticsearch_indices_stats_primaries",
 		clusterIndicesExpected,
 		map[string]string{"index_name": "twitter"})
+}
+
+// TestGatherIndicesIncludeEmpty makes sure the default set in
+// newElasticsearch() does not get in the way of opting out: an explicitly
+// empty `indices_include` in the configuration still turns index statistics
+// off.
+func TestGatherIndicesIncludeEmpty(t *testing.T) {
+	cfg := config.NewConfig()
+	require.NoError(t, cfg.LoadConfigData([]byte(`
+[[inputs.elasticsearch]]
+  servers = ["http://example.com:9200"]
+  indices_include = []
+`), config.EmptySourcePath))
+	require.Len(t, cfg.Inputs, 1)
+
+	es := cfg.Inputs[0].Input.(*Elasticsearch)
+	require.Empty(t, es.IndicesInclude)
+
+	es.client = &http.Client{Transport: &pathTransportMock{statsBody: clusterIndicesResponse}}
+	require.NoError(t, es.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, acc.GatherError(es.Gather))
+
+	acc.AssertDoesNotContainMeasurement(t, "elasticsearch_indices_stats_primaries")
 }
 
 func newElasticsearchWithClient() *Elasticsearch {
