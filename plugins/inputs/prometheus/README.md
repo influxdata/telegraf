@@ -392,13 +392,13 @@ are then held and parsed at the same time, so peak memory grows with the total
 size of all targets. Setting `max_parallel_scrapes` limits the number of
 scrapes in flight and thereby the peak memory, at the cost of collection time:
 
-- A collection takes about `targets / max_parallel_scrapes` scrape durations,
+* A collection takes about `targets / max_parallel_scrapes` scrape durations,
   and up to that many times `timeout` when targets do not respond.
-- If a collection does not finish within the interval, the next collection is
+* If a collection does not finish within the interval, the next collection is
   skipped.
-- Targets are queued in a fixed (sorted) order, so each target keeps its
+* Targets are queued in a fixed (sorted) order, so each target keeps its
   position within a collection and its scrape interval stays regular.
-- Metrics without a timestamp in the exposition are stamped when their scrape
+* Metrics without a timestamp in the exposition are stamped when their scrape
   finishes, so with a limit the timestamps of different targets are spread
   over the collection.
 
