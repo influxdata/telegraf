@@ -47,7 +47,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := os.WriteFile(flag.Arg(0), []byte(strings.TrimRight(output, "\n")+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(flag.Arg(0), []byte(strings.TrimRight(output, "\n")+"\n"), 0o640); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -55,8 +55,8 @@ func main() {
 
 // The urfave CLI document renderer reads Usage and UsageText but omits
 // Description and ArgsUsage. Include those help fields in the docs-only app.
-func addCommandDetails(parent string, commands []*cli.Command) {
-	for _, command := range commands {
+func addCommandDetails(parent string, cliCommands []*cli.Command) {
+	for _, command := range cliCommands {
 		path := parent + " " + command.Name
 		if command.ArgsUsage != "" {
 			command.Usage += "\n\n`" + path + " " + command.ArgsUsage + "`"
