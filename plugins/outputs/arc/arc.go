@@ -35,13 +35,6 @@ type Arc struct {
 
 	client *http.Client
 	cancel context.CancelFunc
-
-	// Reused across writes; Write is never called concurrently. The payload
-	// buffer is not reused, as the HTTP transport may still read the request
-	// body after the response arrived.
-	gzipWriter      *gzip.Writer
-	lastPayloadSize int
-	nils            []byte
 }
 
 func (*Arc) SampleConfig() string {
@@ -61,9 +54,6 @@ func (a *Arc) Init() error {
 	default:
 		return fmt.Errorf("unknown content encoding %q", a.ContentEncoding)
 	}
-
-	// Run of MessagePack nil markers (0xc0) to fill absent cells of sparse columns
-	a.nils = bytes.Repeat([]byte{0xc0}, 512)
 
 	return nil
 }
@@ -96,53 +86,43 @@ func (a *Arc) Write(metrics []telegraf.Metric) error {
 		return nil
 	}
 
-	// Group metrics by measurement name for the columnar format, keeping the
-	// order of first appearance so the payload is deterministic.
-	var groups []*group
-	index := make(map[string]int)
+	// Group metrics by measurement name for columnar format
+	groups := make(map[string]*group)
 	for _, m := range metrics {
 		name := m.Name()
-		idx, found := index[name]
-		if !found {
-			idx = len(groups)
-			index[name] = idx
-			groups = append(groups, &group{name: name})
+		if _, found := groups[name]; !found {
+			numCols := len(m.FieldList()) + len(m.TagList())
+			groups[name] = &group{name: name, columns: make(map[string][]cell, numCols)}
 		}
-		groups[idx].metrics = append(groups[idx].metrics, m)
+		groups[name].add(m)
 	}
 
-	// Build the column layout of each group, skipping the ones that cannot be
-	// encoded. This must happen before anything is written, as the number of
-	// remaining groups decides the shape of the payload.
-	valid := groups[:0]
+	// Drop the groups that cannot be encoded
+	valid := make([]*group, 0, len(groups))
 	for _, g := range groups {
-		if err := g.prepare(); err != nil {
-			a.Log.Errorf("Dropping %d metrics: %v", len(g.metrics), err)
+		if g.err != nil {
+			a.Log.Errorf("Dropping measurement %q: %v", g.name, g.err)
 			continue
 		}
 		valid = append(valid, g)
 	}
 	if len(valid) == 0 {
-		// If no valid group remains, drop all metrics
+		// If no valid message was produced, drop all metrics
 		return nil
 	}
 
-	payload := bytes.NewBuffer(make([]byte, 0, a.lastPayloadSize))
-	var writer io.Writer = payload
+	var payload bytes.Buffer
+	var writer io.Writer = &payload
 
 	// Wrap with gzip writer if compression is enabled
+	var gzipWriter *gzip.Writer
 	if a.ContentEncoding == "gzip" {
-		if a.gzipWriter == nil {
-			a.gzipWriter = gzip.NewWriter(payload)
-		} else {
-			a.gzipWriter.Reset(payload)
-		}
-		writer = a.gzipWriter
+		gzipWriter = gzip.NewWriter(&payload)
+		writer = gzipWriter
 	}
 
-	// Stream the MessagePack data directly to the writer (gzipped or not).
-	// A single measurement is sent as a map, multiple measurements as an array
-	// of maps.
+	// Write MessagePack data directly to the writer (gzipped or not). A single
+	// measurement is sent directly as a map, multiple measurements as an array.
 	msgpWriter := msgp.NewWriter(writer)
 	if len(valid) > 1 {
 		if err := msgpWriter.WriteArrayHeader(uint32(len(valid))); err != nil {
@@ -150,7 +130,7 @@ func (a *Arc) Write(metrics []telegraf.Metric) error {
 		}
 	}
 	for _, g := range valid {
-		if err := g.encode(msgpWriter, a.nils); err != nil {
+		if err := g.write(msgpWriter); err != nil {
 			return fmt.Errorf("marshalling message failed: %w", err)
 		}
 	}
@@ -158,20 +138,17 @@ func (a *Arc) Write(metrics []telegraf.Metric) error {
 		return fmt.Errorf("failed to flush MessagePack writer: %w", err)
 	}
 
-	// Close gzip writer before reading the buffer and release the buffer
-	if a.ContentEncoding == "gzip" {
-		err := a.gzipWriter.Close()
-		a.gzipWriter.Reset(io.Discard)
-		if err != nil {
+	// Close gzip writer before reading the buffer
+	if gzipWriter != nil {
+		if err := gzipWriter.Close(); err != nil {
 			return fmt.Errorf("failed to close gzip writer: %w", err)
 		}
 	}
-	a.lastPayloadSize = payload.Len()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.Timeout))
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, "POST", a.URL, payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", a.URL, &payload)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}

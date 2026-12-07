@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +18,7 @@ import (
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/metric"
+	"github.com/influxdata/telegraf/plugins/parsers/influx"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -432,21 +433,11 @@ func TestMultipleMeasurements(t *testing.T) {
 	require.True(t, measurementNames["mem"], "should have mem measurement")
 }
 
-func captureServer(t *testing.T) (*httptest.Server, *[][]byte) {
-	t.Helper()
+func TestWriteSparse(t *testing.T) {
 	var mu sync.Mutex
 	var bodies [][]byte
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var reader io.Reader = r.Body
-		if r.Header.Get("Content-Encoding") == "gzip" {
-			gz, err := gzip.NewReader(r.Body)
-			if err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			reader = gz
-		}
-		data, err := io.ReadAll(reader)
+		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -456,12 +447,7 @@ func captureServer(t *testing.T) (*httptest.Server, *[][]byte) {
 		mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	t.Cleanup(ts.Close)
-	return ts, &bodies
-}
-
-func TestWriteSparse(t *testing.T) {
-	ts, bodies := captureServer(t)
+	defer ts.Close()
 
 	plugin := &Arc{
 		URL:             ts.URL,
@@ -481,9 +467,11 @@ func TestWriteSparse(t *testing.T) {
 		metric.New("prometheus", map[string]string{"job": "c"}, map[string]any{"up": float64(0), "ok": true}, time.Unix(4, 0)),
 	}
 	require.NoError(t, plugin.Write(metrics))
-	require.Len(t, *bodies, 1)
 
-	decoded, _, err := msgp.ReadIntfBytes((*bodies)[0])
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, bodies, 1)
+	decoded, _, err := msgp.ReadIntfBytes(bodies[0])
 	require.NoError(t, err)
 	expected := map[string]any{
 		"m": "prometheus",
@@ -524,7 +512,20 @@ func TestWriteCollision(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ts, bodies := captureServer(t)
+			var mu sync.Mutex
+			var bodies [][]byte
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, err := io.ReadAll(r.Body)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				bodies = append(bodies, data)
+				mu.Unlock()
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer ts.Close()
 
 			plugin := &Arc{
 				URL:             ts.URL,
@@ -543,9 +544,14 @@ func TestWriteCollision(t *testing.T) {
 				metric.New("cpu", map[string]string{"host": "b"}, map[string]any{"usage": float64(2)}, time.Unix(2, 0)),
 			}
 			require.NoError(t, plugin.Write(metrics))
-			require.Len(t, *bodies, 1)
 
-			decoded, _, err := msgp.ReadIntfBytes((*bodies)[0])
+			// Nothing is sent if no measurement remains
+			require.NoError(t, plugin.Write(metrics[1:2]))
+
+			mu.Lock()
+			defer mu.Unlock()
+			require.Len(t, bodies, 1)
+			decoded, _, err := msgp.ReadIntfBytes(bodies[0])
 			require.NoError(t, err)
 			expected := map[string]any{
 				"m": "cpu",
@@ -556,49 +562,77 @@ func TestWriteCollision(t *testing.T) {
 				},
 			}
 			require.Equal(t, expected, decoded)
-
-			// Nothing is sent if no measurement remains
-			require.NoError(t, plugin.Write(metrics[1:2]))
-			require.Len(t, *bodies, 1)
 		})
 	}
 }
 
-func TestWriteDeterministic(t *testing.T) {
-	ts, bodies := captureServer(t)
-
-	plugin := &Arc{
-		URL:     ts.URL,
-		Timeout: config.Duration(5 * time.Second),
-		Log:     testutil.Logger{},
+func BenchmarkWrite(b *testing.B) {
+	tests := []struct {
+		name     string
+		filename string
+		encoding string
+	}{
+		{
+			name:     "sparse identity",
+			filename: "sparse.influx",
+			encoding: "identity",
+		},
+		{
+			name:     "sparse gzip",
+			filename: "sparse.influx",
+			encoding: "gzip",
+		},
+		{
+			name:     "dense identity",
+			filename: "dense.influx",
+			encoding: "identity",
+		},
+		{
+			name:     "dense gzip",
+			filename: "dense.influx",
+			encoding: "gzip",
+		},
+		{
+			name:     "many measurements identity",
+			filename: "measurements.influx",
+			encoding: "identity",
+		},
+		{
+			name:     "many measurements gzip",
+			filename: "measurements.influx",
+			encoding: "gzip",
+		},
 	}
-	require.NoError(t, plugin.Init())
-	require.NoError(t, plugin.Connect())
 
-	metrics := make([]telegraf.Metric, 0, 60)
-	for i := range 60 {
-		metrics = append(metrics, metric.New(
-			"m"+strconv.Itoa(i%3),
-			map[string]string{"t" + strconv.Itoa(i%5): "v"},
-			map[string]any{"f" + strconv.Itoa(i%7): float64(i)},
-			time.Unix(int64(i), 0),
-		))
-	}
+	for _, tt := range tests {
+		b.Run(tt.name, func(b *testing.B) {
+			parser := &influx.Parser{}
+			require.NoError(b, parser.Init())
+			metrics, err := testutil.ParseMetricsFromFile(filepath.Join("testdata", tt.filename), parser)
+			require.NoError(b, err)
 
-	// Repeated writes reuse the gzip writer and must produce the same payload
-	for range 3 {
-		require.NoError(t, plugin.Write(metrics))
-	}
-	require.Len(t, *bodies, 3)
-	require.Equal(t, (*bodies)[0], (*bodies)[1])
-	require.Equal(t, (*bodies)[0], (*bodies)[2])
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := io.Copy(io.Discard, r.Body); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer ts.Close()
 
-	decoded, _, err := msgp.ReadIntfBytes((*bodies)[0])
-	require.NoError(t, err)
-	messages, ok := decoded.([]any)
-	require.True(t, ok)
-	require.Len(t, messages, 3)
-	for i, msg := range messages {
-		require.Equal(t, "m"+strconv.Itoa(i), msg.(map[string]any)["m"])
+			plugin := &Arc{
+				URL:             ts.URL,
+				Timeout:         config.Duration(5 * time.Second),
+				ContentEncoding: tt.encoding,
+				Log:             testutil.Logger{},
+			}
+			require.NoError(b, plugin.Init())
+			require.NoError(b, plugin.Connect())
+
+			b.ReportAllocs()
+			for b.Loop() {
+				require.NoError(b, plugin.Write(metrics))
+			}
+		})
 	}
 }
