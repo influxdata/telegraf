@@ -9,6 +9,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1111,4 +1114,129 @@ func TestPrometheusGatherStatsUnregistersStaleURL(t *testing.T) {
 		map[string]string{"url": ts2.URL, "status": "success"}))
 	require.Nil(t, p.Statistics.Get("prometheus", "gathers_total",
 		map[string]string{"url": ts2.URL, "status": "failure"}))
+}
+
+func TestMaxParallelScrapesLimit(t *testing.T) {
+	for _, limit := range []uint16{1, 3} {
+		t.Run(fmt.Sprintf("limit %d", limit), func(t *testing.T) {
+			var inFlight, maxInFlight, requests atomic.Int64
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				current := inFlight.Add(1)
+				defer inFlight.Add(-1)
+				for {
+					m := maxInFlight.Load()
+					if current <= m || maxInFlight.CompareAndSwap(m, current) {
+						break
+					}
+				}
+				requests.Add(1)
+				time.Sleep(20 * time.Millisecond)
+				if _, err := w.Write([]byte("up 1\n")); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			defer ts.Close()
+
+			urls := make([]string, 0, 8)
+			for i := range 8 {
+				urls = append(urls, fmt.Sprintf("%s/metrics%d", ts.URL, i))
+			}
+
+			p := &Prometheus{
+				URLs:               urls,
+				MaxParallelScrapes: limit,
+				Statistics:         selfstat.NewCollector(nil),
+				Log:                testutil.Logger{},
+			}
+			require.NoError(t, p.Init())
+
+			var acc testutil.Accumulator
+			require.NoError(t, p.Gather(&acc))
+			require.Empty(t, acc.Errors)
+			require.EqualValues(t, 8, requests.Load())
+			require.EqualValues(t, 8, acc.NMetrics())
+			require.LessOrEqual(t, maxInFlight.Load(), int64(limit))
+		})
+	}
+}
+
+func TestMaxParallelScrapesUnlimited(t *testing.T) {
+	// Every request blocks until all targets are being scraped at the same
+	// time, so the scrapes only succeed if they run in parallel.
+	var arrived sync.WaitGroup
+	arrived.Add(8)
+	all := make(chan struct{})
+	go func() {
+		arrived.Wait()
+		close(all)
+	}()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		arrived.Done()
+		select {
+		case <-all:
+		case <-time.After(5 * time.Second):
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if _, err := w.Write([]byte("up 1\n")); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer ts.Close()
+
+	urls := make([]string, 0, 8)
+	for i := range 8 {
+		urls = append(urls, fmt.Sprintf("%s/metrics%d", ts.URL, i))
+	}
+
+	p := &Prometheus{
+		URLs:       urls,
+		Statistics: selfstat.NewCollector(nil),
+		Log:        testutil.Logger{},
+	}
+	require.NoError(t, p.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, p.Gather(&acc))
+	require.Empty(t, acc.Errors)
+	require.EqualValues(t, 8, acc.NMetrics())
+}
+
+func TestMaxParallelScrapesOrder(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		order = append(order, r.URL.Path)
+		mu.Unlock()
+		if _, err := w.Write([]byte("up 1\n")); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer ts.Close()
+
+	urls := make([]string, 0, 8)
+	for i := range 8 {
+		urls = append(urls, fmt.Sprintf("%s/metrics%d", ts.URL, i))
+	}
+	slices.Reverse(urls)
+	p := &Prometheus{
+		URLs:               urls,
+		MaxParallelScrapes: 1,
+		Statistics:         selfstat.NewCollector(nil),
+		Log:                testutil.Logger{},
+	}
+	require.NoError(t, p.Init())
+
+	for range 2 {
+		var acc testutil.Accumulator
+		require.NoError(t, p.Gather(&acc))
+		require.Empty(t, acc.Errors)
+	}
+
+	expected := make([]string, 0, 8)
+	for i := range 8 {
+		expected = append(expected, fmt.Sprintf("/metrics%d", i))
+	}
+	require.Equal(t, slices.Concat(expected, expected), order)
 }

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alitto/pond/v2"
 	"github.com/prometheus/common/expfmt"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
@@ -60,7 +61,7 @@ type Prometheus struct {
 	MetricVersion        int               `toml:"metric_version"`
 	URLTag               string            `toml:"url_tag"`
 	IgnoreTimestamp      bool              `toml:"ignore_timestamp"`
-	MaxParallelScrapes   int               `toml:"max_parallel_scrapes"`
+	MaxParallelScrapes   uint16            `toml:"max_parallel_scrapes"`
 
 	// Kubernetes service discovery
 	MonitorPods                 bool                `toml:"monitor_kubernetes_pods"`
@@ -147,10 +148,6 @@ func (*Prometheus) SampleConfig() string {
 }
 
 func (p *Prometheus) Init() error {
-	if p.MaxParallelScrapes < 0 {
-		return fmt.Errorf("invalid 'max_parallel_scrapes' setting %d, must not be negative", p.MaxParallelScrapes)
-	}
-
 	// Setup content-type override if requested
 	switch p.ContentTypeOverride {
 	case "": // No override
@@ -306,8 +303,6 @@ func (p *Prometheus) Start(_ telegraf.Accumulator) error {
 }
 
 func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
-	var wg sync.WaitGroup
-
 	allURLs, err := p.getAllURLs()
 	if err != nil {
 		return err
@@ -315,20 +310,15 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 
 	p.unregisterStaleStats(allURLs)
 
-	// Limit the number of scrapes in flight if requested. The targets are
-	// scraped in a fixed order, so each target keeps its position within a
-	// collection and its scrape interval stays regular.
-	var slots chan struct{}
-	if p.MaxParallelScrapes > 0 {
-		slots = make(chan struct{}, p.MaxParallelScrapes)
-	}
-
+	// Scrape the targets using a pool limited to the configured number of
+	// parallel scrapes (zero means no limit). The targets are submitted in a
+	// fixed order so that, with a limit, each target keeps its position within
+	// a collection and its scrape interval stays regular.
+	pool := pond.NewPool(int(p.MaxParallelScrapes))
+	tasks := make([]pond.Task, 0, len(allURLs))
 	for _, key := range slices.Sorted(maps.Keys(allURLs)) {
 		target := allURLs[key]
-		if slots != nil {
-			slots <- struct{}{}
-		}
-		wg.Add(1)
+
 		// Create internal metrics for the URL
 		urlStr := target.url.String()
 		p.statURLs[urlStr] = struct{}{}
@@ -336,12 +326,8 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 		gathersTotalSuccessStat := p.Statistics.Register("prometheus", "gathers_total", map[string]string{"url": urlStr, "status": "success"})
 		gathersTotalFailureStat := p.Statistics.Register("prometheus", "gathers_total", map[string]string{"url": urlStr, "status": "failure"})
 
-		go func(serviceURL urlAndAddress) {
-			defer wg.Done()
-			if slots != nil {
-				defer func() { <-slots }()
-			}
-			requestFields, tags, err := p.gatherURL(serviceURL, acc)
+		tasks = append(tasks, pool.Submit(func() {
+			requestFields, tags, err := p.gatherURL(target, acc)
 			if err != nil {
 				gathersTotalFailureStat.Incr(1)
 				connectStat.Set(0)
@@ -355,10 +341,14 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 			if p.EnableRequestMetrics {
 				acc.AddFields("prometheus_request", requestFields, tags)
 			}
-		}(target)
+		}))
 	}
+	pool.StopAndWait()
 
-	wg.Wait()
+	// Report panics recovered by the pool
+	for _, task := range tasks {
+		acc.AddError(task.Wait())
+	}
 
 	return nil
 }
