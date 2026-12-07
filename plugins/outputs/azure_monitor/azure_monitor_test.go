@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -395,6 +399,114 @@ func TestWriteRejectedBatch(t *testing.T) {
 	require.ErrorAs(t, plugin.Write(input), &writeErr)
 	require.Empty(t, writeErr.MetricsAccept)
 	require.Equal(t, []int{0, 1}, writeErr.MetricsReject)
+}
+
+func TestWriteAcceptOnlySentMetrics(t *testing.T) {
+	// Set up a fake environment for Authorizer
+	t.Setenv("AZURE_CLIENT_ID", "fake")
+	t.Setenv("AZURE_USERNAME", "fake")
+	t.Setenv("AZURE_PASSWORD", "fake")
+
+	// Setup three metrics where any two fit into one request but all three
+	// exceed the maximum request body size. Use distinct tag keys as the
+	// plugin aggregates metrics with the same tag keys.
+	tref := time.Now().Truncate(time.Minute)
+	fields := map[string]any{
+		"min":   float64(42),
+		"max":   float64(42),
+		"sum":   float64(42),
+		"count": int64(1),
+	}
+	padding := strings.Repeat("x", maxRequestBodySize/3)
+	input := make([]telegraf.Metric, 0, 3)
+	for i := range 3 {
+		tags := map[string]string{"id": strconv.Itoa(i), "pad" + strconv.Itoa(i): padding}
+		input = append(input, metric.New("cpu-value", tags, fields, tref))
+	}
+
+	// Setup test server accepting the first request and failing all
+	// following ones with a retryable error
+	var mu sync.Mutex
+	var calls int
+	var received []int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		calls++
+		if calls > 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		gz, err := gzip.NewReader(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			t.Logf("cannot create gzip reader: %v", err)
+			t.Fail()
+			return
+		}
+		scanner := bufio.NewScanner(gz)
+		scanner.Buffer(nil, maxRequestBodySize)
+		for scanner.Scan() {
+			var m azureMonitorMetric
+			if err := json.Unmarshal(scanner.Bytes(), &m); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				t.Logf("cannot unmarshal JSON: %v", err)
+				t.Fail()
+				return
+			}
+			for _, s := range m.Data.BaseData.Series {
+				id, err := strconv.Atoi(s.DimensionValues[0])
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					t.Logf("cannot parse id: %v", err)
+					t.Fail()
+					return
+				}
+				received = append(received, id)
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			t.Logf("cannot read body: %v", err)
+			t.Fail()
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	// Setup plugin
+	plugin := AzureMonitor{
+		EndpointURL:          "http://" + ts.Listener.Addr().String(),
+		Region:               "test",
+		ResourceID:           "/test",
+		TimestampLimitPast:   config.Duration(30 * time.Minute),
+		TimestampLimitFuture: config.Duration(5 * time.Minute),
+		Log:                  testutil.Logger{},
+		timeFunc:             func() time.Time { return tref },
+	}
+	require.NoError(t, plugin.Init())
+
+	// Override with testing setup
+	plugin.preparer = autorest.CreatePreparer(autorest.NullAuthorizer{}.WithAuthorization())
+	require.NoError(t, plugin.Connect())
+	defer plugin.Close()
+
+	// Only the metrics of the successful first request must be accepted,
+	// the metric of the failed request must be kept for retrying
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(input), &writeErr)
+	require.Empty(t, writeErr.MetricsReject)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, 2, calls)
+	require.Len(t, received, 2)
+	slices.Sort(received)
+	slices.Sort(writeErr.MetricsAccept)
+	require.Equal(t, received, writeErr.MetricsAccept)
 }
 
 func TestWriteTimelimits(t *testing.T) {
