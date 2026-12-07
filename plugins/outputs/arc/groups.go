@@ -1,6 +1,7 @@
 package arc
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/tinylib/msgp/msgp"
@@ -44,8 +45,12 @@ func (g *group) addCell(key string, value any) {
 
 	// The column name "time" is reserved for the timestamp and each column
 	// can only hold one value per row.
+	if key == "time" {
+		g.err = errors.New(`column "time" is reserved for the timestamp`)
+		return
+	}
 	cells, found := g.columns[key]
-	if key == "time" || (found && cells[len(cells)-1].row == g.rows) {
+	if found && cells[len(cells)-1].row == g.rows {
 		g.err = fmt.Errorf("column %q has multiple entries in one row; potential field and tag name collision", key)
 		return
 	}
