@@ -100,6 +100,7 @@ type Prometheus struct {
 	client      *http.Client
 	headers     map[string]string
 	contentType string
+	pool        pond.Pool
 
 	nsStore          cache.Store
 	nsAnnotationPass []models.TagFilter
@@ -170,6 +171,9 @@ func (p *Prometheus) Init() error {
 	default:
 		return fmt.Errorf("invalid 'content_type_override' setting %q", p.ContentTypeOverride)
 	}
+
+	// Pool limiting the number of parallel scrapes, zero means no limit
+	p.pool = pond.NewPool(int(p.MaxParallelScrapes))
 
 	// Config processing for node scrape scope for monitor_kubernetes_pods
 	p.isNodeScrapeScope = strings.EqualFold(p.PodScrapeScope, "node")
@@ -310,11 +314,9 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 
 	p.unregisterStaleStats(allURLs)
 
-	// Scrape the targets using a pool limited to the configured number of
-	// parallel scrapes (zero means no limit). The targets are submitted in a
-	// fixed order so that, with a limit, each target keeps its position within
-	// a collection and its scrape interval stays regular.
-	pool := pond.NewPool(int(p.MaxParallelScrapes))
+	// Queue the targets in a fixed order so that, with a limit on parallel
+	// scrapes, each target keeps its position within a collection and its
+	// scrape interval stays regular.
 	tasks := make([]pond.Task, 0, len(allURLs))
 	for _, key := range slices.Sorted(maps.Keys(allURLs)) {
 		target := allURLs[key]
@@ -326,7 +328,7 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 		gathersTotalSuccessStat := p.Statistics.Register("prometheus", "gathers_total", map[string]string{"url": urlStr, "status": "success"})
 		gathersTotalFailureStat := p.Statistics.Register("prometheus", "gathers_total", map[string]string{"url": urlStr, "status": "failure"})
 
-		tasks = append(tasks, pool.Submit(func() {
+		tasks = append(tasks, p.pool.Submit(func() {
 			requestFields, tags, err := p.gatherURL(target, acc)
 			if err != nil {
 				gathersTotalFailureStat.Incr(1)
@@ -343,9 +345,8 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 			}
 		}))
 	}
-	pool.StopAndWait()
 
-	// Report panics recovered by the pool
+	// Wait for all scrapes and report panics recovered by the pool
 	for _, task := range tasks {
 		acc.AddError(task.Wait())
 	}
