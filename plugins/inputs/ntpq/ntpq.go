@@ -312,8 +312,8 @@ func processLine(line string) (string, []string) {
 	// if there is an ntpq state prefix, remove it and make it it's own tag
 	// see https://github.com/influxdata/telegraf/issues/1161
 	var prefix string
-	if strings.ContainsAny(string(line[0]), "*#o+x.-") {
-		prefix = string(line[0])
+	if strings.ContainsAny(line[:1], "*#o+x.-") {
+		prefix = line[:1]
 		line = line[1:]
 	}
 	line = reBrackets.ReplaceAllString(line, "")
