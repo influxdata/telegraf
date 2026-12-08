@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -253,6 +254,7 @@ func TestLoggingNoPrefix(t *testing.T) {
 		Signal:       "STDIN",
 		StopOnError:  true,
 		RestartDelay: config.Duration(100 * time.Millisecond),
+		BufferSize:   config.Size(64 * 1024),
 		Log:          &l,
 	}
 
@@ -325,6 +327,7 @@ func TestLoggingWithPrefix(t *testing.T) {
 				Signal:       "STDIN",
 				StopOnError:  true,
 				RestartDelay: config.Duration(100 * time.Millisecond),
+				BufferSize:   config.Size(64 * 1024),
 				Log:          &l,
 			}
 
@@ -366,6 +369,61 @@ func TestLoggingWithPrefix(t *testing.T) {
 			}
 			require.Equal(t, 1, levels[tt.level])
 			require.Len(t, levels, 1)
+		})
+	}
+}
+
+func TestLongLinesOnStderr(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	long := strings.Repeat("a", 70_000)
+	tests := []struct {
+		name       string
+		bufferSize config.Size
+		expected   string
+	}{
+		{
+			name:       "default buffer logs the start of the line",
+			bufferSize: config.Size(64 * 1024),
+			expected:   long[:64*1024-3] + " [...]",
+		},
+		{name: "larger buffer logs the line", bufferSize: config.Size(128 * 1024), expected: long},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger := &testutil.CaptureLogger{}
+			plugin := &Execd{
+				Command:      []string{exe, "-mode", "long-stderr"},
+				Environment:  []string{"PLUGINS_INPUTS_EXECD_MODE=application"},
+				Signal:       "none",
+				RestartDelay: config.Duration(5 * time.Second),
+				BufferSize:   tt.bufferSize,
+				Log:          logger,
+			}
+
+			parser := models.NewRunningParser(&influx.Parser{}, &models.ParserConfig{})
+			require.NoError(t, parser.Init())
+			plugin.SetParser(parser)
+
+			var acc testutil.Accumulator
+			require.NoError(t, plugin.Start(&acc))
+			defer plugin.Stop()
+
+			require.Eventually(t, func() bool {
+				return acc.NMetrics() >= 1
+			}, 3*time.Second, 100*time.Millisecond)
+
+			// The short lines after the long one show that reading went on.
+			short := strings.Repeat("b", 1_000)
+			require.Eventually(t, func() bool {
+				var found, next bool
+				for _, m := range logger.Messages() {
+					found = found || m.Text == tt.expected
+					next = next || m.Text == short
+				}
+				return found && next
+			}, 3*time.Second, 100*time.Millisecond)
 		})
 	}
 }
@@ -429,6 +487,11 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	case "long-stderr":
+		if err := runLongStderrProgram(); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 	os.Exit(23)
 }
@@ -478,4 +541,15 @@ func runLoggingProgram() error {
 		}
 	}
 	return nil
+}
+
+func runLongStderrProgram() error {
+	// One line over the default limit, then enough output to fill the pipe
+	fmt.Fprintln(os.Stderr, "I! "+strings.Repeat("a", 70_000))
+	for range 100 {
+		fmt.Fprintln(os.Stderr, "I! "+strings.Repeat("b", 1_000))
+	}
+	fmt.Fprintln(os.Stdout, "test value=1i 0")
+	_, err := io.Copy(io.Discard, os.Stdin)
+	return err
 }
