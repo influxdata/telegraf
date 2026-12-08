@@ -178,6 +178,47 @@ func TestTagConversions(t *testing.T) {
 	}
 }
 
+func TestTagConversionsVisitAllTags(t *testing.T) {
+	tests := []struct {
+		name      string
+		converter converter
+		expected  map[string]string
+	}{
+		{
+			name: "result key",
+			converter: converter{
+				Key:         "*_code",
+				Pattern:     `^(\d)\d\d$`,
+				Replacement: "${1}xx",
+				ResultKey:   "a_class",
+			},
+			expected: map[string]string{"aa": "x", "b_code": "200", "c_code": "404", "a_class": "4xx"},
+		},
+		{
+			name: "named groups",
+			converter: converter{
+				Key:     "*_code",
+				Pattern: `^(?P<a_class>\d)\d\d$`,
+			},
+			expected: map[string]string{"aa": "x", "b_code": "200", "c_code": "404", "a_class": "4"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plugin := &Regex{Tags: []converter{tt.converter}, Log: testutil.Logger{}}
+			require.NoError(t, plugin.Init())
+
+			m := metric.New("app", map[string]string{"b_code": "200", "c_code": "404"}, map[string]any{"value": 1}, time.Unix(0, 0))
+			// Adding a tag, as an earlier processor might, leaves spare capacity
+			// in the tag list, so tags added by the conversion are inserted in place
+			m.AddTag("aa", "x")
+
+			processed := plugin.Apply(m)
+			require.Equal(t, tt.expected, processed[0].Tags())
+		})
+	}
+}
+
 func TestMetricNameConversions(t *testing.T) {
 	inputTemplate := []telegraf.Metric{
 		metric.New(
