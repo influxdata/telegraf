@@ -172,8 +172,8 @@ containing the persisted token.
     - `room` - The name of the room
     - `device` - The name of the device
   - fields
-    - `battery_level` (int) - Power source status (normal, low, critical)
-    - `battery_state` (string) - Battery charge level (in %)
+    - `battery_level` (int) - Battery charge level (in %)
+    - `battery_state` (string) - Power source status (normal, low, critical)
 
 ## Example Output
 
