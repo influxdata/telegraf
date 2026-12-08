@@ -284,11 +284,11 @@ type AgentConfig struct {
 	Statefile string `toml:"statefile"`
 
 	// Flag to always keep tags explicitly defined in the plugin itself and
-	// ensure those tags always pass filtering.
+	// ensure those tags always pass filtering. Only applies to inputs.
 	AlwaysIncludeLocalTags bool `toml:"always_include_local_tags"`
 
 	// Flag to always keep tags explicitly defined in the global tags section
-	// and ensure those tags always pass filtering.
+	// and ensure those tags always pass filtering. Only applies to inputs.
 	AlwaysIncludeGlobalTags bool `toml:"always_include_global_tags"`
 
 	// Flag to skip running processors after aggregators

@@ -354,12 +354,12 @@ The agent table configures Telegraf and the defaults used across all plugins.
 - **always_include_local_tags**:
   Ensure tags explicitly defined in a plugin will *always* pass tag-filtering
   via `taginclude` or `tagexclude`. This removes the need to specify local tags
-  twice.
+  twice. This setting only applies to input plugins.
 
 - **always_include_global_tags**:
   Ensure tags explicitly defined in the `global_tags` section will *always* pass
   tag-filtering   via `taginclude` or `tagexclude`. This removes the need to
-  specify those tags twice.
+  specify those tags twice. This setting only applies to input plugins.
 
 - **skip_processors_before_aggregators**:
   By default, processors are run before aggregators. Changing
