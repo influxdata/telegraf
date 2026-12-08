@@ -457,13 +457,15 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 		// At this point we should return the default locations for system-wide
 		// configurations. Ignore non-existing entries.
 		if len(configurations) == 0 {
-			if _, err := os.Stat(os.ExpandEnv(defaultConfigFileLocation)); err == nil {
-				configurations = append(configurations, defaultConfigFileLocation)
+			fn := os.ExpandEnv(defaultConfigFileLocation)
+			if _, err := os.Stat(fn); err == nil {
+				configurations = append(configurations, fn)
 			}
 
 			// Silently ignore a non-existing default directory
-			if _, err := os.Stat(os.ExpandEnv(defaultConfigDirLocation)); err == nil {
-				directories = append(directories, defaultConfigDirLocation)
+			dir := os.ExpandEnv(defaultConfigDirLocation)
+			if _, err := os.Stat(dir); err == nil {
+				directories = append(directories, dir)
 			}
 		}
 	} else {

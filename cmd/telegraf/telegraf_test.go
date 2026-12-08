@@ -234,6 +234,7 @@ func TestGetConfigFilesDefaults(t *testing.T) {
 		dirMode     os.FileMode
 		remote      string
 		nonRoot     bool
+		envVar      bool
 		expected    []string
 		expectedErr string
 	}{
@@ -278,6 +279,17 @@ func TestGetConfigFilesDefaults(t *testing.T) {
 			expectedErr: "no configuration files found",
 		},
 		{
+			name:    "environment variable in locations",
+			file:    true,
+			dirMode: 0700,
+			envVar:  true,
+			expected: []string{
+				"telegraf.conf",
+				filepath.Join("telegraf.d", "inputs.conf"),
+				filepath.Join("telegraf.d", "outputs.conf"),
+			},
+		},
+		{
 			name:     "remote",
 			remote:   "http://localhost/telegraf.conf",
 			expected: []string{"http://localhost/telegraf.conf"},
@@ -306,8 +318,15 @@ func TestGetConfigFilesDefaults(t *testing.T) {
 				}()
 			}
 
-			// Point the default locations to the test directory
-			setDefaultConfigLocations(t, fn, dir)
+			// Point the default locations to the test directory, optionally
+			// using an environment variable as done for Windows
+			defaultFile, defaultDir := fn, dir
+			if tt.envVar {
+				t.Setenv("TELEGRAF_TEST_DEFAULT_ROOT", root)
+				defaultFile = filepath.Join("${TELEGRAF_TEST_DEFAULT_ROOT}", "telegraf.conf")
+				defaultDir = filepath.Join("${TELEGRAF_TEST_DEFAULT_ROOT}", "telegraf.d")
+			}
+			setDefaultConfigLocations(t, defaultFile, defaultDir)
 			if tt.remote != "" {
 				t.Setenv("TELEGRAF_CONFIG_PATH", tt.remote)
 			}
