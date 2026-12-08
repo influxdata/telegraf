@@ -28,6 +28,11 @@
   previously collapsed onto one series and now split per GPU, so queries and
   dashboards grouping these metrics should account for the new tag. The extra
   cardinality is bounded by the number of GPUs.
+- PR [#20310](https://github.com/influxdata/telegraf/pull/20310) makes
+  `inputs.amd_rocm_smi` report the full `card_series`, `card_model` and
+  `card_vendor` strings instead of their first word, for example
+  `Advanced Micro Devices, Inc. [AMD/ATI]` instead of `Advanced`. Please check
+  queries, dashboards and processors matching on these fields.
 - PR [#19558](https://github.com/influxdata/telegraf/pull/19558) changes the
   filenames written by `outputs.parquet` from
   `<measurement>-<YYYY-MM-DD>-<unix-seconds>.parquet` to
