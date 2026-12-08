@@ -353,6 +353,8 @@ func convertField(v any) any {
 		return uint64(v)
 	case float32:
 		return float64(v)
+	case time.Time:
+		return v
 	case *float64:
 		if v != nil {
 			return *v
