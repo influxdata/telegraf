@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/filter"
@@ -76,25 +77,23 @@ func (s *switcher) match(value string) (string, bool) {
 	return "", false
 }
 
-// applyTags collects the results before writing them, because AddTag inserts
-// into the sorted slice returned by TagList and would shift the tags not yet
-// visited.
+// applyTags ranges over a copy of the tags, because AddTag inserts into the
+// sorted slice returned by TagList and would shift the tags not yet visited.
 func (s *switcher) applyTags(m telegraf.Metric) {
-	var results []telegraf.Tag
-	for _, tag := range m.TagList() {
+	for _, tag := range slices.Clone(m.TagList()) {
 		if !s.filter.Match(tag.Key) {
 			continue
 		}
-		if result, ok := s.match(tag.Value); ok {
-			target := s.Target
-			if target == "" {
-				target = tag.Key
-			}
-			results = append(results, telegraf.Tag{Key: target, Value: result})
+		result, ok := s.match(tag.Value)
+		if !ok {
+			continue
 		}
-	}
-	for _, r := range results {
-		m.AddTag(r.Key, r.Value)
+
+		target := s.Target
+		if target == "" {
+			target = tag.Key
+		}
+		m.AddTag(target, result)
 	}
 }
 
