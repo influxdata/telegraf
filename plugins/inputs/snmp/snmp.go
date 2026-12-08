@@ -97,6 +97,10 @@ func (s *Snmp) Init() error {
 	return nil
 }
 
+func (*Snmp) Start(telegraf.Accumulator) error {
+	return nil
+}
+
 func (s *Snmp) Gather(acc telegraf.Accumulator) error {
 	var wg sync.WaitGroup
 	for i, agent := range s.Agents {
@@ -140,6 +144,14 @@ func (s *Snmp) Gather(acc telegraf.Accumulator) error {
 	wg.Wait()
 
 	return nil
+}
+
+func (s *Snmp) Stop() {
+	for _, gs := range s.connectionCache {
+		if gs != nil {
+			gs.Close()
+		}
+	}
 }
 
 func (s *Snmp) gatherTable(acc telegraf.Accumulator, gs snmp.Connection, t snmp.Table, topTags map[string]string, walk bool) error {

@@ -12,6 +12,7 @@ import (
 	"github.com/gosnmp/gosnmp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/plugins/common/snmp"
 	"github.com/influxdata/telegraf/testutil"
@@ -607,6 +608,22 @@ func TestGatherClosesConnectionOnError(t *testing.T) {
 	// The failed connection is closed so the next request reconnects
 	require.True(t, conn.closed)
 	require.Same(t, conn, s.connectionCache[0])
+}
+
+func TestStopClosesConnections(t *testing.T) {
+	conn1 := &testSNMPConnection{host: "tsc1"}
+	conn2 := &testSNMPConnection{host: "tsc2"}
+	var plugin telegraf.Input = &Snmp{
+		Agents:          []string{"agent1", "agent2", "agent3"},
+		connectionCache: []snmp.Connection{conn1, nil, conn2},
+	}
+
+	service, ok := plugin.(telegraf.ServiceInput)
+	require.True(t, ok)
+	service.Stop()
+
+	require.True(t, conn1.closed)
+	require.True(t, conn2.closed)
 }
 
 func TestGather_host(t *testing.T) {
