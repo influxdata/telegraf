@@ -30,10 +30,6 @@ This example writes bare Avro binary records using an inline schema:
   ## Optional schema ID. A non-zero ID adds the Confluent wire-format header.
   # avro_schema_id = 0
 
-  ## Optional schema and ID for an encoded message key (Kafka output only).
-  # avro_key_schema = ""
-  # avro_key_schema_id = 0
-
   ## Optional record fields for the measurement name and timestamp.
   # avro_measurement_field = ""
   # avro_timestamp = ""
@@ -45,13 +41,12 @@ This example writes bare Avro binary records using an inline schema:
   avro_timestamp_format = "unix_ms"
 ```
 
-### Schema Registry and Kafka keys
+### Schema Registry
 
-Configure a registry URL instead of inline schemas. `avro_schema_id` selects
-the value schema, and the optional `avro_key_schema_id` selects the key schema.
-The schemas must already be registered; this serializer does not register them
-or look up subject versions. Schemas must be self-contained: external schema
-references are not resolved.
+Configure a registry URL instead of an inline schema. `avro_schema_id` selects
+the schema. It must already be registered; this serializer does not register
+schemas or look up subject versions. Schemas must be self-contained: external
+schema references are not resolved.
 
 ```toml
 [[outputs.kafka]]
@@ -61,40 +56,32 @@ references are not resolved.
 
   ## Schema Registry URL. HTTP Basic authentication in the URL is supported.
   avro_schema_registry = "https://schema-registry.example.com"
-
-  ## Existing value and key schema IDs, independently configured.
   avro_schema_id = 10
-  avro_key_schema_id = 11
 
   ## Timeout for each schema lookup.
   # avro_schema_registry_timeout = "5s"
 
-  ## Optional TLS settings for Schema Registry, separate from the broker TLS.
-  [outputs.kafka.avro_schema_registry_tls]
-    tls_ca = "/etc/telegraf/schema-registry-ca.pem"
-    # tls_cert = "/etc/telegraf/schema-registry-client.pem"
-    # tls_key = "/etc/telegraf/schema-registry-client-key.pem"
+  ## Optional CA certificate, using the same setting as the Avro parser.
+  # avro_schema_registry_cert = "/etc/telegraf/schema-registry-ca.pem"
 ```
 
-The serializer fetches and compiles each configured schema once during
-initialization. If key and value use the same ID, it performs one lookup.
-Serialization then uses the cached codecs without further HTTP requests.
-An unavailable registry, an invalid schema, or a failed TLS check prevents
-initialization instead of sending undecodable data.
+Initialization validates the local configuration without contacting the registry.
+The first serialization fetches and compiles the configured schema. Failed
+lookups return a serialization error and are retried on the next serialization.
+After a successful lookup, the cached codec is used without further HTTP requests.
+A registry outage therefore does not prevent the agent from starting, and does
+not affect serialization after the schema has been cached.
 
-Both the key and value use Confluent wire format: a zero magic byte, the
-four-byte schema ID in network byte order, and the Avro record. An encoded key
-takes precedence over Kafka's `routing_key` and `routing_tag`. Without a key
-schema, the existing Kafka routing-key behavior is preserved. Other outputs
-use the value only.
+Values use Confluent wire format when a schema ID is configured: a zero magic
+byte, the four-byte schema ID in network byte order, and the Avro record.
+Kafka's existing routing-key configuration is unchanged.
 
 ## Metric mapping
 
 Each schema must describe a record. Its field names select metric fields or
 tags; a metric field takes precedence over a tag of the same name. Unselected
 metric fields and tags are ignored. The optional measurement and timestamp
-settings override metric values with matching names. Key and value schemas
-select independently from the same metric.
+settings override metric values with matching names.
 
 Avro defaults apply to absent values; absent required fields and incompatible
 types return a serialization error. Nullable unions and numeric schema types

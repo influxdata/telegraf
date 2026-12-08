@@ -5,30 +5,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/linkedin/goavro/v2"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
-	"github.com/influxdata/telegraf/plugins/common/tls"
+	commonavro "github.com/influxdata/telegraf/plugins/common/avro"
 	"github.com/influxdata/telegraf/plugins/serializers"
 )
 
 type Serializer struct {
-	Schema                string           `toml:"avro_schema"`
-	SchemaID              uint32           `toml:"avro_schema_id"`
-	KeySchema             string           `toml:"avro_key_schema"`
-	KeySchemaID           uint32           `toml:"avro_key_schema_id"`
-	SchemaRegistry        string           `toml:"avro_schema_registry"`
-	SchemaRegistryTimeout config.Duration  `toml:"avro_schema_registry_timeout"`
-	SchemaRegistryTLS     tls.ClientConfig `toml:"avro_schema_registry_tls"`
-	MeasurementField      string           `toml:"avro_measurement_field"`
-	Timestamp             string           `toml:"avro_timestamp"`
-	TimestampFormat       string           `toml:"avro_timestamp_format"`
+	Schema                string          `toml:"avro_schema"`
+	SchemaID              uint32          `toml:"avro_schema_id"`
+	SchemaRegistry        string          `toml:"avro_schema_registry"`
+	CaCertPath            string          `toml:"avro_schema_registry_cert"`
+	SchemaRegistryTimeout config.Duration `toml:"avro_schema_registry_timeout"`
+	MeasurementField      string          `toml:"avro_measurement_field"`
+	Timestamp             string          `toml:"avro_timestamp"`
+	TimestampFormat       string          `toml:"avro_timestamp_format"`
 
 	valueCodec *recordEncoder
-	keyCodec   *recordEncoder
+	registry   *commonavro.SchemaRegistry
+	mu         sync.Mutex
 	timeUnit   time.Duration
 }
 
@@ -49,58 +49,63 @@ func (s *Serializer) Init() error {
 		return errors.New("avro_measurement_field and avro_timestamp must differ")
 	}
 	if s.SchemaRegistry != "" {
-		if s.Schema != "" || s.KeySchema != "" {
+		if s.Schema != "" {
 			return errors.New("avro_schema_registry cannot be combined with inline schemas")
 		}
 		if s.SchemaID == 0 {
 			return errors.New("avro_schema_id is required with avro_schema_registry")
 		}
-	} else {
-		if s.Schema == "" {
-			return errors.New("avro_schema or avro_schema_registry is required")
+		timeout := time.Duration(s.SchemaRegistryTimeout)
+		if timeout < 0 {
+			return errors.New("avro_schema_registry_timeout must not be negative")
 		}
-		if s.KeySchemaID != 0 && s.KeySchema == "" {
-			return errors.New("avro_key_schema_id requires avro_key_schema")
+		if timeout == 0 {
+			timeout = 5 * time.Second
 		}
-	}
-
-	load := func(_ uint32, schema string) (*recordEncoder, error) {
-		return recordCodec(schema)
-	}
-	if s.SchemaRegistry != "" {
-		registry, err := s.newRegistry()
+		registry, err := commonavro.NewSchemaRegistry(s.SchemaRegistry, s.CaCertPath, timeout)
 		if err != nil {
 			return err
 		}
-		defer registry.client.CloseIdleConnections()
-		load = registry.codec
+		s.registry = registry
+		s.valueCodec = nil
+		return nil
 	}
-	codec, err := load(s.SchemaID, s.Schema)
+	if s.Schema == "" {
+		return errors.New("avro_schema or avro_schema_registry is required")
+	}
+	codec, err := recordCodec(s.Schema)
 	if err != nil {
-		return fmt.Errorf("loading Avro value schema failed: %w", err)
+		return fmt.Errorf("loading Avro schema failed: %w", err)
 	}
 	s.valueCodec = codec
-	s.keyCodec = nil
-	if s.KeySchema != "" || s.KeySchemaID != 0 {
-		s.keyCodec, err = load(s.KeySchemaID, s.KeySchema)
-		if err != nil {
-			return fmt.Errorf("loading Avro key schema failed: %w", err)
-		}
-	}
+	s.registry = nil
 	return nil
 }
 
-func (s *Serializer) Serialize(m telegraf.Metric) ([]byte, error) {
-	return s.encode(s.valueCodec, s.SchemaID, m)
+func (s *Serializer) encoder() (*recordEncoder, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.valueCodec != nil {
+		return s.valueCodec, nil
+	}
+	schema, err := s.registry.GetSchemaAndCodec(s.SchemaID)
+	if err != nil {
+		return nil, fmt.Errorf("loading Avro schema failed: %w", err)
+	}
+	codec, err := recordCodec(schema.Schema)
+	if err != nil {
+		return nil, fmt.Errorf("loading Avro schema failed: %w", err)
+	}
+	s.valueCodec = codec
+	return codec, nil
 }
 
-// SerializeKey encodes the independently configured key, or returns nil to keep
-// the output plugin's existing key selection.
-func (s *Serializer) SerializeKey(m telegraf.Metric) ([]byte, error) {
-	if s.keyCodec == nil {
-		return nil, nil
+func (s *Serializer) Serialize(m telegraf.Metric) ([]byte, error) {
+	codec, err := s.encoder()
+	if err != nil {
+		return nil, err
 	}
-	return s.encode(s.keyCodec, s.KeySchemaID, m)
+	return s.encode(codec, s.SchemaID, m)
 }
 
 func (s *Serializer) SerializeBatch(metrics []telegraf.Metric) ([]byte, error) {

@@ -162,13 +162,6 @@ func (k *Kafka) Write(metrics []telegraf.Metric) error {
 		metric, topic := k.getTopicName(metric)
 
 		buf, err := k.serializer.Serialize(metric)
-		var encodedKey []byte
-		if s, ok := k.serializer.(telegraf.KeySerializer); ok && err == nil {
-			encodedKey, err = s.SerializeKey(metric)
-			if err != nil {
-				err = fmt.Errorf("serializing message key failed: %w", err)
-			}
-		}
 		if err != nil {
 			k.Log.Debugf("Could not serialize metric: %v", err)
 			// Reject only this metric, including when sending the remaining
@@ -208,16 +201,12 @@ func (k *Kafka) Write(metrics []telegraf.Metric) error {
 		}
 
 		// Add the routing key if configured
-		if encodedKey != nil {
-			m.Key = sarama.ByteEncoder(encodedKey)
-		} else {
-			key, err := k.routingKey(metric)
-			if err != nil {
-				return fmt.Errorf("could not generate routing key: %w", err)
-			}
-			if key != "" {
-				m.Key = sarama.StringEncoder(key)
-			}
+		key, err := k.routingKey(metric)
+		if err != nil {
+			return fmt.Errorf("could not generate routing key: %w", err)
+		}
+		if key != "" {
+			m.Key = sarama.StringEncoder(key)
 		}
 
 		msgs = append(msgs, m)

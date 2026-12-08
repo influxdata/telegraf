@@ -280,13 +280,6 @@ to use them.
   #   my_value = 'bar-{{ .Field "my" }}-{{ .Field "value" }}'
 ```
 
-### Avro keys and values
-
-The [Avro serializer](/plugins/serializers/avro) can encode the message key and
-value with separate schemas and schema IDs. A configured Avro key takes
-precedence over `routing_key` and `routing_tag`. Without a key schema, the
-existing routing-key settings still apply.
-
 ### `max_retry`
 
 This option controls the number of retries before a failure notification is

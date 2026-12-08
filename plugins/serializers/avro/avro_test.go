@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,14 +22,13 @@ import (
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/metric"
-	"github.com/influxdata/telegraf/plugins/common/tls"
 	_ "github.com/influxdata/telegraf/plugins/outputs/file"
 	_ "github.com/influxdata/telegraf/plugins/outputs/kafka"
+	avroparser "github.com/influxdata/telegraf/plugins/parsers/avro"
 	"github.com/influxdata/telegraf/plugins/serializers/avro"
 )
 
 const valueSchema = `{"type":"record","name":"Metric","fields":[{"name":"value","type":"long"}]}`
-const keySchema = `{"type":"record","name":"Key","fields":[{"name":"host","type":"string"}]}`
 
 func decode(t *testing.T, schema string, data []byte) map[string]any {
 	t.Helper()
@@ -92,9 +92,6 @@ func TestSerialize(t *testing.T) {
 			data, err := s.Serialize(m)
 			require.NoError(t, err)
 			require.Equal(t, tt.expected, decode(t, tt.schema, data))
-			key, err := s.SerializeKey(m)
-			require.NoError(t, err)
-			require.Nil(t, key)
 		})
 	}
 }
@@ -124,17 +121,14 @@ func TestMetadata(t *testing.T) {
 	require.Equal(t, stamp.Unix(), decode(t, schema, data)["time"])
 }
 
-func TestConfluentKeysAndValues(t *testing.T) {
-	s := &avro.Serializer{Schema: valueSchema, SchemaID: 17, KeySchema: keySchema, KeySchemaID: 23}
+func TestConfluentValue(t *testing.T) {
+	s := &avro.Serializer{Schema: valueSchema, SchemaID: 17}
 	require.NoError(t, s.Init())
 	m := metric.New("test", map[string]string{"host": "node"}, map[string]any{"value": int64(42)}, time.Unix(1, 0))
 	value, err := s.Serialize(m)
 	require.NoError(t, err)
 	// Avro long 42 is zig-zag encoded as 84, after magic byte and schema ID.
 	require.Equal(t, []byte{0, 0, 0, 0, 17, 84}, value)
-	key, err := s.SerializeKey(m)
-	require.NoError(t, err)
-	require.Equal(t, []byte{0, 0, 0, 0, 23, 8, 'n', 'o', 'd', 'e'}, key)
 }
 
 func TestSerializeBatch(t *testing.T) {
@@ -180,77 +174,79 @@ func TestInvalidMetric(t *testing.T) {
 func TestInvalidConfig(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
-		serializer avro.Serializer
+		serializer *avro.Serializer
 	}{
-		{"missing schema", avro.Serializer{}},
-		{"invalid schema", avro.Serializer{Schema: "invalid"}},
-		{"non-record schema", avro.Serializer{Schema: `"long"`}},
-		{"bad key schema", avro.Serializer{Schema: valueSchema, KeySchema: "invalid"}},
-		{"missing key schema", avro.Serializer{Schema: valueSchema, KeySchemaID: 1}},
-		{"conflicting sources", avro.Serializer{Schema: valueSchema, SchemaRegistry: "http://localhost", SchemaID: 1}},
-		{"missing ID", avro.Serializer{SchemaRegistry: "http://localhost"}},
-		{"invalid timestamp", avro.Serializer{Schema: valueSchema, TimestampFormat: "invalid"}},
-		{"matching metadata", avro.Serializer{Schema: valueSchema, Timestamp: "same", MeasurementField: "same"}},
-		{"invalid URL", avro.Serializer{SchemaRegistry: "://invalid", SchemaID: 1}},
-		{"unsupported URL", avro.Serializer{SchemaRegistry: "file:///tmp/schema", SchemaID: 1}},
-		{"URL query", avro.Serializer{SchemaRegistry: "https://registry.test/?query=yes", SchemaID: 1}},
-		{"negative timeout", avro.Serializer{SchemaRegistry: "http://localhost", SchemaID: 1, SchemaRegistryTimeout: -1}},
-		{"bad CA", avro.Serializer{SchemaRegistry: "http://localhost", SchemaID: 1, SchemaRegistryTLS: tls.ClientConfig{TLSCA: "missing-cert.pem"}}},
+		{"missing schema", &avro.Serializer{}},
+		{"invalid schema", &avro.Serializer{Schema: "invalid"}},
+		{"non-record schema", &avro.Serializer{Schema: `"long"`}},
+		{"conflicting sources", &avro.Serializer{Schema: valueSchema, SchemaRegistry: "http://localhost", SchemaID: 1}},
+		{"missing ID", &avro.Serializer{SchemaRegistry: "http://localhost"}},
+		{"invalid timestamp", &avro.Serializer{Schema: valueSchema, TimestampFormat: "invalid"}},
+		{"matching metadata", &avro.Serializer{Schema: valueSchema, Timestamp: "same", MeasurementField: "same"}},
+		{"invalid URL", &avro.Serializer{SchemaRegistry: "://invalid", SchemaID: 1}},
+		{"unsupported URL", &avro.Serializer{SchemaRegistry: "file:///tmp/schema", SchemaID: 1}},
+		{"URL query", &avro.Serializer{SchemaRegistry: "https://registry.test/?query=yes", SchemaID: 1}},
+		{"negative timeout", &avro.Serializer{SchemaRegistry: "http://localhost", SchemaID: 1, SchemaRegistryTimeout: -1}},
+		{"bad CA", &avro.Serializer{SchemaRegistry: "http://localhost", SchemaID: 1, CaCertPath: "missing-cert.pem"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) { require.Error(t, tt.serializer.Init()) })
 	}
 }
 
 func TestRegistry(t *testing.T) {
-	requests := make(map[string]int)
+	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, password, ok := r.BasicAuth()
 		if !ok || user != "user" || password != "password" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		requests[r.URL.Path]++
-		schema := valueSchema
-		if r.URL.Path == "/registry/schemas/ids/23" {
-			schema = keySchema
+		if r.URL.Path != "/registry/schemas/ids/17" {
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
 		}
-		if err := json.NewEncoder(w).Encode(map[string]string{"schema": schema, "schemaType": "AVRO"}); err != nil {
+		calls.Add(1)
+		if err := json.NewEncoder(w).Encode(map[string]string{"schema": valueSchema, "schemaType": "AVRO"}); err != nil {
 			t.Error(err)
 		}
 	}))
 	t.Cleanup(server.Close)
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
-	s := &avro.Serializer{
-		SchemaRegistry: "https://user:password@" + server.Listener.Addr().String() + "/registry/",
-		SchemaID:       17, KeySchemaID: 23, SchemaRegistryTLS: tls.ClientConfig{TLSCA: ca},
-	}
+	s := &avro.Serializer{SchemaRegistry: "https://user:password@" + server.Listener.Addr().String() + "/registry/", SchemaID: 17, CaCertPath: ca}
 	require.NoError(t, s.Init())
-	require.Equal(t, map[string]int{"/registry/schemas/ids/17": 1, "/registry/schemas/ids/23": 1}, requests)
+	require.Zero(t, calls.Load())
 	c := config.NewConfig()
-	text := fmt.Sprintf(`[[outputs.kafka]]
-brokers = ["localhost:9092"]
-topic = "metrics"
-data_format = "avro"
-avro_schema_registry = %q
-avro_schema_id = 17
-avro_key_schema_id = 23
-[outputs.kafka.avro_schema_registry_tls]
-tls_ca = %q
+	text := fmt.Sprintf(`[[outputs.file]]
+files=["stdout"]
+data_format="avro"
+avro_schema_registry=%q
+avro_schema_id=17
+avro_schema_registry_cert=%q
 `, s.SchemaRegistry, ca)
 	require.NoError(t, c.LoadConfigData([]byte(text), ""))
-	require.Equal(t, map[string]int{"/registry/schemas/ids/17": 2, "/registry/schemas/ids/23": 2}, requests)
+	require.Zero(t, calls.Load())
+	m := metric.New("test", nil, map[string]any{"value": int64(42)}, time.Unix(1, 0))
+	data, err := s.Serialize(m)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, calls.Load())
+	require.Equal(t, uint32(17), binary.BigEndian.Uint32(data[1:5]))
+	parser := &avroparser.Parser{SchemaRegistry: s.SchemaRegistry, CaCertPath: ca}
+	require.NoError(t, parser.Init())
+	parsed, err := parser.Parse(data)
+	require.NoError(t, err)
+	require.Len(t, parsed, 1)
+	require.Equal(t, int64(42), parsed[0].Fields()["value"])
+	require.EqualValues(t, 2, calls.Load())
 	server.Close()
-	m := metric.New("test", map[string]string{"host": "node"}, map[string]any{"value": int64(42)}, time.Unix(1, 0))
 	for range 3 {
-		data, err := s.Serialize(m)
+		cached, err := s.Serialize(m)
 		require.NoError(t, err)
-		require.Equal(t, uint32(17), binary.BigEndian.Uint32(data[1:5]))
-		require.Equal(t, int64(42), decode(t, valueSchema, data[5:])["value"])
-		key, err := s.SerializeKey(m)
+		require.Equal(t, data, cached)
+		parsed, err = parser.Parse(cached)
 		require.NoError(t, err)
-		require.Equal(t, uint32(23), binary.BigEndian.Uint32(key[1:5]))
-		require.Equal(t, "node", decode(t, keySchema, key[5:])["host"])
+		require.Len(t, parsed, 1)
 	}
 }
 
@@ -260,21 +256,39 @@ func TestRegistryTimeout(t *testing.T) {
 	}))
 	defer server.Close()
 	s := &avro.Serializer{SchemaRegistry: server.URL, SchemaID: 1, SchemaRegistryTimeout: config.Duration(20 * time.Millisecond)}
-	require.ErrorIs(t, s.Init(), context.DeadlineExceeded)
+	require.NoError(t, s.Init())
+	_, err := s.Serialize(metric.New("test", nil, map[string]any{"value": int64(42)}, time.Unix(1, 0)))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestRegistrySameSchema(t *testing.T) {
-	calls := 0
+func TestConcurrentRegistrySerialization(t *testing.T) {
+	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
+		calls.Add(1)
 		if err := json.NewEncoder(w).Encode(map[string]string{"schema": valueSchema}); err != nil {
 			t.Error(err)
 		}
 	}))
-	defer server.Close()
-	s := &avro.Serializer{SchemaRegistry: server.URL, SchemaID: 17, KeySchemaID: 17}
+	t.Cleanup(server.Close)
+	s := &avro.Serializer{SchemaRegistry: server.URL, SchemaID: 17}
 	require.NoError(t, s.Init())
-	require.Equal(t, 1, calls)
+	require.Zero(t, calls.Load())
+	m := metric.New("test", nil, map[string]any{"value": int64(42)}, time.Unix(1, 0))
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			data, err := s.Serialize(m)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if string(data) != "\x00\x00\x00\x00\x11\x54" {
+				t.Errorf("wrong bytes: %x", data)
+			}
+		})
+	}
+	wg.Wait()
+	require.EqualValues(t, 1, calls.Load())
 }
 
 func TestRegistryErrors(t *testing.T) {
@@ -299,7 +313,9 @@ func TestRegistryErrors(t *testing.T) {
 			}))
 			defer server.Close()
 			s := &avro.Serializer{SchemaRegistry: server.URL, SchemaID: 1}
-			require.Error(t, s.Init())
+			require.NoError(t, s.Init())
+			_, err := s.Serialize(metric.New("test", nil, map[string]any{"value": int64(42)}, time.Unix(1, 0)))
+			require.Error(t, err)
 		})
 	}
 }
@@ -331,21 +347,19 @@ func TestConfig(t *testing.T) {
 	} {
 		c := config.NewConfig()
 		text := output + "\n" + `data_format = "avro"` + "\n" + `avro_schema = '` + valueSchema + "'\n" +
-			`avro_key_schema = '` + keySchema + "'\n" + `avro_schema_id = 17` + "\n" + `avro_key_schema_id = 23`
+			`avro_schema_id = 17`
 		require.NoError(t, c.LoadConfigData([]byte(text), ""))
 		require.Len(t, c.Outputs, 1)
 	}
 }
 
 func TestConfigInvalidSchemaIDs(t *testing.T) {
-	for _, name := range []string{"avro_schema_id", "avro_key_schema_id"} {
-		for _, id := range []string{"-1", "4294967296"} {
-			c := config.NewConfig()
-			text := `[[outputs.file]]` + "\n" + `files = ["stdout"]` + "\n" +
-				`data_format = "avro"` + "\n" + `avro_schema = '` + valueSchema + "'\n" +
-				`avro_key_schema = '` + keySchema + "'\n" + name + " = " + id
-			require.Error(t, c.LoadConfigData([]byte(text), ""), "%s = %s", name, id)
-		}
+	for _, id := range []string{"-1", "4294967296"} {
+		c := config.NewConfig()
+		text := `[[outputs.file]]` + "\n" + `files = ["stdout"]` + "\n" +
+			`data_format = "avro"` + "\n" + `avro_schema = '` + valueSchema + "'\n" +
+			"avro_schema_id = " + id
+		require.Error(t, c.LoadConfigData([]byte(text), ""), "avro_schema_id = %s", id)
 	}
 }
 
@@ -361,4 +375,52 @@ func BenchmarkSerialize(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestRegistryInitDoesNotFetch(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	s := &avro.Serializer{SchemaRegistry: server.URL, SchemaID: 17}
+	require.NoError(t, s.Init())
+	require.Zero(t, calls.Load())
+	c := config.NewConfig()
+	text := fmt.Sprintf("[[outputs.file]]\nfiles = [\"stdout\"]\ndata_format = \"avro\"\navro_schema_registry = %q\navro_schema_id = 17\n", server.URL)
+	require.NoError(t, c.LoadConfigData([]byte(text), ""))
+	require.Zero(t, calls.Load())
+}
+
+func TestRegistryRetryAndCache(t *testing.T) {
+	var available atomic.Bool
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		if !available.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]string{"schema": valueSchema}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	s := &avro.Serializer{SchemaRegistry: server.URL, SchemaID: 17}
+	require.NoError(t, s.Init())
+	m := metric.New("test", nil, map[string]any{"value": int64(42)}, time.Unix(1, 0))
+	_, err := s.Serialize(m)
+	require.Error(t, err)
+	available.Store(true)
+	data, err := s.Serialize(m)
+	require.NoError(t, err)
+	require.Equal(t, []byte{0, 0, 0, 0, 17, 84}, data)
+	server.Close()
+	for range 3 {
+		cached, err := s.Serialize(m)
+		require.NoError(t, err)
+		require.Equal(t, data, cached)
+	}
+	require.EqualValues(t, 2, calls.Load())
 }
