@@ -24,6 +24,12 @@ import (
 
 const eventID = 100
 
+var (
+	defaultConfigFileLocation = `${ProgramFiles}\Telegraf\telegraf.conf`
+	defaultConfigDirLocation  = `${ProgramFiles}\Telegraf\telegraf.d\`
+	defaultConfigHomeLocation = ""
+)
+
 func getLockedMemoryLimit() uint64 {
 	handle := windows.CurrentProcess()
 
@@ -425,4 +431,11 @@ func stateDescription(state svc.State) string {
 		return "paused"
 	}
 	return fmt.Sprintf("unknown %v", state)
+}
+
+func init() {
+	// This should never happen
+	if os.Getenv("ProgramFiles") == "" {
+		os.Setenv("ProgramFiles", `C:\Program Files`)
+	}
 }
