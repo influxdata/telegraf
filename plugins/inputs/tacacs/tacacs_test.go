@@ -271,7 +271,7 @@ func TestTacacsLocalTimeout(t *testing.T) {
 	// Initialize the plugin
 	plugin := &Tacacs{
 		ResponseTimeout: config.Duration(time.Microsecond),
-		Servers:         []string{"unreachable.test:49"},
+		Servers:         []string{srvLocal},
 		Username:        config.NewSecret([]byte(`testusername`)),
 		Password:        config.NewSecret([]byte(`testpassword`)),
 		Secret:          config.NewSecret([]byte(`testsecret`)),
@@ -287,7 +287,7 @@ func TestTacacsLocalTimeout(t *testing.T) {
 	expected := []telegraf.Metric{
 		metric.New(
 			"tacacs",
-			map[string]string{"source": "unreachable.test:49"},
+			map[string]string{"source": srvLocal},
 			map[string]any{
 				"response_status": string("Timeout"),
 				"responsetime_ms": int64(0),
