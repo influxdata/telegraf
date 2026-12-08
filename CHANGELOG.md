@@ -28,6 +28,12 @@
   previously collapsed onto one series and now split per GPU, so queries and
   dashboards grouping these metrics should account for the new tag. The extra
   cardinality is bounded by the number of GPUs.
+- PR [#20267](https://github.com/influxdata/telegraf/pull/20267) stops the
+  optional `hostname`, `node_name` and `targetRef` kind tags of one
+  `inputs.kube_inventory` endpoint leaking onto the next endpoint of the same
+  EndpointSlice, and the `port` field leaking onto a port without a number.
+  Affected `kubernetes_endpoint` series lose the tags they wrongly carried, so
+  please check queries and dashboards grouping on them.
 - PR [#20310](https://github.com/influxdata/telegraf/pull/20310) makes
   `inputs.amd_rocm_smi` report the full `card_series`, `card_model` and
   `card_vendor` strings instead of their first word, for example
