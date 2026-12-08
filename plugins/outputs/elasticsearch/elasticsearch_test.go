@@ -24,6 +24,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/plugins/outputs"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -1567,11 +1568,12 @@ func TestClientDiscovery(t *testing.T) {
 			}))
 			defer seed.Close()
 			plugin := &Elasticsearch{
-				URLs:          []string{seed.URL},
-				IndexName:     "test-%Y.%m.%d",
-				EnableSniffer: true,
-				Timeout:       config.Duration(time.Second),
-				Log:           testutil.Logger{},
+				URLs:                []string{seed.URL},
+				IndexName:           "test-%Y.%m.%d",
+				EnableSniffer:       true,
+				HealthCheckInterval: config.Duration(15 * time.Minute),
+				Timeout:             config.Duration(time.Second),
+				Log:                 testutil.Logger{},
 			}
 			require.NoError(t, plugin.Init())
 			defer plugin.Close()
@@ -1776,10 +1778,11 @@ func TestClientClose(t *testing.T) {
 			defer server.Close()
 
 			plugin := &Elasticsearch{
-				URLs:          []string{server.URL},
-				EnableSniffer: true,
-				httpClient:    &http.Client{Timeout: time.Second},
-				Log:           testutil.Logger{},
+				URLs:                []string{server.URL},
+				EnableSniffer:       true,
+				HealthCheckInterval: config.Duration(15 * time.Minute),
+				httpClient:          &http.Client{Timeout: time.Second},
+				Log:                 testutil.Logger{},
 			}
 			connection, err := tt.newClient(plugin)
 			require.NoError(t, err)
@@ -1822,19 +1825,46 @@ func TestClientClose(t *testing.T) {
 }
 
 func TestStartDiscovery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute+5*time.Second)
-		defer cancel()
+	tests := []struct {
+		name     string
+		plugin   *Elasticsearch
+		expected time.Duration
+	}{
+		{
+			name:     "default interval",
+			plugin:   outputs.Outputs["elasticsearch"]().(*Elasticsearch),
+			expected: 15 * time.Minute,
+		},
+		{
+			name: "explicit interval",
+			plugin: &Elasticsearch{
+				HealthCheckInterval: config.Duration(5 * time.Minute),
+			},
+			expected: 5 * time.Minute,
+		},
+	}
 
-		logger := &testutil.CaptureLogger{}
-		startDiscovery(ctx, func() error {
-			cancel()
-			return context.Canceled
-		}, logger)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), tt.expected+5*time.Second)
+				defer cancel()
 
-		require.ErrorIs(t, ctx.Err(), context.Canceled, "periodic discovery should run before the timeout")
-		require.Empty(t, logger.Errors())
-	})
+				start := time.Now()
+				var firedAt time.Time
+				logger := &testutil.CaptureLogger{}
+				startDiscovery(ctx, time.Duration(tt.plugin.HealthCheckInterval), func() error {
+					firedAt = time.Now()
+					cancel()
+					return context.Canceled
+				}, logger)
+
+				require.ErrorIs(t, ctx.Err(), context.Canceled, "periodic discovery should run before the timeout")
+				require.Empty(t, logger.Errors())
+				require.Equal(t, tt.expected, firedAt.Sub(start))
+			})
+		})
+	}
 }
 
 type mockServer struct {

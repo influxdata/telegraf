@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/elastic/go-elasticsearch/v6"
 	"github.com/elastic/go-elasticsearch/v6/estransport"
@@ -46,7 +47,7 @@ func (a *Elasticsearch) newClientV6() (client, error) {
 		}
 		client.encoder = encoder
 	}
-	if a.EnableSniffer {
+	if a.EnableSniffer && a.HealthCheckInterval > 0 {
 		if err := c.DiscoverNodes(); err != nil {
 			return nil, fmt.Errorf("discovering Elasticsearch nodes failed: %w", err)
 		}
@@ -55,7 +56,7 @@ func (a *Elasticsearch) newClientV6() (client, error) {
 		ctx, cancel := context.WithCancel(context.Background())
 		client.cancelDiscovery = cancel
 		client.discoveryWG.Go(func() {
-			startDiscovery(ctx, c.DiscoverNodes, a.Log)
+			startDiscovery(ctx, time.Duration(a.HealthCheckInterval), c.DiscoverNodes, a.Log)
 		})
 	}
 	return client, nil

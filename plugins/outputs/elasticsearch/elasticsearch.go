@@ -392,7 +392,7 @@ func init() {
 	outputs.Add("elasticsearch", func() telegraf.Output {
 		return &Elasticsearch{
 			Timeout:             config.Duration(time.Second * 5),
-			HealthCheckInterval: config.Duration(time.Second * 10),
+			HealthCheckInterval: config.Duration(15 * time.Minute),
 			HealthCheckTimeout:  config.Duration(time.Second * 1),
 		}
 	})
