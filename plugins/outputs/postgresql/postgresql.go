@@ -330,7 +330,17 @@ func (p *Postgresql) writeSequential(tableSources map[tableKey]*TableSource) err
 			rejectErrs = append(rejectErrs, err)
 			continue
 		}
-		accepted = append(accepted, tableSource.batchIndices...)
+		// Metrics that could not be emitted, e.g. due to dropped columns, were not written
+		for _, idx := range tableSource.batchIndices {
+			if tableSource.skipped[idx] {
+				rejected = append(rejected, idx)
+			} else {
+				accepted = append(accepted, idx)
+			}
+		}
+		if len(tableSource.skipped) > 0 {
+			rejectErrs = append(rejectErrs, fmt.Errorf("skipped %d metric(s) of table %q due to missing columns", len(tableSource.skipped), tableSource.Name()))
+		}
 		// savepoints do not need to be committed (released), so save the round trip and skip it
 	}
 
