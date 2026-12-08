@@ -271,6 +271,10 @@ func TestEndpoint(t *testing.T) {
 										Protocol: new(corev1.Protocol("TCP")),
 										Port:     new(int32(8080)),
 									},
+									{
+										Name:     new("metrics"),
+										Protocol: new(corev1.Protocol("TCP")),
+									},
 								},
 							},
 						},
@@ -302,12 +306,45 @@ func TestEndpoint(t *testing.T) {
 					map[string]string{
 						"endpoint_name": "storage",
 						"namespace":     "ns1",
+						"hostname":      "storage-6",
+						"node_name":     "node-a",
+						"pod":           "storage-6",
+						"port_name":     "metrics",
+						"port_protocol": "TCP",
+					},
+					map[string]any{
+						"ready":      true,
+						"generation": int64(12),
+						"created":    now.UnixNano(),
+					},
+					time.Unix(0, 0),
+				),
+				metric.New(
+					"kubernetes_endpoint",
+					map[string]string{
+						"endpoint_name": "storage",
+						"namespace":     "ns1",
 						"port_name":     "server",
 						"port_protocol": "TCP",
 					},
 					map[string]any{
 						"ready":      true,
 						"port":       int32(8080),
+						"generation": int64(12),
+						"created":    now.UnixNano(),
+					},
+					time.Unix(0, 0),
+				),
+				metric.New(
+					"kubernetes_endpoint",
+					map[string]string{
+						"endpoint_name": "storage",
+						"namespace":     "ns1",
+						"port_name":     "metrics",
+						"port_protocol": "TCP",
+					},
+					map[string]any{
+						"ready":      true,
 						"generation": int64(12),
 						"created":    now.UnixNano(),
 					},
