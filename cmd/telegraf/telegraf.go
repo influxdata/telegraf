@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -16,9 +15,7 @@ import (
 
 	"github.com/coreos/go-systemd/v22/daemon"
 	"github.com/fatih/color"
-	"github.com/influxdata/tail/watch"
 	"github.com/urfave/cli/v2"
-	"gopkg.in/tomb.v1"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/agent"
@@ -170,39 +167,15 @@ func (t *Telegraf) reloadLoop() error {
 		ctx, cancel := context.WithCancel(context.Background())
 
 		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
-			syscall.SIGTERM, syscall.SIGINT)
-		if t.watchConfig != "" {
-			for _, fConfig := range t.configFiles {
-				if isURL(fConfig) {
-					continue
-				}
+		signal.Notify(signals, os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+		w := newConfigWatcher(&watcherConfig{
+			mode:             t.watchConfig,
+			pollInterval:     t.watchInterval,
+			debounceInterval: t.watchDebounceInterval,
+			remoteInterval:   t.configURLWatchInterval,
+		}, slices.Concat(t.configFiles, t.configDir), signals)
+		w.start(ctx)
 
-				if _, err := os.Stat(fConfig); err != nil {
-					log.Printf("W! Cannot watch config %s: %s", fConfig, err)
-				} else {
-					go t.watchLocalConfig(ctx, signals, fConfig)
-				}
-			}
-			for _, fConfigDirectory := range t.configDir {
-				if _, err := os.Stat(fConfigDirectory); err != nil {
-					log.Printf("W! Cannot watch config directory %s: %s", fConfigDirectory, err)
-				} else {
-					go t.watchLocalConfig(ctx, signals, fConfigDirectory)
-				}
-			}
-		}
-		if t.configURLWatchInterval > 0 {
-			remoteConfigs := make([]string, 0)
-			for _, fConfig := range t.configFiles {
-				if isURL(fConfig) {
-					remoteConfigs = append(remoteConfigs, fConfig)
-				}
-			}
-			if len(remoteConfigs) > 0 {
-				go t.watchRemoteConfigs(ctx, signals, t.configURLWatchInterval, remoteConfigs)
-			}
-		}
 		go func() {
 			select {
 			case sig := <-signals:
@@ -237,182 +210,6 @@ func (t *Telegraf) reloadLoop() error {
 	}
 
 	return nil
-}
-
-func (t *Telegraf) watchLocalConfig(ctx context.Context, signals chan os.Signal, fConfig string) {
-	var mytomb tomb.Tomb
-	var watcher watch.FileWatcher
-	if t.watchConfig == "poll" {
-		if t.watchInterval > 0 {
-			watcher = watch.NewPollingFileWatcherWithDuration(fConfig, t.watchInterval)
-		} else {
-			watcher = watch.NewPollingFileWatcher(fConfig)
-		}
-	} else {
-		watcher = watch.NewInotifyFileWatcher(fConfig)
-	}
-	changes, err := watcher.ChangeEvents(&mytomb, 0)
-	if err != nil {
-		log.Printf("E! Error watching config file/directory %q: %s\n", fConfig, err)
-		return
-	}
-	log.Printf("I! Config watcher started for %s\n", fConfig)
-
-	// Setup debounce timer
-	var reloadTimer *time.Timer
-	var reloadPending bool
-
-	if t.watchDebounceInterval > 0 {
-		reloadTimer = time.NewTimer(t.watchDebounceInterval)
-		if !reloadTimer.Stop() {
-			<-reloadTimer.C // Drain if already fired
-		}
-	}
-
-	// Update resetTimer function:
-	resetTimer := func(reason string) {
-		log.Printf("%s", reason)
-
-		if t.watchDebounceInterval == 0 {
-			// No debouncing - trigger immediately
-			select {
-			case signals <- syscall.SIGHUP:
-			case <-ctx.Done():
-				return
-			}
-			return
-		}
-
-		if !reloadPending {
-			reloadPending = true
-		}
-
-		// Properly drain and reset timer
-		if !reloadTimer.Stop() {
-			select {
-			case <-reloadTimer.C:
-			default:
-			}
-		}
-		reloadTimer.Reset(t.watchDebounceInterval)
-	}
-
-	for {
-		select {
-		case <-ctx.Done():
-			if reloadTimer != nil {
-				reloadTimer.Stop()
-			}
-			mytomb.Done()
-			return
-
-		case <-changes.Modified:
-			resetTimer(fmt.Sprintf("I! Config file/directory %q modified\n", fConfig))
-
-		case <-changes.Deleted:
-			// Use select with timeout instead of blocking wait
-			timer := time.NewTimer(time.Second)
-			select {
-			case <-timer.C:
-				// Proceed with file existence check
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			}
-
-			var reason string
-			if _, err := os.Stat(fConfig); err == nil {
-				reason = fmt.Sprintf("I! Config file/directory %q overwritten\n", fConfig)
-			} else {
-				reason = fmt.Sprintf("W! Config file/directory %q deleted\n", fConfig)
-			}
-			resetTimer(reason)
-
-		case <-changes.Truncated:
-			resetTimer(fmt.Sprintf("I! Config file/directory %q truncated\n", fConfig))
-
-		case <-changes.Created:
-			resetTimer(fmt.Sprintf("I! Config directory %q has new file(s)\n", fConfig))
-
-		case <-func() <-chan time.Time {
-			if reloadTimer != nil {
-				return reloadTimer.C
-			}
-			// Return a channel that never fires when debouncing is disabled
-			return make(<-chan time.Time)
-		}():
-			if reloadPending {
-				log.Printf("I! Debounce period elapsed, triggering config reload for %q\n", fConfig)
-				select {
-				case signals <- syscall.SIGHUP:
-				case <-ctx.Done():
-					return
-				}
-				reloadPending = false
-			}
-
-		case <-mytomb.Dying():
-			if reloadTimer != nil {
-				reloadTimer.Stop()
-			}
-			log.Printf("I! Config watcher %q ended\n", fConfig)
-			return
-		}
-	}
-}
-
-func (*Telegraf) watchRemoteConfigs(ctx context.Context, signals chan os.Signal, interval time.Duration, remoteConfigs []string) {
-	configs := strings.Join(remoteConfigs, ", ")
-	log.Printf("I! Remote config watcher started for: %s\n", configs)
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	lastModified := make(map[string]string, len(remoteConfigs))
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-signals:
-			return
-		case <-ticker.C:
-			for _, configURL := range remoteConfigs {
-				req, err := http.NewRequest("HEAD", configURL, nil)
-				if err != nil {
-					log.Printf("W! Creating request for fetching config from %q failed: %v\n", configURL, err)
-					continue
-				}
-
-				if v, exists := os.LookupEnv("TELEGRAF_CONTROLLER_TOKEN"); exists {
-					req.Header.Add("Authorization", "Bearer "+v)
-				} else if v, exists := os.LookupEnv("INFLUX_TOKEN"); exists {
-					req.Header.Add("Authorization", "Token "+v)
-				}
-				req.Header.Set("User-Agent", internal.ProductToken())
-
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					log.Printf("W! Fetching config from %q failed: %v\n", configURL, err)
-					continue
-				}
-				resp.Body.Close()
-
-				modified := resp.Header.Get("Last-Modified")
-				if modified == "" {
-					log.Printf("E! Last-Modified header not found, stopping the watcher for %s\n", configURL)
-					delete(lastModified, configURL)
-				}
-
-				if lastModified[configURL] == "" {
-					lastModified[configURL] = modified
-				} else if lastModified[configURL] != modified {
-					log.Printf("I! Remote config modified: %s\n", configURL)
-					signals <- syscall.SIGHUP
-					return
-				}
-			}
-		}
-	}
 }
 
 func (t *Telegraf) loadConfiguration() (*config.Config, error) {
