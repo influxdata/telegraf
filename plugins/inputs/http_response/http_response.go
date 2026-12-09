@@ -294,9 +294,16 @@ func setResult(resultString string, fields map[string]any, tags map[string]strin
 	fields["result_code"] = resultCodes[resultString]
 }
 
-func setError(err error, fields map[string]any, tags map[string]string) error {
+func getTimeoutError(err error) net.Error {
 	var timeoutError net.Error
 	if errors.As(err, &timeoutError) && timeoutError.Timeout() {
+		return timeoutError
+	}
+	return nil
+}
+
+func setError(err error, fields map[string]any, tags map[string]string) error {
+	if timeoutError := getTimeoutError(err); timeoutError != nil {
 		setResult("timeout", fields, tags)
 		return timeoutError
 	}
@@ -426,6 +433,11 @@ func (h *HTTPResponse) httpGather(cl client) (map[string]any, map[string]string,
 		h.setBodyReadError("The body of the HTTP Response is too large", bodyBytes, fields, tags)
 		return fields, tags, nil
 	} else if err != nil {
+		if getTimeoutError(err) != nil {
+			h.Log.Debugf("Timeout while reading body of HTTP Response from %s: %s", cl.address, err.Error())
+			setResult("timeout", fields, tags)
+			return fields, tags, nil
+		}
 		h.setBodyReadError("Failed to read body of HTTP Response : "+err.Error(), bodyBytes, fields, tags)
 		return fields, tags, nil
 	}

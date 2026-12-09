@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1111,4 +1113,124 @@ func TestPrometheusGatherStatsUnregistersStaleURL(t *testing.T) {
 		map[string]string{"url": ts2.URL, "status": "success"}))
 	require.Nil(t, p.Statistics.Get("prometheus", "gathers_total",
 		map[string]string{"url": ts2.URL, "status": "failure"}))
+}
+
+func TestMaxParallelScrapes(t *testing.T) {
+	tests := []struct {
+		name     string
+		limit    uint16
+		expected int64
+	}{
+		{
+			name:     "limit 1",
+			limit:    1,
+			expected: 1,
+		},
+		{
+			name:     "limit 3",
+			limit:    3,
+			expected: 3,
+		},
+		{
+			name:     "no limit",
+			limit:    0,
+			expected: 6,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Each request waits until the expected number of scrapes is in
+			// flight, so the test only finishes quickly if that number is
+			// actually reached, and records the peak concurrency.
+			var inFlight, peak atomic.Int64
+			var once sync.Once
+			reached := make(chan struct{})
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				current := inFlight.Add(1)
+				defer inFlight.Add(-1)
+				for {
+					p := peak.Load()
+					if current <= p || peak.CompareAndSwap(p, current) {
+						break
+					}
+				}
+				if current >= tt.expected {
+					once.Do(func() { close(reached) })
+				}
+				select {
+				case <-reached:
+				case <-time.After(2 * time.Second):
+				}
+				if _, err := fmt.Fprintln(w, "up 1"); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					t.Error(err)
+				}
+			}))
+			defer ts.Close()
+
+			p := &Prometheus{
+				URLs: []string{
+					ts.URL + "/metrics0",
+					ts.URL + "/metrics1",
+					ts.URL + "/metrics2",
+					ts.URL + "/metrics3",
+					ts.URL + "/metrics4",
+					ts.URL + "/metrics5",
+				},
+				MaxParallelScrapes: tt.limit,
+				Statistics:         selfstat.NewCollector(nil),
+				Log:                testutil.Logger{},
+			}
+			require.NoError(t, p.Init())
+
+			var acc testutil.Accumulator
+			require.NoError(t, p.Gather(&acc))
+			require.Empty(t, acc.Errors)
+			require.EqualValues(t, 6, acc.NMetrics())
+			require.Equal(t, tt.expected, peak.Load())
+		})
+	}
+}
+
+func TestMaxParallelScrapesOrder(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		order = append(order, r.URL.Path)
+		mu.Unlock()
+		if _, err := fmt.Fprintln(w, "up 1"); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			t.Error(err)
+		}
+	}))
+	defer ts.Close()
+
+	p := &Prometheus{
+		URLs: []string{
+			ts.URL + "/metrics3",
+			ts.URL + "/metrics1",
+			ts.URL + "/metrics2",
+			ts.URL + "/metrics0",
+		},
+		MaxParallelScrapes: 1,
+		Statistics:         selfstat.NewCollector(nil),
+		Log:                testutil.Logger{},
+	}
+	require.NoError(t, p.Init())
+
+	// The targets are scraped in sorted order in every collection
+	for range 2 {
+		var acc testutil.Accumulator
+		require.NoError(t, p.Gather(&acc))
+		require.Empty(t, acc.Errors)
+	}
+	expected := []string{
+		"/metrics0", "/metrics1", "/metrics2", "/metrics3",
+		"/metrics0", "/metrics1", "/metrics2", "/metrics3",
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, expected, order)
 }

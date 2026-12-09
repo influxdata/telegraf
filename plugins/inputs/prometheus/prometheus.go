@@ -12,10 +12,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/alitto/pond/v2"
 	"github.com/prometheus/common/expfmt"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
@@ -59,6 +61,7 @@ type Prometheus struct {
 	MetricVersion        int               `toml:"metric_version"`
 	URLTag               string            `toml:"url_tag"`
 	IgnoreTimestamp      bool              `toml:"ignore_timestamp"`
+	MaxParallelScrapes   uint16            `toml:"max_parallel_scrapes"`
 
 	// Kubernetes service discovery
 	MonitorPods                 bool                `toml:"monitor_kubernetes_pods"`
@@ -97,6 +100,7 @@ type Prometheus struct {
 	client      *http.Client
 	headers     map[string]string
 	contentType string
+	pool        pond.Pool
 
 	nsStore          cache.Store
 	nsAnnotationPass []models.TagFilter
@@ -167,6 +171,9 @@ func (p *Prometheus) Init() error {
 	default:
 		return fmt.Errorf("invalid 'content_type_override' setting %q", p.ContentTypeOverride)
 	}
+
+	// Pool limiting the number of parallel scrapes, zero means no limit
+	p.pool = pond.NewPool(int(p.MaxParallelScrapes))
 
 	// Config processing for node scrape scope for monitor_kubernetes_pods
 	p.isNodeScrapeScope = strings.EqualFold(p.PodScrapeScope, "node")
@@ -300,8 +307,6 @@ func (p *Prometheus) Start(_ telegraf.Accumulator) error {
 }
 
 func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
-	var wg sync.WaitGroup
-
 	allURLs, err := p.getAllURLs()
 	if err != nil {
 		return err
@@ -309,18 +314,22 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 
 	p.unregisterStaleStats(allURLs)
 
-	for _, URL := range allURLs {
-		wg.Add(1)
+	// Queue the targets in a fixed order so that, with a limit on parallel
+	// scrapes, each target keeps its position within a collection and its
+	// scrape interval stays regular.
+	tasks := make([]pond.Task, 0, len(allURLs))
+	for _, key := range slices.Sorted(maps.Keys(allURLs)) {
+		target := allURLs[key]
+
 		// Create internal metrics for the URL
-		urlStr := URL.url.String()
+		urlStr := target.url.String()
 		p.statURLs[urlStr] = struct{}{}
 		connectStat := p.Statistics.Register("prometheus", "connection_status", map[string]string{"url": urlStr})
 		gathersTotalSuccessStat := p.Statistics.Register("prometheus", "gathers_total", map[string]string{"url": urlStr, "status": "success"})
 		gathersTotalFailureStat := p.Statistics.Register("prometheus", "gathers_total", map[string]string{"url": urlStr, "status": "failure"})
 
-		go func(serviceURL urlAndAddress) {
-			defer wg.Done()
-			requestFields, tags, err := p.gatherURL(serviceURL, acc)
+		tasks = append(tasks, p.pool.Submit(func() {
+			requestFields, tags, err := p.gatherURL(target, acc)
 			if err != nil {
 				gathersTotalFailureStat.Incr(1)
 				connectStat.Set(0)
@@ -334,10 +343,13 @@ func (p *Prometheus) Gather(acc telegraf.Accumulator) error {
 			if p.EnableRequestMetrics {
 				acc.AddFields("prometheus_request", requestFields, tags)
 			}
-		}(URL)
+		}))
 	}
 
-	wg.Wait()
+	// Wait for all scrapes and report panics recovered by the pool
+	for _, task := range tasks {
+		acc.AddError(task.Wait())
+	}
 
 	return nil
 }

@@ -28,6 +28,17 @@
   previously collapsed onto one series and now split per GPU, so queries and
   dashboards grouping these metrics should account for the new tag. The extra
   cardinality is bounded by the number of GPUs.
+- PR [#20267](https://github.com/influxdata/telegraf/pull/20267) stops the
+  optional `hostname`, `node_name` and `targetRef` kind tags of one
+  `inputs.kube_inventory` endpoint leaking onto the next endpoint of the same
+  EndpointSlice, and the `port` field leaking onto a port without a number.
+  Affected `kubernetes_endpoint` series lose the tags they wrongly carried, so
+  please check queries and dashboards grouping on them.
+- PR [#20310](https://github.com/influxdata/telegraf/pull/20310) makes
+  `inputs.amd_rocm_smi` report the full `card_series`, `card_model` and
+  `card_vendor` strings instead of their first word, for example
+  `Advanced Micro Devices, Inc. [AMD/ATI]` instead of `Advanced`. Please check
+  queries, dashboards and processors matching on these fields.
 - PR [#19558](https://github.com/influxdata/telegraf/pull/19558) changes the
   filenames written by `outputs.parquet` from
   `<measurement>-<YYYY-MM-DD>-<unix-seconds>.parquet` to
@@ -83,6 +94,12 @@
   without `sum` and `count` fields is now dropped with an error. Metrics
   already typed as histogram are not affected. Please check dashboards and
   alerts using the per-field series.
+- PR [#20314](https://github.com/influxdata/telegraf/pull/20314) changes how
+  Telegraf finds its configuration files. The default locations are now only
+  used if neither `--config` nor `--config-directory` is given. The previous
+  fallback to these locations if the given configuration directories contained
+  no `*.conf` files is removed and Telegraf will now fail with an error.
+
 ## v1.40.4 [2026-11-23]
 
 ### Bugfixes
