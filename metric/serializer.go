@@ -17,7 +17,7 @@ import (
 var (
 	// grouped tracking metrics means that ID->Data association is not one to one,
 	// many metrics could be associated with one tracking ID so we cannot just
-	// clear this every time in FromBytes.
+	// clear this every time when deserializing.
 	trackingStore = make(map[telegraf.TrackingID]telegraf.TrackingData)
 	mu            = sync.Mutex{}
 
@@ -32,10 +32,77 @@ type serializedMetric struct {
 	TID telegraf.TrackingID
 }
 
-// ToBytes serializes the given metric into a compact binary representation
-// including the tracking ID for tracking metrics. The tracking data itself is
-// kept in memory and restored when deserializing via FromBytes.
-func ToBytes(m telegraf.Metric) ([]byte, error) {
+// CurrentSerializationVersion is the serialization format version written by
+// serializers returned from NewMetricSerializer.
+const CurrentSerializationVersion = uint8(binaryVersion)
+
+// MetricSerializer serializes metrics for storing them e.g. on disk. For
+// tracking metrics, only the tracking ID is serialized and the tracking data
+// is kept in memory to be restored by the corresponding deserializer.
+//
+// Implementations are not safe for concurrent use.
+type MetricSerializer interface {
+	// Serialize the given metric. The returned slice is only valid until the
+	// next call to Serialize.
+	Serialize(m telegraf.Metric) ([]byte, error)
+}
+
+// MetricDeserializer deserializes metrics serialized with a specific format
+// version.
+//
+// Implementations are not safe for concurrent use.
+type MetricDeserializer interface {
+	// Deserialize the given data. For tracking metrics with unknown tracking
+	// data, e.g. metrics stored by a previous Telegraf instance, the metric is
+	// returned without tracking information together with ErrSkipTracking.
+	Deserialize(b []byte) (telegraf.Metric, error)
+}
+
+// NewMetricSerializer returns a serializer for the current serialization
+// format version.
+func NewMetricSerializer() MetricSerializer {
+	return &binarySerializer{}
+}
+
+// NewMetricDeserializer returns a deserializer for the given serialization
+// format version.
+func NewMetricDeserializer(version uint8) (MetricDeserializer, error) {
+	switch version {
+	case 0:
+		return &gobDeserializer{}, nil
+	case binaryVersion:
+		return &binaryDeserializer{}, nil
+	}
+	return nil, fmt.Errorf("unsupported metric serialization version %d", version)
+}
+
+// SerializationVersion determines the serialization format version of the
+// given serialized metric.
+func SerializationVersion(sample []byte) (uint8, error) {
+	if len(sample) == 0 {
+		return 0, errors.New("empty serialized metric")
+	}
+
+	// The binary magic can never be the first byte of a gob stream so this
+	// must be data serialized by an older version.
+	if sample[0] != binaryMagic {
+		return 0, nil
+	}
+
+	if len(sample) < 2 {
+		return 0, errBinaryTruncated
+	}
+	if sample[1] != binaryVersion {
+		return 0, fmt.Errorf("unsupported metric serialization version %d", sample[1])
+	}
+	return sample[1], nil
+}
+
+type binarySerializer struct {
+	buf []byte
+}
+
+func (s *binarySerializer) Serialize(m telegraf.Metric) ([]byte, error) {
 	inner := m
 	if um, ok := m.(telegraf.UnwrappableMetric); ok {
 		inner = um.Unwrap()
@@ -55,22 +122,17 @@ func ToBytes(m telegraf.Metric) ([]byte, error) {
 		im = FromMetric(inner).(*metric)
 	}
 
-	buf, err := encodeBinary(im, tid)
+	buf, err := encodeBinary(s.buf, im, tid)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode metric to bytes: %w", err)
 	}
+	s.buf = buf
 	return buf, nil
 }
 
-// FromBytes deserializes a metric serialized by ToBytes. For backward
-// compatibility, data serialized by ToBytesV1 is accepted as well.
-func FromBytes(b []byte) (telegraf.Metric, error) {
-	if len(b) == 0 || b[0] != binaryMagic {
-		// The binary magic can never be the first byte of a gob stream so this
-		// must be data serialized by an older version.
-		return FromBytesV1(b)
-	}
+type binaryDeserializer struct{}
 
+func (*binaryDeserializer) Deserialize(b []byte) (telegraf.Metric, error) {
 	m, tid, err := decodeBinary(b)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode metric from bytes: %w", err)
@@ -78,36 +140,16 @@ func FromBytes(b []byte) (telegraf.Metric, error) {
 	return restoreTracking(m, tid)
 }
 
-// ToBytesV1 serializes the given metric using gob encoding. This is the
-// serialization format used before ToBytes switched to the binary format.
-func ToBytesV1(m telegraf.Metric) ([]byte, error) {
-	var sm serializedMetric
-	if um, ok := m.(telegraf.UnwrappableMetric); ok {
-		sm.M = um.Unwrap()
-	} else {
-		sm.M = m
+// gobDeserializer deserializes metrics serialized via gob encoding as done by
+// older versions of Telegraf (version 0).
+type gobDeserializer struct{}
+
+func (*gobDeserializer) Deserialize(b []byte) (telegraf.Metric, error) {
+	if len(b) > 0 && b[0] == binaryMagic {
+		return nil, errors.New("failed to decode metric from bytes: unexpected binary serialization format")
 	}
 
-	if tm, ok := m.(telegraf.TrackingMetric); ok {
-		sm.TID = tm.TrackingID()
-		mu.Lock()
-		trackingStore[sm.TID] = tm.TrackingData()
-		mu.Unlock()
-	}
-
-	var buf bytes.Buffer
-	encoder := gob.NewEncoder(&buf)
-	if err := encoder.Encode(&sm); err != nil {
-		return nil, fmt.Errorf("failed to encode metric to bytes: %w", err)
-	}
-	return buf.Bytes(), nil
-}
-
-// FromBytesV1 deserializes a metric serialized via gob encoding by ToBytesV1.
-func FromBytesV1(b []byte) (telegraf.Metric, error) {
-	buf := bytes.NewBuffer(b)
-	decoder := gob.NewDecoder(buf)
-
+	decoder := gob.NewDecoder(bytes.NewBuffer(b))
 	var sm *serializedMetric
 	if err := decoder.Decode(&sm); err != nil {
 		return nil, fmt.Errorf("failed to decode metric from bytes: %w", err)
@@ -197,8 +239,9 @@ func appendString(buf []byte, s string) []byte {
 	return append(buf, s...)
 }
 
-func encodeBinary(m *metric, tid telegraf.TrackingID) ([]byte, error) {
-	// Compute the exact size so we only allocate once
+// encodeBinary serializes the metric reusing the memory of dst if possible.
+func encodeBinary(dst []byte, m *metric, tid telegraf.TrackingID) ([]byte, error) {
+	// Compute the exact size so we allocate at most once
 	size := 2 + uvarintSize(uint64(tid)) + 1 + stringSize(m.MetricName) + 1 + timeSize(m.MetricTime)
 	size += uvarintSize(uint64(len(m.MetricTags)))
 	for _, t := range m.MetricTags {
@@ -222,7 +265,10 @@ func encodeBinary(m *metric, tid telegraf.TrackingID) ([]byte, error) {
 		}
 	}
 
-	buf := make([]byte, 0, size)
+	buf := dst[:0]
+	if cap(buf) < size {
+		buf = make([]byte, 0, size)
+	}
 	buf = append(buf, binaryMagic, binaryVersion)
 	buf = binary.AppendUvarint(buf, uint64(tid))
 	buf = append(buf, byte(m.MetricType))

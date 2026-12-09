@@ -70,7 +70,8 @@ func marshal(state *starlark.Dict) (string, error) {
 		return "", fmt.Errorf("invalid state %v", state)
 	}
 
-	encoded, err := encodeValue("state", state, 0)
+	enc := &stateEncoder{serializer: metric.NewMetricSerializer()}
+	encoded, err := enc.encodeValue("state", state, 0)
 	if err != nil {
 		return "", err
 	}
@@ -95,7 +96,8 @@ func unmarshal(state string) (*starlark.Dict, error) {
 		return nil, fmt.Errorf("unmarshalling state failed: %w", err)
 	}
 
-	value, err := decodeValue("state", encoded, 0)
+	var dec stateDecoder
+	value, err := dec.decodeValue("state", encoded, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -107,8 +109,14 @@ func unmarshal(state string) (*starlark.Dict, error) {
 	return dict, nil
 }
 
+// stateEncoder encodes a state using the same metric serializer for all
+// metrics so all metrics in a state share the same serialization format.
+type stateEncoder struct {
+	serializer metric.MetricSerializer
+}
+
 // encodeValue serializes a starlark value into a JSON encodable representation
-func encodeValue(path string, value starlark.Value, depth int) (any, error) {
+func (enc *stateEncoder) encodeValue(path string, value starlark.Value, depth int) (any, error) {
 	if depth > maxNestingDepth {
 		return nil, fmt.Errorf("in %q: exceeding maximum nesting depth %d", path, maxNestingDepth)
 	}
@@ -151,7 +159,7 @@ func encodeValue(path string, value starlark.Value, depth int) (any, error) {
 			m = tm.Unwrap()
 		}
 
-		buf, err := metric.ToBytes(m)
+		buf, err := enc.serializer.Serialize(m)
 		if err != nil {
 			return nil, fmt.Errorf("in %q: encoding metric %v failed: %w", path, v.Unwrap(), err)
 		}
@@ -161,7 +169,7 @@ func encodeValue(path string, value starlark.Value, depth int) (any, error) {
 		entries = append(entries, prefixList)
 		idx := 0
 		for se := range v.Elements() {
-			e, err := encodeValue(path+"."+strconv.Itoa(idx), se, depth+1)
+			e, err := enc.encodeValue(path+"."+strconv.Itoa(idx), se, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -174,7 +182,7 @@ func encodeValue(path string, value starlark.Value, depth int) (any, error) {
 		entries = append(entries, prefixTuple)
 		idx := 0
 		for se := range v.Elements() {
-			e, err := encodeValue(path+"."+strconv.Itoa(idx), se, depth+1)
+			e, err := enc.encodeValue(path+"."+strconv.Itoa(idx), se, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -187,7 +195,7 @@ func encodeValue(path string, value starlark.Value, depth int) (any, error) {
 		entries = append(entries, prefixSet)
 		idx := 0
 		for se := range v.Elements() {
-			e, err := encodeValue(path+"."+strconv.Itoa(idx), se, depth+1)
+			e, err := enc.encodeValue(path+"."+strconv.Itoa(idx), se, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -202,11 +210,11 @@ func encodeValue(path string, value starlark.Value, depth int) (any, error) {
 		entries = append(entries, prefixDict)
 		for sk, sv := range v.Entries() {
 			gk := toString(sk)
-			key, err := encodeValue(path+".key:"+gk, sk, depth+1)
+			key, err := enc.encodeValue(path+".key:"+gk, sk, depth+1)
 			if err != nil {
 				return nil, err
 			}
-			val, err := encodeValue(path+".val:"+gk, sv, depth+1)
+			val, err := enc.encodeValue(path+".val:"+gk, sv, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -218,9 +226,16 @@ func encodeValue(path string, value starlark.Value, depth int) (any, error) {
 	return nil, fmt.Errorf("in %q: unsupported starlark type %T", path, value)
 }
 
+// stateDecoder decodes a state. The metric deserializer is chosen based on the
+// first metric in the state and used for all metrics as a state must not
+// contain mixed serialization formats.
+type stateDecoder struct {
+	deserializer metric.MetricDeserializer
+}
+
 // decodeValue deserializes a serialized value and restores its original
 // starlark type
-func decodeValue(path string, encoded any, depth int) (starlark.Value, error) {
+func (dec *stateDecoder) decodeValue(path string, encoded any, depth int) (starlark.Value, error) {
 	if depth > maxNestingDepth {
 		return nil, fmt.Errorf("in %q: exceeding maximum nesting depth %d", path, maxNestingDepth)
 	}
@@ -291,7 +306,17 @@ func decodeValue(path string, encoded any, depth int) (starlark.Value, error) {
 				return nil, fmt.Errorf("in %q: unmarshalling metric %q failed: %w", path, value, err)
 			}
 
-			m, err := metric.FromBytes(buf)
+			if dec.deserializer == nil {
+				version, err := metric.SerializationVersion(buf)
+				if err != nil {
+					return nil, fmt.Errorf("in %q: decoding metric %q failed: %w", path, value, err)
+				}
+				if dec.deserializer, err = metric.NewMetricDeserializer(version); err != nil {
+					return nil, fmt.Errorf("in %q: decoding metric %q failed: %w", path, value, err)
+				}
+			}
+
+			m, err := dec.deserializer.Deserialize(buf)
 			if err != nil {
 				return nil, fmt.Errorf("in %q: decoding metric %q failed: %w", path, value, err)
 			}
@@ -313,7 +338,7 @@ func decodeValue(path string, encoded any, depth int) (starlark.Value, error) {
 		case prefixList:
 			elements := make([]starlark.Value, 0, len(entries))
 			for i, entry := range entries {
-				se, err := decodeValue(path+"."+strconv.Itoa(i), entry, depth+1)
+				se, err := dec.decodeValue(path+"."+strconv.Itoa(i), entry, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -323,7 +348,7 @@ func decodeValue(path string, encoded any, depth int) (starlark.Value, error) {
 		case prefixTuple:
 			elements := make([]starlark.Value, 0, len(entries))
 			for i, entry := range entries {
-				se, err := decodeValue(path+"."+strconv.Itoa(i), entry, depth+1)
+				se, err := dec.decodeValue(path+"."+strconv.Itoa(i), entry, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -333,7 +358,7 @@ func decodeValue(path string, encoded any, depth int) (starlark.Value, error) {
 		case prefixSet:
 			elements := make([]starlark.Value, 0, len(entries))
 			for i, entry := range entries {
-				se, err := decodeValue(path+"."+strconv.Itoa(i), entry, depth+1)
+				se, err := dec.decodeValue(path+"."+strconv.Itoa(i), entry, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -352,12 +377,12 @@ func decodeValue(path string, encoded any, depth int) (starlark.Value, error) {
 			}
 			dict := starlark.NewDict(len(entries) / 2)
 			for i := 0; i < len(entries); i += 2 {
-				sk, err := decodeValue(path+".key:"+strconv.Itoa(i), entries[i], depth+1)
+				sk, err := dec.decodeValue(path+".key:"+strconv.Itoa(i), entries[i], depth+1)
 				if err != nil {
 					return nil, err
 				}
 				gk := toString(sk)
-				sv, err := decodeValue(path+".val:"+gk+"("+strconv.Itoa(i+1)+")", entries[i+1], depth+1)
+				sv, err := dec.decodeValue(path+".val:"+gk+"("+strconv.Itoa(i+1)+")", entries[i+1], depth+1)
 				if err != nil {
 					return nil, err
 				}

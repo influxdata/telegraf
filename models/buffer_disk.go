@@ -23,6 +23,9 @@ type DiskBuffer struct {
 	file *wal.Log
 	path string
 
+	serializer   metric.MetricSerializer
+	deserializer metric.MetricDeserializer
+
 	batchFirst uint64 // Index of the first metric in the batch
 	batchSize  uint64 // Number of metrics currently in the batch
 
@@ -42,6 +45,10 @@ type DiskBuffer struct {
 
 func NewDiskBuffer(id, path string, stats BufferStats, diskSync bool) (*DiskBuffer, error) {
 	filePath := filepath.Join(path, id)
+	if err := recoverMigration(filePath); err != nil {
+		return nil, err
+	}
+
 	walFile, err := wal.Open(filePath, &wal.Options{
 		AllowEmpty: true,
 		NoSync:     !diskSync,
@@ -53,10 +60,25 @@ func NewDiskBuffer(id, path string, stats BufferStats, diskSync bool) (*DiskBuff
 		return nil, fmt.Errorf("failed to open wal file: %w", err)
 	}
 
+	// Migrate buffers serialized with an older format to make sure a buffer
+	// never contains mixed serialization formats
+	walFile, err = migrate(walFile, filePath, diskSync)
+	if err != nil {
+		return nil, err
+	}
+
+	deserializer, err := metric.NewMetricDeserializer(metric.CurrentSerializationVersion)
+	if err != nil {
+		walFile.Close()
+		return nil, err
+	}
+
 	buf := &DiskBuffer{
-		BufferStats: stats,
-		file:        walFile,
-		path:        filePath,
+		BufferStats:  stats,
+		file:         walFile,
+		path:         filePath,
+		serializer:   metric.NewMetricSerializer(),
+		deserializer: deserializer,
 	}
 	if buf.Len() > 0 {
 		buf.originalEnd = buf.writeIndex()
@@ -111,7 +133,7 @@ func (b *DiskBuffer) Add(metrics ...telegraf.Metric) int {
 	idx := b.writeIndex()
 	startIdx := idx
 	for _, m := range metrics {
-		data, err := metric.ToBytes(m)
+		data, err := b.serializer.Serialize(m)
 		if err != nil {
 			panic(err)
 		}
@@ -165,7 +187,7 @@ func (b *DiskBuffer) BeginTransaction(batchSize int) *Transaction {
 		// - ErrSkipTracking:  means that the tracking information was unable to be found for a tracking ID.
 		// - Outside of range: means that the metric was guaranteed to be left over from the previous instance
 		//                     as it was here when we opened the wal file in this instance.
-		m, err := metric.FromBytes(data)
+		m, err := b.deserializer.Deserialize(data)
 		if err != nil {
 			if errors.Is(err, metric.ErrSkipTracking) {
 				// Could not look up tracking information for metric so skip
@@ -287,4 +309,161 @@ func (b *DiskBuffer) Close() error {
 func (b *DiskBuffer) resetBatch() {
 	b.batchFirst = 0
 	b.batchSize = 0
+}
+
+// recoverMigration cleans up after a migration interrupted e.g. by a crash.
+// The migration writes the new WAL to a temporary directory and then swaps the
+// directories using two renames, so the original data is either at filePath
+// or at the backup location.
+func recoverMigration(filePath string) error {
+	backupPath := filePath + ".backup"
+	if _, err := os.Stat(backupPath); err == nil {
+		if _, err := os.Stat(filePath); err == nil {
+			// Swapping finished, the backup is no longer needed
+			if err := os.RemoveAll(backupPath); err != nil {
+				return fmt.Errorf("removing wal backup failed: %w", err)
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			// Interrupted in between the renames, restore the original
+			if err := os.Rename(backupPath, filePath); err != nil {
+				return fmt.Errorf("restoring wal backup failed: %w", err)
+			}
+		} else {
+			return fmt.Errorf("checking wal file failed: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("checking wal backup failed: %w", err)
+	}
+
+	// Remove any incomplete migration output
+	if err := os.RemoveAll(filePath + ".migrate"); err != nil {
+		return fmt.Errorf("removing incomplete wal migration failed: %w", err)
+	}
+	return nil
+}
+
+// migrate converts the metrics in the given WAL file to the current
+// serialization format if necessary and returns the WAL file to use.
+func migrate(walFile *wal.Log, filePath string, diskSync bool) (*wal.Log, error) {
+	first, err := walFile.FirstIndex()
+	if err != nil {
+		walFile.Close()
+		return nil, fmt.Errorf("reading first wal index failed: %w", err)
+	}
+	last, err := walFile.LastIndex()
+	if err != nil {
+		walFile.Close()
+		return nil, fmt.Errorf("reading last wal index failed: %w", err)
+	}
+	if first == 0 || last < first {
+		// Empty buffer, nothing to migrate
+		return walFile, nil
+	}
+
+	// Determine the version of the existing data
+	data, err := walFile.Read(first)
+	if err != nil {
+		walFile.Close()
+		return nil, fmt.Errorf("reading wal entry %d failed: %w", first, err)
+	}
+	version, err := metric.SerializationVersion(data)
+	if err != nil {
+		walFile.Close()
+		return nil, fmt.Errorf("determining serialization version of wal %q failed: %w", filePath, err)
+	}
+	if version == metric.CurrentSerializationVersion {
+		return walFile, nil
+	}
+
+	log.Printf("I! Migrating %d metrics in buffer %q from serialization version %d to %d...",
+		last-first+1, filePath, version, metric.CurrentSerializationVersion)
+	written, skipped, err := convertWAL(walFile, filePath+".migrate", version, first, last)
+	if cerr := walFile.Close(); cerr != nil && err == nil {
+		err = fmt.Errorf("closing wal file failed: %w", cerr)
+	}
+	if err != nil {
+		os.RemoveAll(filePath + ".migrate")
+		return nil, fmt.Errorf("migrating wal %q failed: %w", filePath, err)
+	}
+
+	// Swap the directories, see recoverMigration for handling interruptions
+	backupPath := filePath + ".backup"
+	if err := os.Rename(filePath, backupPath); err != nil {
+		return nil, fmt.Errorf("moving wal to backup failed: %w", err)
+	}
+	if err := os.Rename(filePath+".migrate", filePath); err != nil {
+		return nil, fmt.Errorf("moving migrated wal failed: %w", err)
+	}
+	if err := os.RemoveAll(backupPath); err != nil {
+		return nil, fmt.Errorf("removing wal backup failed: %w", err)
+	}
+	log.Printf("I! Migrated %d metrics in buffer %q, skipped %d left-over tracking metrics", written, filePath, skipped)
+
+	migrated, err := wal.Open(filePath, &wal.Options{
+		AllowEmpty: true,
+		NoSync:     !diskSync,
+	})
+	if err != nil {
+		if errors.Is(err, wal.ErrCorrupt) {
+			return nil, fmt.Errorf("migrated wal file is corrupt, you have to manually delete the wal at %q and restart Telegraf", filePath)
+		}
+		return nil, fmt.Errorf("failed to open migrated wal file: %w", err)
+	}
+	return migrated, nil
+}
+
+// convertWAL writes all metrics of the source WAL in the current serialization
+// format to a new WAL at the given path.
+func convertWAL(src *wal.Log, dstPath string, version uint8, first, last uint64) (written, skipped uint64, err error) {
+	deserializer, err := metric.NewMetricDeserializer(version)
+	if err != nil {
+		return 0, 0, err
+	}
+	serializer := metric.NewMetricSerializer()
+
+	dst, err := wal.Open(dstPath, &wal.Options{AllowEmpty: true, NoSync: true})
+	if err != nil {
+		return 0, 0, fmt.Errorf("creating wal file failed: %w", err)
+	}
+	defer dst.Close()
+
+	var batch wal.Batch
+	for idx := first; idx <= last; idx++ {
+		data, err := src.Read(idx)
+		if err != nil {
+			return 0, 0, fmt.Errorf("reading wal entry %d failed: %w", idx, err)
+		}
+		m, err := deserializer.Deserialize(data)
+		if err != nil && !errors.Is(err, metric.ErrSkipTracking) {
+			return 0, 0, fmt.Errorf("decoding wal entry %d failed: %w", idx, err)
+		}
+
+		// Tracking metrics are left-overs from a previous Telegraf instance
+		// and would be skipped when reading the buffer anyway.
+		if _, ok := m.(telegraf.TrackingMetric); ok || err != nil {
+			skipped++
+			continue
+		}
+
+		buf, err := serializer.Serialize(m)
+		if err != nil {
+			return 0, 0, fmt.Errorf("encoding wal entry %d failed: %w", idx, err)
+		}
+		written++
+		batch.Write(written, buf)
+
+		if written%1000 == 0 {
+			if err := dst.WriteBatch(&batch); err != nil {
+				return 0, 0, fmt.Errorf("writing wal entries failed: %w", err)
+			}
+			batch.Clear()
+		}
+	}
+	if err := dst.WriteBatch(&batch); err != nil {
+		return 0, 0, fmt.Errorf("writing wal entries failed: %w", err)
+	}
+	if err := dst.Sync(); err != nil {
+		return 0, 0, fmt.Errorf("syncing wal file failed: %w", err)
+	}
+	return written, skipped, nil
 }

@@ -1,6 +1,8 @@
 package models
 
 import (
+	"bytes"
+	"encoding/gob"
 	"os"
 	"path/filepath"
 	"sync"
@@ -281,8 +283,9 @@ func TestDiskBufferTrackingDroppedFromOldWal(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer walfile.Close()
+	serializer := metric.NewMetricSerializer()
 	for i, m := range metrics {
-		data, err := metric.ToBytes(m)
+		data, err := serializer.Serialize(m)
 		require.NoError(t, err)
 		require.NoError(t, walfile.Write(uint64(i+1), data))
 	}
@@ -399,4 +402,172 @@ func TestDiskBufferTrackingOnOutputOutage(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.ElementsMatch(t, created, delivered, "tracking information mismatch")
+}
+
+// gobMetric mirrors the structure used by older Telegraf versions to serialize
+// metrics to disk using gob encoding (serialization version 0)
+type gobMetric struct {
+	M   telegraf.Metric
+	TID telegraf.TrackingID
+}
+
+func writeGobWAL(t *testing.T, path string, metrics []telegraf.Metric) {
+	t.Helper()
+
+	walfile, err := wal.Open(path, &wal.Options{AllowEmpty: true})
+	require.NoError(t, err)
+	defer walfile.Close()
+
+	for i, m := range metrics {
+		gm := gobMetric{M: m}
+		if tm, ok := m.(telegraf.TrackingMetric); ok {
+			gm.M = tm.Unwrap()
+			gm.TID = tm.TrackingID()
+		}
+		var buf bytes.Buffer
+		require.NoError(t, gob.NewEncoder(&buf).Encode(&gm))
+		require.NoError(t, walfile.Write(uint64(i+1), buf.Bytes()))
+	}
+}
+
+func TestDiskBufferMigrateSerialization(t *testing.T) {
+	// Tracking metric of a "previous" Telegraf instance without tracking data
+	tm, _ := metric.WithTracking(
+		metric.New("tracking", map[string]string{}, map[string]any{"value": 1.0}, time.Unix(0, 0)),
+		func(telegraf.DeliveryInfo) {},
+	)
+
+	metrics := []telegraf.Metric{
+		metric.New("cpu", map[string]string{"host": "a"}, map[string]any{"value": 42.0}, time.Unix(0, 0)),
+		metric.New("cpu", map[string]string{"host": "b"}, map[string]any{"value": int64(23)}, time.Unix(1, 0)),
+		tm,
+		metric.New(
+			"mixed",
+			map[string]string{"x": "y"},
+			map[string]any{
+				"f": 1.5,
+				"i": int64(-5),
+				"u": uint64(10),
+				"s": "foo",
+				"b": true,
+			},
+			time.Unix(2, 0),
+		),
+		metric.New("mem", map[string]string{}, map[string]any{"value": 1.0}, time.Unix(3, 0)),
+	}
+
+	// Prefill the WAL file with gob encoded metrics and remove the first one
+	// to simulate a buffer where the front was already written
+	path := t.TempDir()
+	walPath := filepath.Join(path, "123")
+	writeGobWAL(t, walPath, metrics)
+	walfile, err := wal.Open(walPath, &wal.Options{AllowEmpty: true})
+	require.NoError(t, err)
+	require.NoError(t, walfile.TruncateFront(2))
+	require.NoError(t, walfile.Close())
+
+	// Create a buffer which should migrate the data
+	buf, err := NewBuffer("123", "123", "", 0, "disk_write_through", "", path, true)
+	require.NoError(t, err)
+	defer buf.Close()
+
+	// The tracking metric is dropped during migration
+	require.Equal(t, 3, buf.Len())
+
+	// All entries must be in the current format and no migration
+	// left-overs must exist
+	diskBuf := buf.(*DiskBuffer)
+	first, err := diskBuf.file.FirstIndex()
+	require.NoError(t, err)
+	last, err := diskBuf.file.LastIndex()
+	require.NoError(t, err)
+	for idx := first; idx <= last; idx++ {
+		data, err := diskBuf.file.Read(idx)
+		require.NoError(t, err)
+		version, err := metric.SerializationVersion(data)
+		require.NoError(t, err)
+		require.Equal(t, metric.CurrentSerializationVersion, version)
+	}
+	require.NoDirExists(t, walPath+".migrate")
+	require.NoDirExists(t, walPath+".backup")
+
+	// New metrics are appended in the current format
+	added := metric.New("new", map[string]string{}, map[string]any{"value": 1.0}, time.Unix(4, 0))
+	buf.Add(added)
+
+	tx := buf.BeginTransaction(10)
+	expected := []telegraf.Metric{metrics[1], metrics[3], metrics[4], added}
+	testutil.RequireMetricsEqual(t, expected, tx.Batch)
+	tx.AcceptAll()
+	buf.EndTransaction(tx)
+	require.Zero(t, buf.Len())
+}
+
+func TestDiskBufferMigrationRecovery(t *testing.T) {
+	metrics := []telegraf.Metric{
+		metric.New("cpu", map[string]string{}, map[string]any{"value": 42.0}, time.Unix(0, 0)),
+		metric.New("cpu", map[string]string{}, map[string]any{"value": 23.0}, time.Unix(1, 0)),
+	}
+
+	t.Run("interrupted during conversion", func(t *testing.T) {
+		path := t.TempDir()
+		walPath := filepath.Join(path, "123")
+		writeGobWAL(t, walPath, metrics)
+
+		// Incomplete migration output
+		require.NoError(t, os.MkdirAll(walPath+".migrate", 0750))
+		require.NoError(t, os.WriteFile(filepath.Join(walPath+".migrate", "garbage"), []byte("foo"), 0600))
+
+		buf, err := NewBuffer("123", "123", "", 0, "disk_write_through", "", path, true)
+		require.NoError(t, err)
+		defer buf.Close()
+
+		require.NoDirExists(t, walPath+".migrate")
+		tx := buf.BeginTransaction(10)
+		testutil.RequireMetricsEqual(t, metrics, tx.Batch)
+	})
+
+	t.Run("interrupted between renames", func(t *testing.T) {
+		path := t.TempDir()
+		walPath := filepath.Join(path, "123")
+
+		// The original data was moved to the backup location but the migrated
+		// data was not moved in place yet
+		writeGobWAL(t, walPath+".backup", metrics)
+		require.NoError(t, os.MkdirAll(walPath+".migrate", 0750))
+
+		buf, err := NewBuffer("123", "123", "", 0, "disk_write_through", "", path, true)
+		require.NoError(t, err)
+		defer buf.Close()
+
+		require.NoDirExists(t, walPath+".migrate")
+		require.NoDirExists(t, walPath+".backup")
+		tx := buf.BeginTransaction(10)
+		testutil.RequireMetricsEqual(t, metrics, tx.Batch)
+	})
+
+	t.Run("interrupted before removing backup", func(t *testing.T) {
+		path := t.TempDir()
+		walPath := filepath.Join(path, "123")
+
+		// The migrated data is in place but the backup still exists
+		walfile, err := wal.Open(walPath, &wal.Options{AllowEmpty: true})
+		require.NoError(t, err)
+		serializer := metric.NewMetricSerializer()
+		for i, m := range metrics {
+			data, err := serializer.Serialize(m)
+			require.NoError(t, err)
+			require.NoError(t, walfile.Write(uint64(i+1), data))
+		}
+		require.NoError(t, walfile.Close())
+		writeGobWAL(t, walPath+".backup", metrics[:1])
+
+		buf, err := NewBuffer("123", "123", "", 0, "disk_write_through", "", path, true)
+		require.NoError(t, err)
+		defer buf.Close()
+
+		require.NoDirExists(t, walPath+".backup")
+		tx := buf.BeginTransaction(10)
+		testutil.RequireMetricsEqual(t, metrics, tx.Batch)
+	})
 }
