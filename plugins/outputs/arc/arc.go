@@ -91,35 +91,24 @@ func (a *Arc) Write(metrics []telegraf.Metric) error {
 	for _, m := range metrics {
 		name := m.Name()
 		if _, found := groups[name]; !found {
-			numCols := len(m.FieldList()) + len(m.TagList()) + 1
-			groups[name] = &group{name: name, columns: make(map[string][]any, numCols)}
+			numCols := len(m.FieldList()) + len(m.TagList())
+			groups[name] = &group{name: name, columns: make(map[string][]cell, numCols)}
 		}
 		groups[name].add(m)
 	}
 
-	// Extract the output messages from the groups
-	messages := make([]map[string]any, 0, len(groups))
+	// Drop the groups that cannot be encoded
+	valid := make([]*group, 0, len(groups))
 	for _, g := range groups {
-		msg, err := g.produceMessage()
-		if err != nil {
-			a.Log.Error(err)
+		if g.err != nil {
+			a.Log.Errorf("Dropping measurement %q: %v", g.name, g.err)
 			continue
 		}
-		messages = append(messages, msg)
+		valid = append(valid, g)
 	}
-
-	// Prepare the data for serialization
-	var data any
-	switch len(messages) {
-	case 0:
+	if len(valid) == 0 {
 		// If no valid message was produced, drop all metrics
 		return nil
-	case 1:
-		// Single measurement should be sent directly as a map
-		data = messages[0]
-	default:
-		// Multiple measurements should be sent as an array
-		data = messages
 	}
 
 	var payload bytes.Buffer
@@ -132,10 +121,18 @@ func (a *Arc) Write(metrics []telegraf.Metric) error {
 		writer = gzipWriter
 	}
 
-	// Write MessagePack data directly to the writer (gzipped or not)
+	// Write MessagePack data directly to the writer (gzipped or not). A single
+	// measurement is sent directly as a map, multiple measurements as an array.
 	msgpWriter := msgp.NewWriter(writer)
-	if err := msgpWriter.WriteIntf(data); err != nil {
-		return fmt.Errorf("marshalling message failed: %w", err)
+	if len(valid) > 1 {
+		if err := msgpWriter.WriteArrayHeader(uint32(len(valid))); err != nil {
+			return fmt.Errorf("marshalling message failed: %w", err)
+		}
+	}
+	for _, g := range valid {
+		if err := g.write(msgpWriter); err != nil {
+			return fmt.Errorf("marshalling message failed: %w", err)
+		}
 	}
 	if err := msgpWriter.Flush(); err != nil {
 		return fmt.Errorf("failed to flush MessagePack writer: %w", err)
