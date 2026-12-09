@@ -64,10 +64,12 @@ func NewDiskBuffer(id, path string, stats BufferStats, diskSync bool) (*DiskBuff
 	}
 
 	// Migrate buffers serialized with an older format to make sure a buffer
-	// never contains mixed serialization formats
-	walFile, err = migrate(walFile, filePath, diskSync)
-	if err != nil {
+	// never contains mixed serialization formats. The migrated WAL is in the
+	// current format, so reopening the buffer will not migrate again.
+	if migrated, err := migrate(walFile, filePath); err != nil {
 		return nil, err
+	} else if migrated {
+		return NewDiskBuffer(id, path, stats, diskSync)
 	}
 
 	deserializer, err := metric.NewMetricDeserializer(metric.CurrentSerializationVersion)
@@ -346,36 +348,38 @@ func recoverMigration(filePath string) error {
 }
 
 // migrate converts the metrics in the given WAL file to the current
-// serialization format if necessary and returns the WAL file to use.
-func migrate(walFile *wal.Log, filePath string, diskSync bool) (*wal.Log, error) {
+// serialization format if necessary and returns whether a migration was done.
+// The WAL file is closed on error or after a migration, in which case the
+// WAL has to be reopened. Otherwise it stays open and can be used as is.
+func migrate(walFile *wal.Log, filePath string) (bool, error) {
 	first, err := walFile.FirstIndex()
 	if err != nil {
 		walFile.Close()
-		return nil, fmt.Errorf("reading first wal index failed: %w", err)
+		return false, fmt.Errorf("reading first wal index failed: %w", err)
 	}
 	last, err := walFile.LastIndex()
 	if err != nil {
 		walFile.Close()
-		return nil, fmt.Errorf("reading last wal index failed: %w", err)
+		return false, fmt.Errorf("reading last wal index failed: %w", err)
 	}
 	if first == 0 || last < first {
 		// Empty buffer, nothing to migrate
-		return walFile, nil
+		return false, nil
 	}
 
 	// Determine the version of the existing data
 	data, err := walFile.Read(first)
 	if err != nil {
 		walFile.Close()
-		return nil, fmt.Errorf("reading wal entry %d failed: %w", first, err)
+		return false, fmt.Errorf("reading wal entry %d failed: %w", first, err)
 	}
 	version, err := metric.SerializationVersion(data)
 	if err != nil {
 		walFile.Close()
-		return nil, fmt.Errorf("determining serialization version of wal %q failed: %w", filePath, err)
+		return false, fmt.Errorf("determining serialization version of wal %q failed: %w", filePath, err)
 	}
 	if version == metric.CurrentSerializationVersion {
-		return walFile, nil
+		return false, nil
 	}
 
 	log.Printf("I! Migrating %d metrics in buffer %q from serialization version %d to %d...",
@@ -386,34 +390,23 @@ func migrate(walFile *wal.Log, filePath string, diskSync bool) (*wal.Log, error)
 	}
 	if err != nil {
 		os.RemoveAll(filePath + ".migrate")
-		return nil, fmt.Errorf("migrating wal %q failed: %w", filePath, err)
+		return false, fmt.Errorf("migrating wal %q failed: %w", filePath, err)
 	}
 
 	// Swap the directories, see recoverMigration for handling interruptions
 	backupPath := filePath + ".backup"
 	if err := os.Rename(filePath, backupPath); err != nil {
-		return nil, fmt.Errorf("moving wal to backup failed: %w", err)
+		return false, fmt.Errorf("moving wal to backup failed: %w", err)
 	}
 	if err := os.Rename(filePath+".migrate", filePath); err != nil {
-		return nil, fmt.Errorf("moving migrated wal failed: %w", err)
+		return false, fmt.Errorf("moving migrated wal failed: %w", err)
 	}
 	if err := os.RemoveAll(backupPath); err != nil {
-		return nil, fmt.Errorf("removing wal backup failed: %w", err)
+		return false, fmt.Errorf("removing wal backup failed: %w", err)
 	}
 	log.Printf("I! Migrated %d metrics in buffer %q, skipped %d left-over tracking metrics", written, filePath, skipped)
 
-	migrated, err := wal.Open(filePath, &wal.Options{
-		AllowEmpty: true,
-		NoSync:     !diskSync,
-		NoCopy:     true,
-	})
-	if err != nil {
-		if errors.Is(err, wal.ErrCorrupt) {
-			return nil, fmt.Errorf("migrated wal file is corrupt, you have to manually delete the wal at %q and restart Telegraf", filePath)
-		}
-		return nil, fmt.Errorf("failed to open migrated wal file: %w", err)
-	}
-	return migrated, nil
+	return true, nil
 }
 
 // convertWAL writes all metrics of the source WAL in the current serialization
