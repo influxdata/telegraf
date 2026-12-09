@@ -34,7 +34,7 @@ type serializedMetric struct {
 
 // CurrentSerializationVersion is the serialization format version written by
 // serializers returned from NewMetricSerializer.
-const CurrentSerializationVersion = uint8(binaryVersion)
+const CurrentSerializationVersion uint8 = binaryVersion
 
 // MetricSerializer serializes metrics for storing them e.g. on disk. For
 // tracking metrics, only the tracking ID is serialized and the tracking data
