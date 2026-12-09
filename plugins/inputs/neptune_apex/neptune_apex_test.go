@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf"
+	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/metric"
 	"github.com/influxdata/telegraf/testutil"
 )
@@ -55,6 +56,30 @@ func TestGather(t *testing.T) {
 				"Number of servers mismatch. got=%d, want=%d", len(acc.Errors), len(test.servers))
 		})
 	}
+}
+
+func TestResponseTimeout(t *testing.T) {
+	// The server answers long after the configured response timeout, so the
+	// request has to fail instead of waiting for the reply.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		if _, err := w.Write([]byte(apex2016)); err != nil {
+			t.Error(err)
+			return
+		}
+	}))
+	defer server.Close()
+
+	plugin := &NeptuneApex{
+		Servers:         []string{server.URL},
+		ResponseTimeout: config.Duration(10 * time.Millisecond),
+	}
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Gather(&acc))
+	require.Len(t, acc.Errors, 1, "expected exactly one timeout error, got: %v", acc.Errors)
+	require.ErrorContains(t, acc.Errors[0], "Client.Timeout exceeded")
 }
 
 func TestParseXML(t *testing.T) {
