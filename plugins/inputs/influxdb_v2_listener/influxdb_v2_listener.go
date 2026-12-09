@@ -343,8 +343,7 @@ func (h *InfluxDBV2Listener) handleWrite() http.HandlerFunc {
 		body = http.MaxBytesReader(res, body, int64(h.MaxBodySize))
 		// Handle gzip request bodies
 		if req.Header.Get("Content-Encoding") == "gzip" {
-			var err error
-			body, err = gzip.NewReader(body)
+			decompressed, err := gzip.NewReader(body)
 			if err != nil {
 				h.Log.Debugf("Error decompressing request body: %v", err.Error())
 				if err := badRequest(res, invalid, err.Error()); err != nil {
@@ -352,7 +351,10 @@ func (h *InfluxDBV2Listener) handleWrite() http.HandlerFunc {
 				}
 				return
 			}
-			defer body.Close()
+			defer decompressed.Close()
+			// The limit above only covers the compressed data, so limit the
+			// decompressed stream as well.
+			body = http.MaxBytesReader(res, decompressed, int64(h.MaxBodySize))
 		}
 
 		var readErr error
@@ -360,6 +362,12 @@ func (h *InfluxDBV2Listener) handleWrite() http.HandlerFunc {
 		bytes, readErr = io.ReadAll(body)
 		if readErr != nil {
 			h.Log.Debugf("Error parsing the request body: %v", readErr.Error())
+			if _, ok := errors.AsType[*http.MaxBytesError](readErr); ok {
+				if err := tooLarge(res, int64(h.MaxBodySize)); err != nil {
+					h.Log.Debugf("error in too-large: %v", err)
+				}
+				return
+			}
 			if err := badRequest(res, internalError, readErr.Error()); err != nil {
 				h.Log.Debugf("error in bad-request: %v", err)
 			}
