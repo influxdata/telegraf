@@ -49,9 +49,12 @@ func NewDiskBuffer(id, path string, stats BufferStats, diskSync bool) (*DiskBuff
 		return nil, err
 	}
 
+	// Avoid copying the data on reads as the deserializers neither modify nor
+	// keep a reference to the data
 	walFile, err := wal.Open(filePath, &wal.Options{
 		AllowEmpty: true,
 		NoSync:     !diskSync,
+		NoCopy:     true,
 	})
 	if err != nil {
 		if errors.Is(err, wal.ErrCorrupt) {
@@ -402,6 +405,7 @@ func migrate(walFile *wal.Log, filePath string, diskSync bool) (*wal.Log, error)
 	migrated, err := wal.Open(filePath, &wal.Options{
 		AllowEmpty: true,
 		NoSync:     !diskSync,
+		NoCopy:     true,
 	})
 	if err != nil {
 		if errors.Is(err, wal.ErrCorrupt) {
