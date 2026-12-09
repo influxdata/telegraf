@@ -193,16 +193,20 @@ func (r *RunningOutput) Connect() error {
 	}
 	r.StartupErrors.Incr(1)
 
-	// Check if the plugin reports a retry-able error, otherwise we exit.
+	// Exit on untyped errors, StartupErrors are handled by the configured
+	// behavior below.
 	var serr *internal.StartupError
-	if !errors.As(err, &serr) || !serr.Retry {
+	if !errors.As(err, &serr) {
 		return err
 	}
 
-	// Handle the retry-able error depending on the configured behavior
+	// Handle the startup error depending on the configured behavior
 	switch r.Config.StartupErrorBehavior {
 	case "", "error": // fall-trough to return the actual error
 	case "retry":
+		if !serr.Retry {
+			return err
+		}
 		r.log.Infof("Connect failed: %v; retrying...", err)
 		return nil
 	case "ignore":
