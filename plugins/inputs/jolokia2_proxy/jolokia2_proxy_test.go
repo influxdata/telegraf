@@ -192,3 +192,38 @@ func setupPlugin(t *testing.T, conf string) telegraf.Input {
 
 	return nil
 }
+
+func TestJolokia2_ProxyOriginHeader(t *testing.T) {
+	response := `[{"request":{"type":"read","mbean":"hello:foo=bar",` +
+		`"target":{"url":"service:jmx:rmi:///jndi/rmi://target1:9010/jmxrmi"}},` +
+		`"value":123,"status":200}]`
+
+	var origins []string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origins = append(origins, r.Header.Get("Origin"))
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintln(w, response)
+	}))
+	defer server.Close()
+
+	plugin := setupPlugin(t, fmt.Sprintf(`
+	[jolokia2_proxy]
+		url = "%s"
+		origin = "https://grafana.example.com"
+
+	[[jolokia2_proxy.target]]
+		url = "service:jmx:rmi:///jndi/rmi://target1:9010/jmxrmi"
+
+	[[jolokia2_proxy.metric]]
+		name  = "hello"
+		mbean = "hello:foo=bar"`, server.URL))
+
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Gather(&acc))
+
+	require.NotEmpty(t, origins, "expected at least one request to the proxy")
+	for _, origin := range origins {
+		require.Equal(t, "https://grafana.example.com", origin, "expected the configured origin to be sent as a header")
+	}
+}
