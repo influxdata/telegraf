@@ -27,9 +27,6 @@ var sampleConfig string
 // Measurement is constant across all metrics.
 const Measurement = "neptune_apex"
 
-// defaultResponseTimeout is used when no response timeout is configured.
-const defaultResponseTimeout = 5 * time.Second
-
 type NeptuneApex struct {
 	Servers         []string        `toml:"servers"`
 	ResponseTimeout config.Duration `toml:"response_timeout"`
@@ -68,10 +65,8 @@ func (*NeptuneApex) SampleConfig() string {
 }
 
 func (n *NeptuneApex) Init() error {
-	if n.httpClient == nil {
-		n.httpClient = &http.Client{
-			Timeout: time.Duration(n.ResponseTimeout),
-		}
+	n.httpClient = &http.Client{
+		Timeout: time.Duration(n.ResponseTimeout),
 	}
 	return nil
 }
@@ -275,7 +270,7 @@ func (n *NeptuneApex) sendRequest(server string) ([]byte, error) {
 func init() {
 	inputs.Add("neptune_apex", func() telegraf.Input {
 		return &NeptuneApex{
-			ResponseTimeout: config.Duration(defaultResponseTimeout),
+			ResponseTimeout: config.Duration(5 * time.Second),
 		}
 	})
 }
