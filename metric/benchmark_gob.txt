@@ -1,0 +1,126 @@
+goos: linux
+goarch: amd64
+pkg: github.com/influxdata/telegraf/metric
+cpu: AMD Ryzen 7 3700X 8-Core Processor             
+BenchmarkToBytes/small-16         	  146323	      8331 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  148329	      8122 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  149110	      8087 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  146283	      8091 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  147313	      8123 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  148734	      8155 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  148470	      8082 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  149240	      8103 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  147147	      8092 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/small-16         	  147328	      8234 ns/op	       380.0 bytes/metric	    3755 B/op	      38 allocs/op
+BenchmarkToBytes/typical-16       	  106696	     11250 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  107250	     11124 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  107304	     11225 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  106428	     11431 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  107983	     11176 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  107773	     11172 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  106935	     11208 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  105853	     11457 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  105549	     11270 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/typical-16       	  106344	     11253 ns/op	       641.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45700	     26341 ns/op	      2231 bytes/metric	    7417 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45172	     26545 ns/op	      2231 bytes/metric	    7419 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   44362	     26752 ns/op	      2231 bytes/metric	    7417 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45799	     26298 ns/op	      2231 bytes/metric	    7417 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45583	     26285 ns/op	      2231 bytes/metric	    7417 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45572	     26177 ns/op	      2231 bytes/metric	    7417 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   44755	     26520 ns/op	      2231 bytes/metric	    7417 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45650	     26351 ns/op	      2231 bytes/metric	    7416 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45189	     26477 ns/op	      2231 bytes/metric	    7419 B/op	      39 allocs/op
+BenchmarkToBytes/large-16         	   45291	     26362 ns/op	      2231 bytes/metric	    7419 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  103653	     11546 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  105301	     11464 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  105430	     11404 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  106376	     11338 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  105759	     11545 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  104355	     11375 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  105321	     11253 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  106105	     11405 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  102952	     11586 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkToBytes/tracking-16      	  103174	     11402 ns/op	       643.0 bytes/metric	    4108 B/op	      39 allocs/op
+BenchmarkFromBytes/small-16       	   46270	     25912 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   44138	     26485 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   44811	     26017 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   45589	     26328 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   45674	     26129 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   46066	     25892 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   47223	     26046 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   46473	     26217 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   44923	     26559 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/small-16       	   44977	     25873 ns/op	       380.0 bytes/metric	   11464 B/op	     275 allocs/op
+BenchmarkFromBytes/typical-16     	   36613	     32874 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   36586	     33236 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   36656	     32910 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   36632	     32925 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   36442	     32879 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   36619	     33284 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   35378	     33380 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   35618	     33613 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   36192	     33019 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/typical-16     	   36648	     32945 ns/op	       641.0 bytes/metric	   14736 B/op	     347 allocs/op
+BenchmarkFromBytes/large-16       	   20466	     57330 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   21246	     56414 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   21302	     56197 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   20840	     56863 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   21331	     56256 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   21116	     57310 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   21056	     56460 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   20853	     57552 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   21038	     56944 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/large-16       	   21420	     56304 ns/op	      2231 bytes/metric	   20552 B/op	     572 allocs/op
+BenchmarkFromBytes/tracking-16    	   36004	     33219 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   36561	     32790 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   36454	     33340 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   35804	     33392 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   35955	     33259 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   35986	     33300 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   36031	     33365 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   35059	     33412 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   36266	     33302 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkFromBytes/tracking-16    	   36242	     32916 ns/op	       643.0 bytes/metric	   14760 B/op	     348 allocs/op
+BenchmarkRoundtrip/small-16       	   34734	     34551 ns/op	   15230 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34444	     34912 ns/op	   15230 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34462	     34634 ns/op	   15229 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34605	     34570 ns/op	   15230 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34897	     34456 ns/op	   15230 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34680	     35235 ns/op	   15229 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34600	     34730 ns/op	   15230 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   35097	     34708 ns/op	   15229 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34586	     34457 ns/op	   15230 B/op	     313 allocs/op
+BenchmarkRoundtrip/small-16       	   34612	     34678 ns/op	   15230 B/op	     313 allocs/op
+BenchmarkRoundtrip/typical-16     	   26236	     45430 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26582	     45495 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26575	     45047 ns/op	   18861 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26800	     44899 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   25963	     45666 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26762	     44976 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26353	     45678 ns/op	   18861 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26113	     45518 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26460	     45377 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/typical-16     	   26449	     45487 ns/op	   18862 B/op	     386 allocs/op
+BenchmarkRoundtrip/large-16       	   14245	     83958 ns/op	   28024 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   14212	     84074 ns/op	   28025 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   14090	     85978 ns/op	   28028 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   13898	     86119 ns/op	   28024 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   14019	     85502 ns/op	   28026 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   14047	     85551 ns/op	   28031 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   13944	     86120 ns/op	   28031 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   13910	     85901 ns/op	   28033 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   13980	     85903 ns/op	   28027 B/op	     611 allocs/op
+BenchmarkRoundtrip/large-16       	   14115	     85164 ns/op	   28026 B/op	     611 allocs/op
+BenchmarkRoundtrip/tracking-16    	   26244	     45257 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   25442	     46052 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   26200	     45217 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   26293	     45180 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   26403	     45435 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   25905	     46005 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   26352	     45472 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   25971	     46378 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   25890	     47435 ns/op	   18886 B/op	     387 allocs/op
+BenchmarkRoundtrip/tracking-16    	   25956	     46688 ns/op	   18886 B/op	     387 allocs/op
+PASS
+ok  	github.com/influxdata/telegraf/metric	143.947s
