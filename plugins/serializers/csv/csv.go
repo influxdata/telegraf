@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,7 +107,9 @@ func (s *Serializer) SerializeBatch(metrics []telegraf.Metric) ([]byte, error) {
 
 	// Finish up
 	s.writer.Flush()
-	return s.buffer.Bytes(), nil
+
+	// Return a copy as the buffer is reused by the next call
+	return slices.Clone(s.buffer.Bytes()), nil
 }
 
 func (s *Serializer) writeHeader(metric telegraf.Metric) error {
