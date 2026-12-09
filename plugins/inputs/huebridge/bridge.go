@@ -206,7 +206,7 @@ func (b *bridge) processDevicePowers(ctx context.Context, acc telegraf.Accumulat
 		}
 		fields := map[string]any{
 			"battery_level": *devicePower.PowerState.BatteryLevel,
-			"battery_state": *devicePower.PowerState.BatteryState,
+			"battery_state": string(*devicePower.PowerState.BatteryState),
 		}
 		acc.AddGauge("huebridge_device_power", fields, tags)
 	}

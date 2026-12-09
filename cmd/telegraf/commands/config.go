@@ -120,7 +120,7 @@ To migrate the file 'mysettings.conf' use
 	}
 }
 
-func configCheckAction(cCtx *cli.Context) error {
+func configCheckAction(cCtx *cli.Context, configFilesFor func(*cli.Context) ([]string, error)) error {
 	// Setup logging
 	logConfig := &logger.Config{Debug: cCtx.Bool("debug")}
 	if err := logger.SetupLogging(logConfig); err != nil {
@@ -139,25 +139,9 @@ func configCheckAction(cCtx *cli.Context) error {
 	}
 	config.NonStrictEnvVarHandling = !cCtx.Bool("strict-env-handling")
 
-	// Collect the given configuration files
-	configFiles := cCtx.StringSlice("config")
-	configDir := cCtx.StringSlice("config-directory")
-	for _, fConfigDirectory := range configDir {
-		files, err := config.WalkDirectory(fConfigDirectory)
-		if err != nil {
-			return err
-		}
-		configFiles = append(configFiles, files...)
-	}
-
-	// If no "config" or "config-directory" flag(s) was
-	// provided we should load default configuration files
-	if len(configFiles) == 0 {
-		paths, err := config.GetDefaultConfigPath()
-		if err != nil {
-			return err
-		}
-		configFiles = paths
+	configFiles, err := configFilesFor(cCtx)
+	if err != nil {
+		return err
 	}
 
 	// Load the config and try to initialize the plugins
@@ -171,7 +155,7 @@ func configCheckAction(cCtx *cli.Context) error {
 	return ag.InitPlugins()
 }
 
-func configMigrateAction(cCtx *cli.Context) error {
+func configMigrateAction(cCtx *cli.Context, configFilesFor func(*cli.Context) ([]string, error)) error {
 	// Setup logging
 	logConfig := &logger.Config{Debug: cCtx.Bool("debug")}
 	if err := logger.SetupLogging(logConfig); err != nil {
@@ -192,25 +176,9 @@ func configMigrateAction(cCtx *cli.Context) error {
 		migrationsGeneral, migrationsPlugins, migrationsOptions,
 	)
 
-	// Collect the given configuration files
-	configFiles := cCtx.StringSlice("config")
-	configDir := cCtx.StringSlice("config-directory")
-	for _, fConfigDirectory := range configDir {
-		files, err := config.WalkDirectory(fConfigDirectory)
-		if err != nil {
-			return err
-		}
-		configFiles = append(configFiles, files...)
-	}
-
-	// If no "config" or "config-directory" flag(s) was
-	// provided we should load default configuration files
-	if len(configFiles) == 0 {
-		paths, err := config.GetDefaultConfigPath()
-		if err != nil {
-			return err
-		}
-		configFiles = paths
+	configFiles, err := configFilesFor(cCtx)
+	if err != nil {
+		return err
 	}
 
 	for _, fn := range configFiles {

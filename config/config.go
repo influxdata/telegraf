@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -309,6 +308,10 @@ type AgentConfig struct {
 	// Supported types currently are "memory" and "disk_write_through" (alias: "disk").
 	BufferStrategy string `toml:"buffer_strategy"`
 
+	// BufferStrategyKeep selects which metrics a full memory buffer keeps.
+	// Supported values are "newest" (default) and "oldest".
+	BufferStrategyKeep string `toml:"buffer_strategy_keep"`
+
 	// BufferDirectory is the directory to store buffer files for serialized
 	// to disk metrics when using the "disk_write_through" buffer strategy.
 	BufferDirectory string `toml:"buffer_directory"`
@@ -492,62 +495,6 @@ func WalkDirectory(path string) ([]string, error) {
 		return nil
 	}
 	return files, filepath.Walk(path, walkfn)
-}
-
-// GetDefaultConfigPath will try to find a default config file at these locations (in order):
-//  1. $TELEGRAF_CONFIG_PATH
-//  2. $HOME/.telegraf/telegraf.conf
-//  3. /etc/telegraf/telegraf.conf and /etc/telegraf/telegraf.d/*.conf
-func GetDefaultConfigPath() ([]string, error) {
-	envfile := os.Getenv("TELEGRAF_CONFIG_PATH")
-	homefile := os.ExpandEnv("${HOME}/.telegraf/telegraf.conf")
-	etcfile := "/etc/telegraf/telegraf.conf"
-	etcfolder := "/etc/telegraf/telegraf.d"
-
-	if runtime.GOOS == "windows" {
-		programFiles := os.Getenv("ProgramFiles")
-		if programFiles == "" { // Should never happen
-			programFiles = `C:\Program Files`
-		}
-		etcfile = programFiles + `\Telegraf\telegraf.conf`
-		etcfolder = programFiles + `\Telegraf\telegraf.d\`
-	}
-
-	for _, path := range []string{envfile, homefile} {
-		if isURL(path) {
-			return []string{path}, nil
-		}
-		if _, err := os.Stat(path); err == nil {
-			return []string{path}, nil
-		}
-	}
-
-	// At this point we need to check if the files under /etc/telegraf are
-	// populated and return them all.
-	confFiles := make([]string, 0)
-	if _, err := os.Stat(etcfile); err == nil {
-		confFiles = append(confFiles, etcfile)
-	}
-	if _, err := os.Stat(etcfolder); err == nil {
-		files, err := WalkDirectory(etcfolder)
-		if err != nil {
-			log.Printf("W! unable walk %q: %s", etcfolder, err)
-		}
-		confFiles = append(confFiles, files...)
-	}
-	if len(confFiles) > 0 {
-		return confFiles, nil
-	}
-
-	// if we got here, we didn't find a file in a default location
-	return nil, fmt.Errorf("no config file specified, and could not find one"+
-		" in $TELEGRAF_CONFIG_PATH, %s, %s, or %s/*.conf", homefile, etcfile, etcfolder)
-}
-
-// isURL checks if string is valid url
-func isURL(str string) bool {
-	u, err := url.Parse(str)
-	return err == nil && u.Scheme != "" && u.Host != ""
 }
 
 // LoadConfig loads the given config files and applies it to c
@@ -1434,6 +1381,13 @@ func (c *Config) addOutput(name, source string, table *ast.Table) error {
 		}
 	}
 
+	// Identically configured outputs get the same ID and would share one disk
+	// buffer directory
+	if outputConfig.BufferStrategy == "disk_write_through" &&
+		slices.ContainsFunc(c.Outputs, func(o *models.RunningOutput) bool { return o.Config.ID == outputConfig.ID }) {
+		return fmt.Errorf("outputs.%s is configured identically to another output and would share its disk buffer, set a distinct alias", name)
+	}
+
 	ro, err := models.NewRunningOutput(output, outputConfig, c.Agent.MetricBatchSize, c.Agent.MetricBufferLimit)
 	if err != nil {
 		return err
@@ -1768,12 +1722,13 @@ func (c *Config) buildOutput(name, source string, tbl *ast.Table) (*models.Outpu
 	}
 
 	oc := &models.OutputConfig{
-		Name:            name,
-		Source:          source,
-		Filter:          filter,
-		BufferStrategy:  bufferStrategy,
-		BufferDirectory: c.Agent.BufferDirectory,
-		BufferDiskSync:  bufferDiskSync,
+		Name:               name,
+		Source:             source,
+		Filter:             filter,
+		BufferStrategy:     bufferStrategy,
+		BufferStrategyKeep: c.Agent.BufferStrategyKeep,
+		BufferDirectory:    c.Agent.BufferDirectory,
+		BufferDiskSync:     bufferDiskSync,
 	}
 
 	// TODO: support FieldPass/FieldDrop on outputs
@@ -1796,6 +1751,9 @@ func (c *Config) buildOutput(name, source string, tbl *ast.Table) (*models.Outpu
 	if err := models.CheckBufferSettings(oc.BufferStrategy); err != nil {
 		return nil, err
 	}
+	if err := models.CheckKeepStrategy(oc.BufferStrategyKeep); err != nil {
+		return nil, err
+	}
 	if c.TestMode {
 		oc.BufferStrategy = "discard"
 	} else if oc.BufferStrategy == "disk_write_through" {
@@ -1811,7 +1769,7 @@ func (c *Config) missingTomlField(_ reflect.Type, key string) error {
 	switch key {
 	// General options to ignore
 	case "alias", "always_include_local_tags",
-		"buffer_strategy", "buffer_directory", "buffer_disk_sync",
+		"buffer_strategy", "buffer_strategy_keep", "buffer_directory", "buffer_disk_sync",
 		"collection_jitter", "collection_offset",
 		"data_format", "delay", "drop", "drop_original",
 		"fielddrop", "fieldexclude", "fieldinclude", "fieldpass", "flush_interval", "flush_jitter",

@@ -8,6 +8,12 @@ import (
 	"syscall"
 )
 
+var (
+	defaultConfigFileLocation = "/etc/telegraf/telegraf.conf"
+	defaultConfigDirLocation  = "/etc/telegraf/telegraf.d"
+	defaultConfigHomeLocation = "${HOME}/.telegraf/telegraf.conf"
+)
+
 func (t *Telegraf) Run() error {
 	stop = make(chan struct{})
 	defer close(stop)

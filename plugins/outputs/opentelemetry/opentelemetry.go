@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
 	_ "google.golang.org/grpc/encoding/gzip" // Blank import to allow gzip encoding
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/resolver"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
@@ -34,15 +36,15 @@ type OpenTelemetry struct {
 	EncodingType   string `toml:"encoding_type"`
 
 	tls.ClientConfig
-	Timeout     config.Duration   `toml:"timeout"`
-	Compression string            `toml:"compression"`
-	Token       config.Secret     `toml:"token"`
-	Headers     map[string]string `toml:"headers"`
-	Attributes  map[string]string `toml:"attributes"`
-	Coralogix   *CoralogixConfig  `toml:"coralogix"`
+	Timeout       config.Duration   `toml:"timeout"`
+	Compression   string            `toml:"compression"`
+	Token         config.Secret     `toml:"token"`
+	Headers       map[string]string `toml:"headers"`
+	Attributes    map[string]string `toml:"attributes"`
+	Coralogix     *CoralogixConfig  `toml:"coralogix"`
+	MetricsExpiry config.Duration   `toml:"metrics_expiry"`
 	proxy.HTTPProxy
 	proxy.TCPProxy
-
 	Log telegraf.Logger `toml:"-"`
 
 	metricsConverter *influx2otel.LineProtocolToOtelMetrics
@@ -111,18 +113,30 @@ func (o *OpenTelemetry) Connect() error {
 	}
 	o.metricsConverter = metricsConverter
 
-	protocol := "grpc"
-	if strings.HasPrefix(o.ServiceAddress, "http://") || strings.HasPrefix(o.ServiceAddress, "https://") {
-		protocol = "http"
+	// An address without a scheme is a gRPC host:port
+	address := o.ServiceAddress
+	if !strings.Contains(address, "://") {
+		address = "grpc://" + address
 	}
-	switch protocol {
-	case "", "grpc":
+	u, err := url.Parse(address)
+	if err != nil {
+		return fmt.Errorf("parsing service address failed: %w", err)
+	}
+	switch u.Scheme {
+	case "grpc":
 		o.otlpMetricClient = &gRPCClient{}
-	case "http":
+		address = u.Host
+	case "http", "https":
 		o.otlpMetricClient = &httpClient{}
+	default:
+		// Keep gRPC resolver targets such as dns:/// or unix:// working
+		if resolver.Get(u.Scheme) == nil {
+			return fmt.Errorf("invalid scheme %q in service address", u.Scheme)
+		}
+		o.otlpMetricClient = &gRPCClient{}
 	}
 	clientCfg := &clientConfig{
-		ServiceAddress:  o.ServiceAddress,
+		ServiceAddress:  address,
 		TLSConfig:       &o.ClientConfig,
 		Compression:     o.Compression,
 		CoralogixConfig: o.Coralogix,
@@ -146,14 +160,28 @@ func (o *OpenTelemetry) Close() error {
 
 func (o *OpenTelemetry) Write(metrics []telegraf.Metric) error {
 	metricBatch := make(map[int64][]telegraf.Metric)
+	indexBatch := make(map[int64][]int)
 	timestamps := make([]int64, 0, len(metrics))
-	for _, metric := range metrics {
-		timestamp := metric.Time().UnixNano()
-		if existingSlice, ok := metricBatch[timestamp]; ok {
-			metricBatch[timestamp] = append(existingSlice, metric)
+	expiry := time.Now().Add(-time.Duration(o.MetricsExpiry))
+
+	writeErr := &internal.PartialWriteError{
+		MetricsAccept: make([]int, 0, len(metrics)),
+	}
+
+	for i, m := range metrics {
+		// Skip metrics that are past the expiry
+		timestamp := m.Time().UnixNano()
+		if o.MetricsExpiry > 0 && m.Time().Before(expiry) {
+			o.Log.Tracef("Metric outside acceptable time window: %v", m)
+			writeErr.MetricsReject = append(writeErr.MetricsReject, i)
 		} else {
-			metricBatch[timestamp] = []telegraf.Metric{metric}
-			timestamps = append(timestamps, timestamp)
+			indexBatch[timestamp] = append(indexBatch[timestamp], i)
+			if existingSlice, ok := metricBatch[timestamp]; ok {
+				metricBatch[timestamp] = append(existingSlice, m)
+			} else {
+				metricBatch[timestamp] = []telegraf.Metric{m}
+				timestamps = append(timestamps, timestamp)
+			}
 		}
 	}
 
@@ -163,8 +191,18 @@ func (o *OpenTelemetry) Write(metrics []telegraf.Metric) error {
 	o.Log.Debugf("Received %d metrics and split into %d groups by timestamp", len(metrics), len(metricBatch))
 	for _, timestamp := range timestamps {
 		if err := o.sendBatch(metricBatch[timestamp]); err != nil {
+			if len(writeErr.MetricsReject) > 0 || len(writeErr.MetricsAccept) > 0 {
+				writeErr.Err = err
+				return writeErr
+			}
 			return err
 		}
+		writeErr.MetricsAccept = append(writeErr.MetricsAccept, indexBatch[timestamp]...)
+	}
+
+	if len(writeErr.MetricsReject) > 0 {
+		writeErr.Err = fmt.Errorf("dropped %d metrics older than %s", len(writeErr.MetricsReject), time.Duration(o.MetricsExpiry))
+		return writeErr
 	}
 
 	return nil

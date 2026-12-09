@@ -7,6 +7,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -18,6 +19,12 @@ import (
 )
 
 const eventID = 100
+
+var (
+	defaultConfigFileLocation = `${ProgramFiles}\Telegraf\telegraf.conf`
+	defaultConfigDirLocation  = `${ProgramFiles}\Telegraf\telegraf.d\`
+	defaultConfigHomeLocation = ""
+)
 
 func getLockedMemoryLimit() uint64 {
 	handle := windows.CurrentProcess()
@@ -171,5 +178,12 @@ func (t *Telegraf) Execute(_ []string, r <-chan svc.ChangeRequest, changes chan<
 				svclog.Error(eventID, fmt.Sprintf("Unexpected control request #%d", c))
 			}
 		}
+	}
+}
+
+func init() {
+	// This should never happen
+	if os.Getenv("ProgramFiles") == "" {
+		os.Setenv("ProgramFiles", `C:\Program Files`)
 	}
 }

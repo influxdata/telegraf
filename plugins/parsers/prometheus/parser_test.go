@@ -32,6 +32,8 @@ func TestParseText(t *testing.T) {
 		{name: "unknown_header", input: input, header: http.Header{"Content-Type": {"application/octet-stream"}}},
 		{name: "invalid_value", input: "metric invalid", wantErr: true},
 		{name: "incomplete_label", input: "metric{label=\"unfinished", wantErr: true},
+		{name: "invalid_summary_value", input: "# TYPE s summary\ns{quantile=\"0.5\"} invalid\n", wantErr: true},
+		{name: "invalid_histogram_value", input: "# TYPE h histogram\nh_bucket{le=\"1\"} invalid\n", wantErr: true},
 	}
 
 	for _, version := range []int{0, 1, 2} {
@@ -58,6 +60,17 @@ func TestParseText(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestParseKeepsCallerBuffer(t *testing.T) {
+	buf := []byte("foo 1Xbar 2\n")
+
+	parser := &Parser{Log: testutil.Logger{}}
+	require.NoError(t, parser.Init())
+
+	_, err := parser.Parse(buf[:5])
+	require.NoError(t, err)
+	require.Equal(t, "foo 1Xbar 2\n", string(buf))
 }
 
 func TestCases(t *testing.T) {

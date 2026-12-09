@@ -268,8 +268,9 @@ The agent table configures Telegraf and the defaults used across all plugins.
 - **metric_buffer_limit**:
   Maximum number of unwritten metrics per output.  Increasing this value
   allows for longer periods of output downtime without dropping metrics at the
-  cost of higher maximum memory usage. Oldest metrics are overwritten in favor
-  of new ones when the buffer fills up.
+  cost of higher maximum memory usage. By default, the oldest metrics are
+  overwritten in favor of new ones when the buffer fills up, see
+  `buffer_strategy_keep` to change this.
 
 - **collection_jitter**:
   Collection jitter is used to jitter the collection by a random [interval][].
@@ -376,6 +377,20 @@ The agent table configures Telegraf and the defaults used across all plugins.
   disk-backed buffer which will serialize all metrics to disk as needed to
   improve data durability and reduce the chance for data loss. This is only
   supported at the agent level.
+
+  [Tracking metrics][tracking] are not kept across restarts. The `disk`
+  buffer drops tracking metrics written before the restart and relies on the
+  source to send the unacknowledged messages again. Configure the input for
+  redelivery, for example `inputs.mqtt_consumer` needs `qos` set to 1 or 2,
+  `persistent_session = true` and a fixed `client_id`, otherwise those metrics
+  are lost.
+
+- **buffer_strategy_keep**:
+  Controls which metrics a full `memory` buffer keeps. With `newest`, the
+  default and original behavior, the oldest buffered metrics are overwritten by
+  new ones. With `oldest` the buffered metrics are kept and new metrics are
+  dropped until space is available again. This has no effect for the `disk`
+  buffer. This is only supported at the agent level.
 
 - **buffer_directory**:
   The directory to use when in `disk` buffer mode. Each output plugin will make
@@ -1010,3 +1025,4 @@ Reference the detailed [TLS][] documentation.
 [glob pattern]: https://github.com/gobwas/glob#syntax
 [flags]: /docs/COMMANDS_AND_FLAGS.md
 [tsd010]: /docs/specs/tsd-010-labels-and-selectors.md
+[tracking]: /docs/METRICS.md#tracking-metrics

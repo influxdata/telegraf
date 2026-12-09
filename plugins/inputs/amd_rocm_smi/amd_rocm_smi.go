@@ -289,9 +289,8 @@ func setIfUsed(t string, m map[string]any, k, v string) {
 			}
 		}
 	case "str":
-		if val != "" {
-			m[k] = val
-		}
+		// Keep the whole value, the card series and vendor contain spaces
+		m[k] = strings.TrimSpace(v)
 	}
 }
 

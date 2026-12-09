@@ -687,6 +687,38 @@ func TestWriteIntegration_sequentialSinglePermErrorAddColumn(t *testing.T) {
 	require.EqualValues(t, 1, dump[1]["g"])
 }
 
+// Test that metrics which cannot be written due to missing columns are rejected and not accepted.
+func TestWriteIntegration_sequentialSkippedRejected(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	p, err := newPostgresqlTest(t)
+	require.NoError(t, err)
+	require.NoError(t, p.Connect())
+
+	metrics := []telegraf.Metric{
+		newMetric(t, "", MSS{}, MSI{"v": 1}),
+	}
+	require.NoError(t, p.Write(metrics))
+
+	// Disable schema updates so the metric only having the new field "x" is skipped
+	p.AddColumnTemplates = nil
+	metrics = []telegraf.Metric{
+		newMetric(t, "", MSS{}, MSI{"v": 2}),
+		newMetric(t, "", MSS{}, MSI{"x": 3}),
+	}
+	err = p.Write(metrics)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.ElementsMatch(t, []int{0}, writeErr.MetricsAccept)
+	require.ElementsMatch(t, []int{1}, writeErr.MetricsReject)
+
+	dump := dbTableDump(t, p.db, "")
+	require.Len(t, dump, 2)
+	require.EqualValues(t, 2, dump[1]["v"])
+}
+
 // Test that a tag inserted in a dropped sub-batch is inserted again by the next write.
 func TestWriteIntegration_sequentialPermErrorTagCache(t *testing.T) {
 	if testing.Short() {

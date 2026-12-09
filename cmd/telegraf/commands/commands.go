@@ -29,13 +29,17 @@ func RootFlags(goos string) []cli.Flag {
 }
 
 // Subcommands returns the platform-specific subcommands used by the app in the main package.
-func Subcommands(goos string, stores SecretStores, configCreate cli.ActionFunc) []*cli.Command {
+func Subcommands(goos string, stores SecretStores, configCreate cli.ActionFunc, configFilesFor func(*cli.Context) ([]string, error)) []*cli.Command {
 	secrets := secretActions{stores: stores}
 	return getSubcommands(goos, commandActions{
-		version:             versionAction,
-		configCreate:        configCreate,
-		configCheck:         configCheckAction,
-		configMigrate:       configMigrateAction,
+		version:      versionAction,
+		configCreate: configCreate,
+		configCheck: func(ctx *cli.Context) error {
+			return configCheckAction(ctx, configFilesFor)
+		},
+		configMigrate: func(ctx *cli.Context) error {
+			return configMigrateAction(ctx, configFilesFor)
+		},
 		secretsList:         secrets.secretsListAction,
 		secretsGet:          secrets.secretsGetAction,
 		secretsSet:          secrets.secretsSetAction,

@@ -241,7 +241,7 @@ func (s *SystemdUnits) Start(telegraf.Accumulator) error {
 	}
 
 	// The bus might be available without systemd running on it
-	if _, err := client.GetManagerProperty("Version"); err != nil {
+	if _, err := client.GetManagerPropertyContext(ctx, "Version"); err != nil {
 		client.Close()
 		return &internal.StartupError{
 			Err: fmt.Errorf("querying systemd on the %s bus failed: %w", s.scope, err),

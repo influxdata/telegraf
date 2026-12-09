@@ -175,12 +175,20 @@ func runApp(args []string, outputBuffer io.Writer, pprof Server, c TelegrafConfi
 		return m.Run()
 	}
 
+	configFilesFor := func(ctx *cli.Context) ([]string, error) {
+		t := &Telegraf{
+			config:    ctx.StringSlice("config"),
+			configDir: ctx.StringSlice("config-directory"),
+		}
+		return t.getConfigFiles()
+	}
+
 	app := &cli.App{
 		Name:     "Telegraf",
 		Usage:    "The plugin-driven server agent for collecting & reporting metrics.",
 		Writer:   outputBuffer,
 		Flags:    commands.RootFlags(runtime.GOOS),
-		Commands: commands.Subcommands(runtime.GOOS, m, configCreate),
+		Commands: commands.Subcommands(runtime.GOOS, m, configCreate, configFilesFor),
 		Action:   action,
 	}
 
