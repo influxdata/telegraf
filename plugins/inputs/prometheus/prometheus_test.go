@@ -54,6 +54,54 @@ const sampleGaugeTextFormat = `
 # TYPE go_goroutines gauge
 go_goroutines 15 1490802350000`
 
+const sampleBenchmarkTextFormat = `# HELP requests_total Requests.
+# TYPE requests_total counter
+requests_total{job="node",instance="host-1:9100",region="eu-west-1",code="200"} 0
+requests_total{job="node",instance="host-1:9100",region="eu-west-1",code="201"} 10
+requests_total{job="node",instance="host-1:9100",region="eu-west-1",code="301"} 20
+requests_total{job="node",instance="host-1:9100",region="eu-west-1",code="404"} 30
+requests_total{job="node",instance="host-1:9100",region="eu-west-1",code="500"} 40
+# HELP temperature Temperature.
+# TYPE temperature gauge
+temperature{job="node",instance="host-1:9100",region="eu-west-1",sensor="s0"} 20.5
+temperature{job="node",instance="host-1:9100",region="eu-west-1",sensor="s1"} 21.5
+temperature{job="node",instance="host-1:9100",region="eu-west-1",sensor="s2"} 22.5
+temperature{job="node",instance="host-1:9100",region="eu-west-1",sensor="s3"} 23.5
+temperature{job="node",instance="host-1:9100",region="eu-west-1",sensor="s4"} 24.5
+# HELP queue_depth Queue depth.
+# TYPE queue_depth untyped
+queue_depth{job="node",instance="host-1:9100",region="eu-west-1",queue="q0"} 0
+queue_depth{job="node",instance="host-1:9100",region="eu-west-1",queue="q1"} 1
+queue_depth{job="node",instance="host-1:9100",region="eu-west-1",queue="q2"} 2
+queue_depth{job="node",instance="host-1:9100",region="eu-west-1",queue="q3"} 3
+queue_depth{job="node",instance="host-1:9100",region="eu-west-1",queue="q4"} 4
+# HELP rpc_duration_seconds RPC latency.
+# TYPE rpc_duration_seconds summary
+rpc_duration_seconds{job="node",instance="host-1:9100",region="eu-west-1",method="get",quantile="0.5"} 0.01
+rpc_duration_seconds{job="node",instance="host-1:9100",region="eu-west-1",method="get",quantile="0.9"} 0.02
+rpc_duration_seconds{job="node",instance="host-1:9100",region="eu-west-1",method="get",quantile="0.99"} 0.03
+rpc_duration_seconds_sum{job="node",instance="host-1:9100",region="eu-west-1",method="get"} 12.5
+rpc_duration_seconds_count{job="node",instance="host-1:9100",region="eu-west-1",method="get"} 100
+rpc_duration_seconds{job="node",instance="host-1:9100",region="eu-west-1",method="put",quantile="0.5"} 0.01
+rpc_duration_seconds{job="node",instance="host-1:9100",region="eu-west-1",method="put",quantile="0.9"} 0.02
+rpc_duration_seconds{job="node",instance="host-1:9100",region="eu-west-1",method="put",quantile="0.99"} 0.03
+rpc_duration_seconds_sum{job="node",instance="host-1:9100",region="eu-west-1",method="put"} 12.5
+rpc_duration_seconds_count{job="node",instance="host-1:9100",region="eu-west-1",method="put"} 100
+# HELP http_request_duration_seconds Request latency.
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="get",le="0.1"} 0
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="get",le="1"} 10
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="get",le="10"} 20
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="get",le="+Inf"} 30
+http_request_duration_seconds_sum{job="node",instance="host-1:9100",region="eu-west-1",method="get"} 42.5
+http_request_duration_seconds_count{job="node",instance="host-1:9100",region="eu-west-1",method="get"} 30
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="put",le="0.1"} 0
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="put",le="1"} 10
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="put",le="10"} 20
+http_request_duration_seconds_bucket{job="node",instance="host-1:9100",region="eu-west-1",method="put",le="+Inf"} 30
+http_request_duration_seconds_sum{job="node",instance="host-1:9100",region="eu-west-1",method="put"} 42.5
+http_request_duration_seconds_count{job="node",instance="host-1:9100",region="eu-west-1",method="put"} 30`
+
 func TestPrometheusGeneratesMetrics(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if _, err := fmt.Fprintln(w, sampleTextFormat); err != nil {
@@ -193,7 +241,7 @@ func TestPrometheusGeneratesMetricsWithHostNameTag(t *testing.T) {
 func TestPrometheusWithTimestamp(t *testing.T) {
 	prommetric := `# HELP test_counter A sample test counter.
 # TYPE test_counter counter
-test_counter{label="test"} 1 1685443805885`
+test_counter{label="test",address="spoofed"} 1 1685443805885`
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if _, err := fmt.Fprintln(w, prommetric); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -1233,4 +1281,54 @@ func TestMaxParallelScrapesOrder(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, expected, order)
+}
+
+func BenchmarkGatherV1(b *testing.B) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		if _, err := fmt.Fprintln(w, sampleBenchmarkTextFormat); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			b.Error(err)
+		}
+	}))
+	defer ts.Close()
+
+	p := &Prometheus{
+		URLs:          []string{ts.URL},
+		URLTag:        "url",
+		MetricVersion: 1,
+		Statistics:    selfstat.NewCollector(nil),
+		Log:           testutil.Logger{},
+	}
+	require.NoError(b, p.Init())
+
+	var acc testutil.Accumulator
+	for b.Loop() {
+		require.NoError(b, p.Gather(&acc))
+	}
+}
+
+func BenchmarkGatherV2(b *testing.B) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		if _, err := fmt.Fprintln(w, sampleBenchmarkTextFormat); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			b.Error(err)
+		}
+	}))
+	defer ts.Close()
+
+	p := &Prometheus{
+		URLs:          []string{ts.URL},
+		URLTag:        "url",
+		MetricVersion: 2,
+		Statistics:    selfstat.NewCollector(nil),
+		Log:           testutil.Logger{},
+	}
+	require.NoError(b, p.Init())
+
+	var acc testutil.Accumulator
+	for b.Loop() {
+		require.NoError(b, p.Gather(&acc))
+	}
 }
