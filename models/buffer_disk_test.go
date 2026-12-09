@@ -5,6 +5,7 @@ import (
 	"encoding/gob"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -570,4 +571,103 @@ func TestDiskBufferMigrationRecovery(t *testing.T) {
 		tx := buf.BeginTransaction(10)
 		testutil.RequireMetricsEqual(t, metrics, tx.Batch)
 	})
+}
+
+// benchmarkDiskBufferMetric is a typical metric with a handful of tags and
+// fields of all supported types
+var benchmarkDiskBufferMetric = metric.New(
+	"system",
+	map[string]string{
+		"host":       "server01.example.com",
+		"datacenter": "us-east-1",
+		"rack":       "r42",
+		"env":        "production",
+	},
+	map[string]any{
+		"load1":       0.42,
+		"load5":       0.37,
+		"load15":      0.31,
+		"n_cpus":      int64(16),
+		"n_users":     uint64(3),
+		"uptime":      int64(1234567),
+		"uptime_text": "14 days, 6:56",
+		"healthy":     true,
+	},
+	time.Unix(1700000000, 123456789),
+)
+
+func BenchmarkDiskBufferAdd(b *testing.B) {
+	for _, batchSize := range []int{1, 100, 1000} {
+		b.Run("batch_"+strconv.Itoa(batchSize), func(b *testing.B) {
+			// Disable disk-sync to measure the processing overhead and not the
+			// performance of the disk
+			buf, err := NewBuffer("bench", "123", "", 0, "disk_write_through", "", b.TempDir(), false)
+			require.NoError(b, err)
+			defer buf.Close()
+
+			metrics := make([]telegraf.Metric, 0, batchSize)
+			for range batchSize {
+				metrics = append(metrics, benchmarkDiskBufferMetric.Copy())
+			}
+
+			b.ReportAllocs()
+			for b.Loop() {
+				buf.Add(metrics...)
+			}
+			b.ReportMetric(float64(b.N*batchSize)/b.Elapsed().Seconds(), "metrics/s")
+		})
+	}
+}
+
+func BenchmarkDiskBufferRead(b *testing.B) {
+	for _, batchSize := range []int{1, 100, 1000} {
+		b.Run("batch_"+strconv.Itoa(batchSize), func(b *testing.B) {
+			// Disable disk-sync to measure the processing overhead and not the
+			// performance of the disk
+			buf, err := NewBuffer("bench", "123", "", 0, "disk_write_through", "", b.TempDir(), false)
+			require.NoError(b, err)
+			defer buf.Close()
+
+			metrics := make([]telegraf.Metric, 0, batchSize)
+			for range batchSize {
+				metrics = append(metrics, benchmarkDiskBufferMetric.Copy())
+			}
+			buf.Add(metrics...)
+
+			b.ReportAllocs()
+			for b.Loop() {
+				// Neither accept nor reject the metrics to keep them in the
+				// buffer and read the same batch again in the next iteration
+				tx := buf.BeginTransaction(batchSize)
+				buf.EndTransaction(tx)
+			}
+			b.ReportMetric(float64(b.N*batchSize)/b.Elapsed().Seconds(), "metrics/s")
+		})
+	}
+}
+
+func BenchmarkDiskBufferAddWrite(b *testing.B) {
+	for _, batchSize := range []int{1, 100, 1000} {
+		b.Run("batch_"+strconv.Itoa(batchSize), func(b *testing.B) {
+			// Disable disk-sync to measure the processing overhead and not the
+			// performance of the disk
+			buf, err := NewBuffer("bench", "123", "", 0, "disk_write_through", "", b.TempDir(), false)
+			require.NoError(b, err)
+			defer buf.Close()
+
+			metrics := make([]telegraf.Metric, 0, batchSize)
+			for range batchSize {
+				metrics = append(metrics, benchmarkDiskBufferMetric.Copy())
+			}
+
+			b.ReportAllocs()
+			for b.Loop() {
+				buf.Add(metrics...)
+				tx := buf.BeginTransaction(batchSize)
+				tx.AcceptAll()
+				buf.EndTransaction(tx)
+			}
+			b.ReportMetric(float64(b.N*batchSize)/b.Elapsed().Seconds(), "metrics/s")
+		})
+	}
 }
