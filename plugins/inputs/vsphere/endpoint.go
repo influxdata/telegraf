@@ -801,59 +801,60 @@ func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclud
 	for i := range resources {
 		r := &resources[i]
 
-		if r.Runtime.PowerState != "poweredOn" {
-			continue
-		}
 		guest := "unknown"
+		rpname := ""
 		uuid := ""
 		lookup := make(map[string]string)
 		// get the name of the VM resource pool
-		rpname := getResourcePoolName(*r.ResourcePool, resourcePools)
-
-		// Extract host name
-		if r.Guest != nil && r.Guest.HostName != "" {
-			lookup["guesthostname"] = r.Guest.HostName
+		if r.ResourcePool != nil {
+			rpname = getResourcePoolName(*r.ResourcePool, resourcePools)
 		}
-		// Collect network information
-		for _, net := range r.Guest.Net {
-			if net.DeviceConfigId == -1 {
-				continue
-			}
-			if net.IpConfig == nil || net.IpConfig.IpAddress == nil {
-				continue
-			}
-			ips := make(map[string][]string)
-			for _, ip := range net.IpConfig.IpAddress {
-				addr := ip.IpAddress
-				for _, ipType := range e.parent.IPAddresses {
-					if (ipType != "ipv4" || !isIPv4.MatchString(addr)) &&
-						(ipType != "ipv6" || !isIPv6.MatchString(addr)) {
-						continue
-					}
-
-					// By convention, we want the preferred addresses to appear first in the array.
-					if _, ok := ips[ipType]; !ok {
-						ips[ipType] = make([]string, 0)
-					}
-					if ip.State == "preferred" {
-						ips[ipType] = append([]string{addr}, ips[ipType]...)
-					} else {
-						ips[ipType] = append(ips[ipType], addr)
-					}
-				}
-			}
-			for ipType, ipList := range ips {
-				lookup["nic/"+strconv.Itoa(int(net.DeviceConfigId))+"/"+ipType] = strings.Join(ipList, ",")
-			}
-		}
-
 		// Sometimes Config is unknown and returns a nil pointer
 		if r.Config != nil {
 			guest = cleanGuestID(r.Config.GuestId)
+			uuid = r.Config.Uuid
+		}
+		// Extract guest info
+		if r.Guest != nil {
+			// Extract host name
+			if r.Guest.HostName != "" {
+				lookup["guesthostname"] = r.Guest.HostName
+			}
+			// Collect network information
+			for _, net := range r.Guest.Net {
+				if net.DeviceConfigId == -1 {
+					continue
+				}
+				if net.IpConfig == nil || net.IpConfig.IpAddress == nil {
+					continue
+				}
+				ips := make(map[string][]string)
+				for _, ip := range net.IpConfig.IpAddress {
+					addr := ip.IpAddress
+					for _, ipType := range e.parent.IPAddresses {
+						if (ipType != "ipv4" || !isIPv4.MatchString(addr)) &&
+							(ipType != "ipv6" || !isIPv6.MatchString(addr)) {
+							continue
+						}
+
+						// By convention, we want the preferred addresses to appear first in the array.
+						if _, ok := ips[ipType]; !ok {
+							ips[ipType] = make([]string, 0)
+						}
+						if ip.State == "preferred" {
+							ips[ipType] = append([]string{addr}, ips[ipType]...)
+						} else {
+							ips[ipType] = append(ips[ipType], addr)
+						}
+					}
+				}
+				for ipType, ipList := range ips {
+					lookup["nic/"+strconv.Itoa(int(net.DeviceConfigId))+"/"+ipType] = strings.Join(ipList, ",")
+				}
+			}
 			if r.Guest.GuestId != "" {
 				guest = cleanGuestID(r.Guest.GuestId)
 			}
-			uuid = r.Config.Uuid
 		}
 
 		m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{

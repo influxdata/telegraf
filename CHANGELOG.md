@@ -114,6 +114,10 @@
   include `C:\Program Files\Telegraf\telegraf.d`. Specify your configuration(s)
   explicitly during installation to restore the previous behavior. Existing
   service installations are not affected.
+- PR [#19291](https://github.com/influxdata/telegraf/pull/19291) now reports
+  powered-off VMs in the `inputs.vsphere` plugin. Please drop those machines
+  using `tagpass = {"powerstate" = ["poweredOn"]}` in your config if you don't
+  need them.
 
 ## v1.40.4 [2026-11-23]
 
