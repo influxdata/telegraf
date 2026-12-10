@@ -2,6 +2,7 @@ package influxdb_v2_listener
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
@@ -429,6 +430,44 @@ func TestWriteGzippedData(t *testing.T) {
 			map[string]string{"host": hostTag},
 		)
 	}
+}
+
+func TestWriteGzippedDataExceedingMaxBodySize(t *testing.T) {
+	listener := newTestListener()
+	listener.MaxBodySize = config.Size(4096)
+
+	acc := &testutil.Accumulator{}
+	require.NoError(t, listener.Init())
+	defer listener.Statistics.UnregisterAll()
+	require.NoError(t, listener.Start(acc))
+	defer listener.Stop()
+
+	// Compress a body that is well above the limit so that the compressed
+	// payload stays below it and only the decompressed stream exceeds it.
+	var payload bytes.Buffer
+	writer := gzip.NewWriter(&payload)
+	for range 1000 {
+		_, err := writer.Write([]byte(testMsg))
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+
+	// Neither the content-length check nor the limit on the compressed body
+	// can reject this request, so a 413 can only come from the decompressed
+	// stream being limited.
+	require.Less(t, payload.Len(), 4096)
+	require.Greater(t, 1000*len(testMsg), 4096)
+
+	addr := createURL(listener, "http", "/api/v2/write", "bucket=mybucket")
+	req, err := http.NewRequest("POST", addr, bytes.NewReader(payload.Bytes()))
+	require.NoError(t, err)
+	req.Header.Set("Content-Encoding", "gzip")
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.EqualValues(t, 413, resp.StatusCode)
+	require.Empty(t, acc.GetTelegrafMetrics())
 }
 
 // writes 25,000 metrics to the listener with 10 different writers
