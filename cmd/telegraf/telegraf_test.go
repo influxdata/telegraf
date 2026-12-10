@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,9 +76,10 @@ func TestGetConfigFiles(t *testing.T) {
 		filepath.Join(root, "telegraf.d", "inputs.conf"),
 		filepath.Join(root, "telegraf.d", "outputs.conf"),
 	}
-	actual, err := agent.getConfigFiles()
+	actual, watch, err := agent.getConfigFiles()
 	require.NoError(t, err)
 	require.ElementsMatch(t, expected, actual)
+	require.ElementsMatch(t, append(expected, filepath.Join(root, "telegraf.d")), watch)
 }
 
 func TestLoadConfigurationsPermissions(t *testing.T) {
@@ -221,7 +223,8 @@ func TestLoadConfigurationsPermissions(t *testing.T) {
 				for _, p := range tt.expected {
 					expectedFiles = append(expectedFiles, filepath.Join(root, p))
 				}
-				require.ElementsMatch(t, expectedFiles, agent.configFiles)
+				expectedFiles = append(expectedFiles, filepath.Join(root, "telegraf.d"))
+				require.ElementsMatch(t, expectedFiles, agent.configsToWatch)
 			}
 		})
 	}
@@ -332,7 +335,7 @@ func TestGetConfigFilesDefaults(t *testing.T) {
 			}
 
 			agent := &Telegraf{}
-			actual, err := agent.getConfigFiles()
+			actual, watch, err := agent.getConfigFiles()
 			if tt.expectedErr != "" {
 				require.ErrorContains(t, err, tt.expectedErr)
 				return
@@ -348,6 +351,14 @@ func TestGetConfigFilesDefaults(t *testing.T) {
 				}
 			}
 			require.ElementsMatch(t, expected, actual)
+
+			// All configurations plus the existing default directory must be
+			// watched
+			expectedWatch := expected
+			if tt.dirMode != 0 && tt.remote == "" {
+				expectedWatch = append(expectedWatch, dir)
+			}
+			require.ElementsMatch(t, expectedWatch, watch)
 		})
 	}
 }
@@ -404,13 +415,14 @@ func TestGetConfigFilesExplicitSkipsDefaults(t *testing.T) {
 					configDir: tt.configDir,
 				},
 			}
-			actual, err := agent.getConfigFiles()
+			actual, watch, err := agent.getConfigFiles()
 			if tt.expectedErr != "" {
 				require.ErrorContains(t, err, tt.expectedErr)
 				return
 			}
 			require.NoError(t, err)
 			require.ElementsMatch(t, tt.expected, actual)
+			require.ElementsMatch(t, slices.Concat(tt.expected, tt.configDir), watch)
 		})
 	}
 }
@@ -436,15 +448,17 @@ func TestGetConfigFilesEnvironmentAndHome(t *testing.T) {
 	t.Setenv("TELEGRAF_CONFIG_PATH", envFile)
 
 	agent := &Telegraf{}
-	actual, err := agent.getConfigFiles()
+	actual, watch, err := agent.getConfigFiles()
 	require.NoError(t, err)
 	require.Equal(t, []string{envFile}, actual)
+	require.Equal(t, []string{envFile}, watch)
 
 	// Without the environment variable the home directory file is used
 	t.Setenv("TELEGRAF_CONFIG_PATH", "")
-	actual, err = agent.getConfigFiles()
+	actual, watch, err = agent.getConfigFiles()
 	require.NoError(t, err)
 	require.Equal(t, []string{homeFile}, actual)
+	require.Equal(t, []string{homeFile}, watch)
 }
 
 func TestCommandConfigCheckUsesConfigFlag(t *testing.T) {
@@ -514,9 +528,10 @@ func TestGetDefaultConfigPathFromEnvURL(t *testing.T) {
 
 	app := &Telegraf{}
 	t.Setenv("TELEGRAF_CONFIG_PATH", ts.URL)
-	locations, err := app.getConfigFiles()
+	locations, watch, err := app.getConfigFiles()
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{ts.URL}, locations)
+	require.ElementsMatch(t, []string{ts.URL}, watch)
 
 	c := config.NewConfig()
 	require.NoError(t, c.LoadConfig(locations[0]))

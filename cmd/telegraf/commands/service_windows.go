@@ -39,12 +39,6 @@ func InstallService(name string, cfg *ServiceConfig) error {
 		return fmt.Errorf("determining executable failed: %w", err)
 	}
 
-	// Determine the program files directory name
-	programFiles := os.Getenv("ProgramFiles")
-	if programFiles == "" { // Should never happen
-		programFiles = "C:\\Program Files"
-	}
-
 	// Collect the command line arguments
 	args := make([]string, 0, 2*(len(cfg.Configs)+len(cfg.ConfigDirs))+2)
 	for _, fn := range cfg.Configs {
