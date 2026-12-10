@@ -412,11 +412,16 @@ func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) {
 	inputFile, err := os.Open(srcPath)
 	if err != nil {
 		monitor.Log.Errorf("Could not open input file: %s", err)
+		return
 	}
 
 	outputFile, err := os.Create(dstPath)
 	if err != nil {
 		monitor.Log.Errorf("Could not open output file: %s", err)
+		if closeErr := inputFile.Close(); closeErr != nil {
+			monitor.Log.Errorf("Could not close input file: %s", closeErr)
+		}
+		return
 	}
 
 	_, err = io.Copy(outputFile, inputFile)
@@ -427,13 +432,18 @@ func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) {
 	// We need to close the file for remove on Windows as we otherwise
 	// will run into a "being used by another process" error
 	// (see https://github.com/influxdata/telegraf/issues/12287)
-	if err := inputFile.Close(); err != nil {
-		monitor.Log.Errorf("Could not close input file: %s", err)
+	if closeErr := inputFile.Close(); closeErr != nil {
+		monitor.Log.Errorf("Could not close input file: %s", closeErr)
 	}
 
 	// Close the destination file
-	if err := outputFile.Close(); err != nil {
-		monitor.Log.Errorf("Could not close output file: %s", err)
+	if closeErr := outputFile.Close(); closeErr != nil {
+		monitor.Log.Errorf("Could not close output file: %s", closeErr)
+	}
+
+	// Keep the source file if copying failed, otherwise the data would be lost.
+	if err != nil {
+		return
 	}
 
 	// Restore the timestamps on the moved file to be able to keep track of the original file

@@ -732,3 +732,23 @@ func TestPreserveTimestamps(t *testing.T) {
 		require.False(t, info.ModTime().Equal(originalTime), "expected the move time, got the original timestamp")
 	})
 }
+
+func TestMoveFileFailureKeepsSource(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+
+	srcPath := filepath.Join(srcDir, "input.txt")
+	require.NoError(t, os.WriteFile(srcPath, []byte("a b c\n"), 0640))
+
+	// Occupy the destination path with a directory so that creating the
+	// output file fails.
+	require.NoError(t, os.MkdirAll(filepath.Join(dstDir, "input.txt"), 0750))
+
+	monitor := &DirectoryMonitor{
+		Directory: srcDir,
+		Log:       testutil.Logger{},
+	}
+	monitor.moveFile(srcPath, dstDir)
+
+	require.FileExists(t, srcPath)
+}
