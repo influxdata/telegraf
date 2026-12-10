@@ -14,6 +14,34 @@ func (s testStringer) String() string {
 	return s.s
 }
 
+func TestToUint32AndToInt32Unchanged(t *testing.T) {
+	// The 32-bit variants already used the target width; make sure the
+	// 8/16-bit fix did not change their behavior.
+	v32, err := ToUint32("70000")
+	require.NoError(t, err)
+	require.Equal(t, uint32(70000), v32)
+
+	v32, err = ToUint32("5000000000")
+	require.ErrorIs(t, err, ErrOutOfRange)
+	require.Equal(t, uint32(4294967295), v32)
+
+	v32, err = ToUint32("4294967295")
+	require.NoError(t, err)
+	require.Equal(t, uint32(4294967295), v32)
+
+	i32, err := ToInt32("40000")
+	require.NoError(t, err)
+	require.Equal(t, int32(40000), i32)
+
+	i32, err = ToInt32("3000000000")
+	require.ErrorIs(t, err, ErrOutOfRange)
+	require.Equal(t, int32(2147483647), i32)
+
+	i32, err = ToInt32("-2147483648")
+	require.NoError(t, err)
+	require.Equal(t, int32(-2147483648), i32)
+}
+
 func TestToUint16OutOfRange(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -142,32 +170,4 @@ func TestToInt8OutOfRange(t *testing.T) {
 			require.Equal(t, tc.expected, actual)
 		})
 	}
-}
-
-func TestToUint32AndToInt32Unchanged(t *testing.T) {
-	// The 32-bit variants already used the target width; make sure the
-	// 8/16-bit fix did not change their behavior.
-	v32, err := ToUint32("70000")
-	require.NoError(t, err)
-	require.Equal(t, uint32(70000), v32)
-
-	v32, err = ToUint32("5000000000")
-	require.ErrorIs(t, err, ErrOutOfRange)
-	require.Equal(t, uint32(4294967295), v32)
-
-	v32, err = ToUint32("4294967295")
-	require.NoError(t, err)
-	require.Equal(t, uint32(4294967295), v32)
-
-	i32, err := ToInt32("40000")
-	require.NoError(t, err)
-	require.Equal(t, int32(40000), i32)
-
-	i32, err = ToInt32("3000000000")
-	require.ErrorIs(t, err, ErrOutOfRange)
-	require.Equal(t, int32(2147483647), i32)
-
-	i32, err = ToInt32("-2147483648")
-	require.NoError(t, err)
-	require.Equal(t, int32(-2147483648), i32)
 }

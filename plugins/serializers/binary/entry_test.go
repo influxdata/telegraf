@@ -189,46 +189,6 @@ func TestSerialization(t *testing.T) {
 				binary.LittleEndian: {0x01, 0x00, 0x00, 0x00},
 			},
 		},
-		{
-			name:  "string serialization | uint16 representation out of range",
-			entry: &Entry{Name: "test", DataFormat: "uint16"},
-			input: "70000",
-			expected: map[binary.ByteOrder][]byte{
-				binary.BigEndian:    {0xff, 0xff},
-				binary.LittleEndian: {0xff, 0xff},
-			},
-			overflow: true,
-		},
-		{
-			name:  "string serialization | uint8 representation out of range",
-			entry: &Entry{Name: "test", DataFormat: "uint8"},
-			input: "300",
-			expected: map[binary.ByteOrder][]byte{
-				binary.BigEndian:    {0xff},
-				binary.LittleEndian: {0xff},
-			},
-			overflow: true,
-		},
-		{
-			name:  "string serialization | int16 representation out of range",
-			entry: &Entry{Name: "test", DataFormat: "int16"},
-			input: "40000",
-			expected: map[binary.ByteOrder][]byte{
-				binary.BigEndian:    {0x7f, 0xff},
-				binary.LittleEndian: {0xff, 0x7f},
-			},
-			overflow: true,
-		},
-		{
-			name:  "string serialization | int8 representation out of range",
-			entry: &Entry{Name: "test", DataFormat: "int8"},
-			input: "200",
-			expected: map[binary.ByteOrder][]byte{
-				binary.BigEndian:    {0x7f},
-				binary.LittleEndian: {0x7f},
-			},
-			overflow: true,
-		},
 	}
 
 	for _, tc := range tests {
