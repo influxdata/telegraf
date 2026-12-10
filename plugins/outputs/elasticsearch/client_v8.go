@@ -30,7 +30,7 @@ func (a *Elasticsearch) newClientV8() (client, error) {
 		elasticsearch.WithAddresses(a.URLs...),
 		elasticsearch.WithTransportOptions(
 			elastictransport.WithHeader(a.clientHeaders()),
-			elastictransport.WithTransport(roundTripper{httpClient: a.httpClient}),
+			elastictransport.WithTransport(roundTripper{httpClient: a.httpClient, bypassProductCheck: true}),
 			elastictransport.WithDisableRetry(),
 			elastictransport.WithDiscoverNodesInterval(discoveryInterval),
 			elastictransport.WithInterceptors(a.authInterceptor),
