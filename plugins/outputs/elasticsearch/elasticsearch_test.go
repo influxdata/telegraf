@@ -1744,10 +1744,11 @@ func TestClientDiscoveryDisabled(t *testing.T) {
 		{name: "v6 sniffer disabled", version: "6.8.23"},
 		{name: "v7 sniffer disabled", version: "7.17.29"},
 		{name: "v8 sniffer disabled", version: "8.19.18"},
+		{name: "v9 sniffer disabled", version: "9.5.3"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var writes, discoveries atomic.Int32
-			// Omit X-Elastic-Product so the v8 case covers backends that don't send it.
+			// Omit X-Elastic-Product so the v8 and v9 cases cover backends that don't send it.
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/_nodes/http":
