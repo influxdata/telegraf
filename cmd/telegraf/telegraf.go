@@ -237,7 +237,7 @@ func (t *Telegraf) loadConfiguration() (*config.Config, error) {
 	return c, nil
 }
 
-func (t *Telegraf) getConfigFiles() ([]string, []string, error) {
+func (t *Telegraf) getConfigFiles() (files, watches []string, err error) {
 	// If no configuration files are specified use the default locations
 	var configurations []string
 	var directories []string
