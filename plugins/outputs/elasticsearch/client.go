@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	elastictransport8 "github.com/elastic/elastic-transport-go/v8/elastictransport"
 	elasticsearch5 "github.com/elastic/go-elasticsearch/v5"
 	esapi5 "github.com/elastic/go-elasticsearch/v5/esapi"
 
@@ -51,6 +52,20 @@ func (t roundTripper) RoundTrip(original *http.Request) (*http.Response, error) 
 		res.Header.Set("X-Elastic-Product", "Elasticsearch")
 	}
 	return res, err
+}
+
+// authInterceptor applies per-request authentication for Elasticsearch v8 and later.
+// It runs in the transport so both API calls and node discovery are covered.
+func (a *Elasticsearch) authInterceptor(next elastictransport8.RoundTripFunc) elastictransport8.RoundTripFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		if err := a.setAuth(req); err != nil {
+			if req.Body != nil {
+				req.Body.Close()
+			}
+			return nil, err
+		}
+		return next(req)
+	}
 }
 
 func (a *Elasticsearch) setAuth(req *http.Request) error {

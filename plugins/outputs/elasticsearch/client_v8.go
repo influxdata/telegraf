@@ -58,18 +58,6 @@ func (a *Elasticsearch) newClientV8() (client, error) {
 	return &clientV8{client: c, log: a.Log}, nil
 }
 
-func (a *Elasticsearch) authInterceptor(next elastictransport.RoundTripFunc) elastictransport.RoundTripFunc {
-	return func(req *http.Request) (*http.Response, error) {
-		if err := a.setAuth(req); err != nil {
-			if req.Body != nil {
-				req.Body.Close()
-			}
-			return nil, err
-		}
-		return next(req)
-	}
-}
-
 func (c *clientV8) close() {
 	if err := c.client.Close(context.Background()); err != nil {
 		c.log.Errorf("Closing Elasticsearch client failed: %v", err)
