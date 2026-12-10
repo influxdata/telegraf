@@ -114,6 +114,11 @@
   include `C:\Program Files\Telegraf\telegraf.d`. Specify your configuration(s)
   explicitly during installation to restore the previous behavior. Existing
   service installations are not affected.
+- PR [#19291](https://github.com/influxdata/telegraf/pull/19291) makes the
+  `inputs.vsphere` plugin discover VMs that are not powered on, including
+  templates. Their configured properties (`vm_property_include`) are now
+  reported in the `vsphere_vm` measurement, and properties are emitted once per
+  object and collection, also when no performance data is available.
 
 ## v1.40.4 [2026-11-23]
 

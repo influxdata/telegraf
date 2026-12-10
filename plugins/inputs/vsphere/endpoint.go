@@ -801,59 +801,60 @@ func getVMs(ctx context.Context, e *endpoint, rf *resourceFilter, propertyInclud
 	for i := range resources {
 		r := &resources[i]
 
-		if r.Runtime.PowerState != "poweredOn" {
-			continue
-		}
 		guest := "unknown"
+		rpname := ""
 		uuid := ""
 		lookup := make(map[string]string)
 		// get the name of the VM resource pool
-		rpname := getResourcePoolName(*r.ResourcePool, resourcePools)
-
-		// Extract host name
-		if r.Guest != nil && r.Guest.HostName != "" {
-			lookup["guesthostname"] = r.Guest.HostName
+		if r.ResourcePool != nil {
+			rpname = getResourcePoolName(*r.ResourcePool, resourcePools)
 		}
-		// Collect network information
-		for _, net := range r.Guest.Net {
-			if net.DeviceConfigId == -1 {
-				continue
-			}
-			if net.IpConfig == nil || net.IpConfig.IpAddress == nil {
-				continue
-			}
-			ips := make(map[string][]string)
-			for _, ip := range net.IpConfig.IpAddress {
-				addr := ip.IpAddress
-				for _, ipType := range e.parent.IPAddresses {
-					if (ipType != "ipv4" || !isIPv4.MatchString(addr)) &&
-						(ipType != "ipv6" || !isIPv6.MatchString(addr)) {
-						continue
-					}
-
-					// By convention, we want the preferred addresses to appear first in the array.
-					if _, ok := ips[ipType]; !ok {
-						ips[ipType] = make([]string, 0)
-					}
-					if ip.State == "preferred" {
-						ips[ipType] = append([]string{addr}, ips[ipType]...)
-					} else {
-						ips[ipType] = append(ips[ipType], addr)
-					}
-				}
-			}
-			for ipType, ipList := range ips {
-				lookup["nic/"+strconv.Itoa(int(net.DeviceConfigId))+"/"+ipType] = strings.Join(ipList, ",")
-			}
-		}
-
 		// Sometimes Config is unknown and returns a nil pointer
 		if r.Config != nil {
 			guest = cleanGuestID(r.Config.GuestId)
+			uuid = r.Config.Uuid
+		}
+		// Extract guest info
+		if r.Guest != nil {
+			// Extract host name
+			if r.Guest.HostName != "" {
+				lookup["guesthostname"] = r.Guest.HostName
+			}
+			// Collect network information
+			for _, net := range r.Guest.Net {
+				if net.DeviceConfigId == -1 {
+					continue
+				}
+				if net.IpConfig == nil || net.IpConfig.IpAddress == nil {
+					continue
+				}
+				ips := make(map[string][]string)
+				for _, ip := range net.IpConfig.IpAddress {
+					addr := ip.IpAddress
+					for _, ipType := range e.parent.IPAddresses {
+						if (ipType != "ipv4" || !isIPv4.MatchString(addr)) &&
+							(ipType != "ipv6" || !isIPv6.MatchString(addr)) {
+							continue
+						}
+
+						// By convention, we want the preferred addresses to appear first in the array.
+						if _, ok := ips[ipType]; !ok {
+							ips[ipType] = make([]string, 0)
+						}
+						if ip.State == "preferred" {
+							ips[ipType] = append([]string{addr}, ips[ipType]...)
+						} else {
+							ips[ipType] = append(ips[ipType], addr)
+						}
+					}
+				}
+				for ipType, ipList := range ips {
+					lookup["nic/"+strconv.Itoa(int(net.DeviceConfigId))+"/"+ipType] = strings.Join(ipList, ",")
+				}
+			}
 			if r.Guest.GuestId != "" {
 				guest = cleanGuestID(r.Guest.GuestId)
 			}
-			uuid = r.Config.Uuid
 		}
 
 		m[r.ExtensibleManagedObject.Reference().Value] = &objectRef{
@@ -1172,6 +1173,29 @@ func (e *endpoint) collectResource(ctx context.Context, resourceType string, acc
 	if !latestSample.IsZero() {
 		res.latestSample = latestSample
 	}
+
+	// Custom properties belong to the object, not to a performance sample, so
+	// emit them once per object, also for objects without performance data like
+	// powered-off VMs or templates. Use the latest sample's timestamp to align
+	// them with the metrics and fall back to the server time without samples.
+	ts := latestSample
+	if ts.IsZero() {
+		ts = now
+	}
+	prefix := "vsphere" + e.parent.Separator + resourceType
+	mn, _ := e.makeMetricIdentifier(prefix, "properties")
+	for moid, obj := range res.objects {
+		if len(obj.customProperties) == 0 {
+			continue
+		}
+		t := map[string]string{
+			"vcenter": e.url.Host,
+			"source":  obj.name,
+			"moid":    moid,
+		}
+		e.populateTags(obj, resourceType, res, t, performance.MetricSeries{})
+		acc.AddFields(mn, maps.Clone(obj.customProperties), t, ts)
+	}
 	sw.stop()
 	sendInternalCounterWithTags("gather_count", e.url.Host, internalTags, count)
 	return nil
@@ -1327,19 +1351,6 @@ func (e *endpoint) collectChunk(
 		// measurement name. Now emit them!
 		for _, bucket := range buckets {
 			acc.AddFields(bucket.name, bucket.fields, bucket.tags, bucket.ts)
-		}
-
-		// Custom properties belong to the object, not to an instance, so emit
-		// them once per object.
-		if len(instInfo.customProperties) != 0 && len(em.Value) != 0 {
-			t := map[string]string{
-				"vcenter": e.url.Host,
-				"source":  instInfo.name,
-				"moid":    moid,
-			}
-			e.populateTags(instInfo, resourceType, res, t, performance.MetricSeries{})
-			mn, _ := e.makeMetricIdentifier(prefix, "properties")
-			acc.AddFields(mn, maps.Clone(instInfo.customProperties), t, latestSample)
 		}
 	}
 	return count, latestSample, nil
