@@ -3,9 +3,9 @@
 set -eux
 
 ARCH=$(uname -m)
-GO_VERSION="1.27.4"
-GO_VERSION_SHA_arm64="91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4" # from https://go.dev/dl
-GO_VERSION_SHA_amd64="2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43" # from https://go.dev/dl
+GO_VERSION="1.27.5"
+GO_VERSION_SHA_arm64="fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0" # from https://go.dev/dl
+GO_VERSION_SHA_amd64="830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597" # from https://go.dev/dl
 
 if [ "$ARCH" = 'arm64' ]; then
     GO_ARCH="darwin-arm64"
