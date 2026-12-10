@@ -642,3 +642,113 @@ func TestVersionLowerThan(t *testing.T) {
 		require.Equalf(t, tc.result, result, "%s < %d.%d", tc.current, tc.major, tc.minor)
 	}
 }
+
+func TestCollectPropertiesPoweredOffVM(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping long test in short mode")
+	}
+
+	tests := []struct {
+		name          string
+		metricInclude []string
+	}{
+		{name: "with performance data", metricInclude: []string{"cpu.usage.*"}},
+		// A real vCenter has no performance data for powered-off VMs, the
+		// simulator does, so exclude all metrics to get the same situation
+		{name: "without performance data", metricInclude: []string{"does.not.exist"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, s, err := createSim(0)
+			require.NoError(t, err)
+			defer m.Remove()
+			defer s.Close()
+
+			v := defaultVSphere()
+			v.Vcenters = []string{s.URL.String()}
+			v.MetricLookback = 3
+			v.ClusterMetricExclude = []string{"*"}
+			v.DatacenterMetricExclude = []string{"*"}
+			v.ResourcePoolMetricExclude = []string{"*"}
+			v.HostMetricExclude = []string{"*"}
+			v.DatastoreMetricExclude = []string{"*"}
+			v.VMMetricInclude = tt.metricInclude
+			v.VMPropertyInclude = []string{"runtime.powerState"}
+
+			// Power off one VM before the plugin discovers the objects
+			c, err := newClient(t.Context(), s.URL, v)
+			require.NoError(t, err)
+			var vms []mo.VirtualMachine
+			require.NoError(t, (&finder{c}).find(t.Context(), resourceInfo{resMType: "VirtualMachine"}, "/**", &vms))
+			require.Greater(t, len(vms), 1)
+			poweredOff := vms[0].Reference().Value
+			task, err := object.NewVirtualMachine(c.client.Client, vms[0].Reference()).PowerOff(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, task.Wait(t.Context()))
+			c.close()
+
+			var acc testutil.Accumulator
+			require.NoError(t, v.Start(&acc))
+			defer v.Stop()
+			require.NoError(t, v.Gather(&acc))
+			require.Empty(t, acc.Errors)
+
+			// Every VM must be reported exactly once, including the powered-off one
+			states := make(map[string][]any)
+			for _, metric := range acc.Metrics {
+				if state, found := metric.Fields["runtime.powerState"]; metric.Measurement == "vsphere.vm" && found {
+					states[metric.Tags["moid"]] = append(states[metric.Tags["moid"]], state)
+					if metric.Tags["moid"] == poweredOff {
+						require.NotEmpty(t, metric.Tags["rpname"])
+					}
+				}
+			}
+			require.Len(t, states, len(vms))
+			for moid, reported := range states {
+				expected := "poweredOn"
+				if moid == poweredOff {
+					expected = "poweredOff"
+				}
+				require.Equal(t, []any{expected}, reported, moid)
+			}
+		})
+	}
+}
+
+func TestCollectPropertiesOncePerObject(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping long test in short mode")
+	}
+
+	m, s, err := createSim(0)
+	require.NoError(t, err)
+	defer m.Remove()
+	defer s.Close()
+
+	v := defaultVSphere()
+	v.Vcenters = []string{s.URL.String()}
+	v.MetricLookback = 3
+	// Split the datastores into several queries
+	v.MaxQueryObjects = 1
+	v.ClusterMetricExclude = []string{"*"}
+	v.DatacenterMetricExclude = []string{"*"}
+	v.ResourcePoolMetricExclude = []string{"*"}
+	v.HostMetricExclude = []string{"*"}
+	v.VMMetricExclude = []string{"*"}
+	v.DatastoreMetricInclude = []string{"disk.*"}
+	v.DatastorePropertyInclude = []string{"summary.accessible"}
+
+	var acc testutil.Accumulator
+	require.NoError(t, v.Start(&acc))
+	defer v.Stop()
+	require.NoError(t, v.Gather(&acc))
+	require.Empty(t, acc.Errors)
+
+	counts := make(map[string]int)
+	for _, metric := range acc.Metrics {
+		if _, found := metric.Fields["summary.accessible"]; metric.Measurement == "vsphere.datastore" && found {
+			counts[metric.Tags["moid"]]++
+		}
+	}
+	require.Equal(t, map[string]int{"datastore-117": 1, "datastore-119": 1}, counts)
+}

@@ -1173,6 +1173,29 @@ func (e *endpoint) collectResource(ctx context.Context, resourceType string, acc
 	if !latestSample.IsZero() {
 		res.latestSample = latestSample
 	}
+
+	// Custom properties belong to the object, not to a performance sample, so
+	// emit them once per object, also for objects without performance data like
+	// powered-off VMs or templates. Use the latest sample's timestamp to align
+	// them with the metrics and fall back to the server time without samples.
+	ts := latestSample
+	if ts.IsZero() {
+		ts = now
+	}
+	prefix := "vsphere" + e.parent.Separator + resourceType
+	mn, _ := e.makeMetricIdentifier(prefix, "properties")
+	for moid, obj := range res.objects {
+		if len(obj.customProperties) == 0 {
+			continue
+		}
+		t := map[string]string{
+			"vcenter": e.url.Host,
+			"source":  obj.name,
+			"moid":    moid,
+		}
+		e.populateTags(obj, resourceType, res, t, performance.MetricSeries{})
+		acc.AddFields(mn, maps.Clone(obj.customProperties), t, ts)
+	}
 	sw.stop()
 	sendInternalCounterWithTags("gather_count", e.url.Host, internalTags, count)
 	return nil
@@ -1328,19 +1351,6 @@ func (e *endpoint) collectChunk(
 		// measurement name. Now emit them!
 		for _, bucket := range buckets {
 			acc.AddFields(bucket.name, bucket.fields, bucket.tags, bucket.ts)
-		}
-
-		// Custom properties belong to the object, not to an instance, so emit
-		// them once per object.
-		if len(instInfo.customProperties) != 0 && len(em.Value) != 0 {
-			t := map[string]string{
-				"vcenter": e.url.Host,
-				"source":  instInfo.name,
-				"moid":    moid,
-			}
-			e.populateTags(instInfo, resourceType, res, t, performance.MetricSeries{})
-			mn, _ := e.makeMetricIdentifier(prefix, "properties")
-			acc.AddFields(mn, maps.Clone(instInfo.customProperties), t, latestSample)
 		}
 	}
 	return count, latestSample, nil
