@@ -27,6 +27,9 @@ import (
 	"github.com/influxdata/telegraf/testutil"
 )
 
+// The v8 and v9 SDKs check X-Elastic-Product on their first successful API response,
+// so mocks serving bulk or template requests for either version set the header.
+
 const servicePort = "9200"
 
 func TestConnect(t *testing.T) {
@@ -1655,6 +1658,7 @@ func TestClientDiscovery(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var discoveredWrites, seedWrites, discoveries atomic.Int32
 			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Elastic-Product", "Elasticsearch")
 				if r.URL.Path == "/_bulk" {
 					discoveredWrites.Add(1)
 				}
@@ -1754,6 +1758,7 @@ func TestClientDiscoveryEmpty(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Elastic-Product", "Elasticsearch")
 				var response string
 				switch r.URL.Path {
 				case "/_nodes/http":
@@ -1814,8 +1819,8 @@ func TestClientDiscoveryDisabled(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var writes, discoveries atomic.Int32
-			// Omit X-Elastic-Product so the v8 and v9 cases cover backends that don't send it.
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Elastic-Product", "Elasticsearch")
 				switch r.URL.Path {
 				case "/_nodes/http":
 					discoveries.Add(1)
@@ -2003,6 +2008,7 @@ func startMockServer(t *testing.T) *mockServer {
 	}
 
 	s.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Elastic-Product", "Elasticsearch")
 		if name, found := strings.CutPrefix(r.URL.Path, "/_template/"); found {
 			switch r.Method {
 			case http.MethodHead:
