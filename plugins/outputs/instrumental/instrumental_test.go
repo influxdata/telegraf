@@ -29,6 +29,7 @@ func TestWrite(t *testing.T) {
 		Port:     port,
 		APIToken: config.NewSecret([]byte("abc123token")),
 		Prefix:   "my.prefix",
+		Log:      testutil.Logger{},
 	}
 	require.NoError(t, i.Init())
 
@@ -244,85 +245,72 @@ func TCPServer(t *testing.T, wg *sync.WaitGroup) int {
 	return tcpServer.Addr().(*net.TCPAddr).Port
 }
 
-func TestWriteDebugLogging(t *testing.T) {
-	tests := []struct {
-		name     string
-		debug    bool
-		expected int
-	}{
-		{name: "disabled", debug: false, expected: 0},
-		{name: "enabled", debug: true, expected: 1},
+func TestWriteTraceLogging(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, listener.Close())
+	}()
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() {
+			_ = conn.Close()
+		}()
+
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return
+		}
+
+		tp := textproto.NewReader(bufio.NewReader(conn))
+		// hello and authenticate
+		if _, err := tp.ReadLine(); err != nil {
+			return
+		}
+		if _, err := tp.ReadLine(); err != nil {
+			return
+		}
+
+		if _, err := conn.Write([]byte("ok\nok\n")); err != nil {
+			return
+		}
+
+		// drain the payload
+		if _, err := io.Copy(io.Discard, conn); err != nil {
+			return
+		}
+	}()
+
+	_, portString, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portString)
+	require.NoError(t, err)
+
+	logger := &testutil.CaptureLogger{}
+	plugin := &Instrumental{
+		Host:     "127.0.0.1",
+		Port:     port,
+		APIToken: config.NewSecret([]byte("abc123token")),
+		Prefix:   "my.prefix",
+		Log:      logger,
 	}
+	require.NoError(t, plugin.Init())
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			defer func() {
-				require.NoError(t, listener.Close())
-			}()
+	m := metric.New(
+		"mymeasurement",
+		map[string]string{"host": "192.168.0.1"},
+		map[string]any{"myfield": float64(3.14)},
+		time.Date(2010, time.November, 10, 23, 0, 0, 0, time.UTC),
+	)
+	require.NoError(t, plugin.Write([]telegraf.Metric{m}))
 
-			go func() {
-				conn, err := listener.Accept()
-				if err != nil {
-					return
-				}
-				defer func() {
-					_ = conn.Close()
-				}()
-
-				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-					return
-				}
-
-				tp := textproto.NewReader(bufio.NewReader(conn))
-				// hello and authenticate
-				if _, err := tp.ReadLine(); err != nil {
-					return
-				}
-				if _, err := tp.ReadLine(); err != nil {
-					return
-				}
-
-				if _, err := conn.Write([]byte("ok\nok\n")); err != nil {
-					return
-				}
-
-				// drain the payload
-				if _, err := io.Copy(io.Discard, conn); err != nil {
-					return
-				}
-			}()
-
-			_, portString, err := net.SplitHostPort(listener.Addr().String())
-			require.NoError(t, err)
-			port, err := strconv.Atoi(portString)
-			require.NoError(t, err)
-
-			logger := &testutil.CaptureLogger{}
-			plugin := &Instrumental{
-				Host:     "127.0.0.1",
-				Port:     port,
-				APIToken: config.NewSecret([]byte("abc123token")),
-				Prefix:   "my.prefix",
-				Debug:    tt.debug,
-				Log:      logger,
-			}
-			require.NoError(t, plugin.Init())
-
-			m := metric.New(
-				"mymeasurement",
-				map[string]string{"host": "192.168.0.1"},
-				map[string]any{"myfield": float64(3.14)},
-				time.Date(2010, time.November, 10, 23, 0, 0, 0, time.UTC),
-			)
-			require.NoError(t, plugin.Write([]telegraf.Metric{m}))
-
-			messages := logger.Messages()
-			require.Len(t, messages, tt.expected)
-			if tt.expected > 0 {
-				require.Contains(t, messages[0].Text, "gauge my.prefix.192_168_0_1.mymeasurement.myfield 3.14")
-			}
-		})
-	}
+	// The sent payload is logged unconditionally, the former debug option
+	// does not gate it anymore.
+	messages := logger.Messages()
+	require.Len(t, messages, 1)
+	require.Equal(t, byte(testutil.LevelTrace), messages[0].Level)
+	require.Contains(t, messages[0].Text, "gauge my.prefix.192_168_0_1.mymeasurement.myfield 3.14")
 }
