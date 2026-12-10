@@ -76,8 +76,8 @@ type Telegraf struct {
 
 	inputFilters       []string
 	outputFilters      []string
-	configFiles        []string
 	secretstoreFilters []string
+	configsToWatch     []string
 
 	cfg *config.Config
 
@@ -173,7 +173,7 @@ func (t *Telegraf) reloadLoop() error {
 			pollInterval:     t.watchInterval,
 			debounceInterval: t.watchDebounceInterval,
 			remoteInterval:   t.configURLWatchInterval,
-		}, slices.Concat(t.configFiles, t.configDir), signals)
+		}, t.configsToWatch, signals)
 		w.start(ctx)
 
 		go func() {
@@ -184,11 +184,11 @@ func (t *Telegraf) reloadLoop() error {
 					// May need to update the list of known config files
 					// if a delete or create occurred. That way on the reload
 					// we ensure we watch the correct files.
-					configurations, err := t.getConfigFiles()
+					_, towatch, err := t.getConfigFiles()
 					if err != nil {
 						log.Println("E! Error loading config files: ", err)
 					} else {
-						t.configFiles = configurations
+						t.configsToWatch = towatch
 					}
 					<-reload
 					reload <- true
@@ -225,25 +225,24 @@ func (t *Telegraf) loadConfiguration() (*config.Config, error) {
 	c.SecretStoreFilters = t.secretstoreFilters
 	c.TestMode = !t.once && (t.test || t.testWait != 0)
 
-	configurations, err := t.getConfigFiles()
+	configurations, towatch, err := t.getConfigFiles()
 	if err != nil {
 		return c, err
 	}
-	t.configFiles = configurations
+	t.configsToWatch = towatch
 
-	if err := c.LoadAll(t.configFiles...); err != nil {
+	if err := c.LoadAll(configurations...); err != nil {
 		return c, err
 	}
 	return c, nil
 }
 
-func (t *Telegraf) getConfigFiles() ([]string, error) {
+func (t *Telegraf) getConfigFiles() (files, watches []string, err error) {
 	// If no configuration files are specified use the default locations
 	var configurations []string
 	var directories []string
 
 	var defaultLocations []string
-
 	defaults := len(t.config) == 0 && len(t.configDir) == 0
 	if defaults {
 		defaultLocations = make([]string, 0, 4)
@@ -296,7 +295,7 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 		if err != nil {
 			// Only print a warning if the directory is coming from defaults
 			if !defaults {
-				return nil, fmt.Errorf("reading config directory failed: %w", err)
+				return nil, nil, fmt.Errorf("reading config directory failed: %w", err)
 			}
 			log.Printf("W! Unable to read default config directory %q: %v", dir, err)
 		}
@@ -310,10 +309,13 @@ func (t *Telegraf) getConfigFiles() ([]string, error) {
 		} else {
 			err = fmt.Errorf("no configuration files found in default locations %q", strings.Join(defaultLocations, ","))
 		}
-		return nil, err
+		return nil, nil, err
 	}
 
-	return configurations, nil
+	// Watch the directories for new files but also all files individually as
+	// the polling watcher only notices changes to the directory entries but
+	// not to the content of files within the directory.
+	return configurations, slices.Concat(configurations, directories), nil
 }
 
 func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {

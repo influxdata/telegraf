@@ -139,11 +139,11 @@ telegraf [GLOBAL OPTIONS] command [COMMAND OPTIONS] [ARGUMENTS...]
 
 **--version**: DEPRECATED: display the version and exit
 
-**--watch-config**="": monitoring config changes [notify, poll] of --config and --config-directory options. Notify supports linux, *bsd, and macOS. Poll is required for Windows and checks every 250ms.
+**--watch-config**="": monitoring config changes [notify, poll] of --config and --config-directory options or the default locations if none is specified. Notify supports linux, *bsd, and macOS. Poll is required for Windows and checks every 250ms.
 
 **--watch-debounce-interval**="": Time duration to wait after a config change before reloading (default: 0s)
 
-**--watch-interval**="": Time duration to check for updates to config files specified by --config and --config-directory options. Use with '--watch-config poll' (default: disabled)
+**--watch-interval**="": Time duration to check for updates to config files specified by --config and --config-directory options or the default locations if none is specified. Use with '--watch-config poll' (default: disabled)
 
 
 # COMMANDS
@@ -460,8 +460,10 @@ install Telegraf as a Windows service
 
 The 'install' command with create a Windows service for automatically starting
 Telegraf with the specified configuration and service parameters. If no
-configuration(s) is specified the service will use the file in
-"C:\Program Files\Telegraf\telegraf.conf".
+configuration(s) is specified the service will use the default locations
+when starting, i.e. the file or URL in the TELEGRAF_CONFIG_PATH environment
+variable if set, or the file "C:\Program Files\Telegraf\telegraf.conf" and
+the directory "C:\Program Files\Telegraf\telegraf.d" otherwise.
 
 To install Telegraf as a service use
 

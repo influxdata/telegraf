@@ -180,7 +180,8 @@ func runApp(args []string, outputBuffer io.Writer, pprof Server, c TelegrafConfi
 			config:    ctx.StringSlice("config"),
 			configDir: ctx.StringSlice("config-directory"),
 		}
-		return t.getConfigFiles()
+		files, _, err := t.getConfigFiles()
+		return files, err
 	}
 
 	app := &cli.App{

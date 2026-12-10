@@ -148,7 +148,8 @@ func getRunFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name: "watch-config",
-			Usage: "monitoring config changes [notify, poll] of --config and --config-directory options. " +
+			Usage: "monitoring config changes [notify, poll] of --config and --config-directory options " +
+				"or the default locations if none is specified. " +
 				"Notify supports linux, *bsd, and macOS. Poll is required for Windows and checks every 250ms.",
 		},
 		&cli.DurationFlag{
@@ -209,7 +210,8 @@ func getRunFlags() []cli.Flag {
 		&cli.DurationFlag{
 			Name: "watch-interval",
 			Usage: "Time duration to check for updates to config files specified by --config and " +
-				"--config-directory options. Use with '--watch-config poll'",
+				"--config-directory options or the default locations if none is specified. " +
+				"Use with '--watch-config poll'",
 			DefaultText: "disabled",
 		},
 		&cli.DurationFlag{

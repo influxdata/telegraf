@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -40,12 +39,6 @@ func InstallService(name string, cfg *ServiceConfig) error {
 		return fmt.Errorf("determining executable failed: %w", err)
 	}
 
-	// Determine the program files directory name
-	programFiles := os.Getenv("ProgramFiles")
-	if programFiles == "" { // Should never happen
-		programFiles = "C:\\Program Files"
-	}
-
 	// Collect the command line arguments
 	args := make([]string, 0, 2*(len(cfg.Configs)+len(cfg.ConfigDirs))+2)
 	for _, fn := range cfg.Configs {
@@ -53,9 +46,6 @@ func InstallService(name string, cfg *ServiceConfig) error {
 	}
 	for _, dn := range cfg.ConfigDirs {
 		args = append(args, "--config-directory", dn)
-	}
-	if len(args) == 0 {
-		args = append(args, "--config", filepath.Join(programFiles, "Telegraf", "telegraf.conf"))
 	}
 	if cfg.WatchConfig != "" {
 		args = append(args, "--watch-config", cfg.WatchConfig)

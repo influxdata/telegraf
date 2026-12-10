@@ -99,6 +99,21 @@
   used if neither `--config` nor `--config-directory` is given. The previous
   fallback to these locations if the given configuration directories contained
   no `*.conf` files is removed and Telegraf will now fail with an error.
+- PR [#20271](https://github.com/influxdata/telegraf/pull/20271) removes the
+  default configuration locations from the systemd, SysV init and Windows
+  service parameters to allow fully custom configuration locations. As a
+  result, `TELEGRAF_CONFIG_PATH` now takes effect and overrides the default
+  locations if no configuration is specified explicitly.
+  Systemd and SysV init users passing `-config` or `-config-directory` via
+  `TELEGRAF_OPTS` in `/etc/default/telegraf` must add
+  `-config /etc/telegraf/telegraf.conf` and
+  `-config-directory /etc/telegraf/telegraf.d` if those files should still be
+  loaded.
+  Windows services installed with `telegraf service install` without explicit
+  configuration options now use the default locations, which additionally
+  include `C:\Program Files\Telegraf\telegraf.d`. Specify your configuration(s)
+  explicitly during installation to restore the previous behavior. Existing
+  service installations are not affected.
 
 ## v1.40.4 [2026-11-23]
 

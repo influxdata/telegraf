@@ -72,8 +72,10 @@ func serviceCommand(actions serviceActions) *cli.Command {
 				Description: `
 The 'install' command with create a Windows service for automatically starting
 Telegraf with the specified configuration and service parameters. If no
-configuration(s) is specified the service will use the file in
-"C:\Program Files\Telegraf\telegraf.conf".
+configuration(s) is specified the service will use the default locations
+when starting, i.e. the file or URL in the TELEGRAF_CONFIG_PATH environment
+variable if set, or the file "C:\Program Files\Telegraf\telegraf.conf" and
+the directory "C:\Program Files\Telegraf\telegraf.d" otherwise.
 
 To install Telegraf as a service use
 
