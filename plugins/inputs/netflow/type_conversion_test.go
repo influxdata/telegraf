@@ -71,6 +71,23 @@ func TestDecodeFloat64(t *testing.T) {
 	require.InDelta(t, float64(3.14159265359), out, testutil.DefaultDelta)
 }
 
+func TestDecodeFloat64ReducedSize(t *testing.T) {
+	buf := []byte{0x3e, 0x80, 0x00, 0x00}
+	v, err := decodeFloat64(buf)
+	require.NoError(t, err)
+	out, ok := v.(float64)
+	require.True(t, ok)
+	require.InDelta(t, float64(0.25), out, testutil.DefaultDelta)
+}
+
+func TestDecodeFloatInvalid(t *testing.T) {
+	_, err := decodeFloat64([]byte{0x00, 0x00, 0x00})
+	require.ErrorContains(t, err, "invalid length")
+
+	_, err = decodeFloat32([]byte{0x00, 0x00})
+	require.ErrorContains(t, err, "invalid length")
+}
+
 func TestDecodeBool(t *testing.T) {
 	tests := []struct {
 		name     string

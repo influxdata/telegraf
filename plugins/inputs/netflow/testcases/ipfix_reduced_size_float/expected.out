@@ -1,0 +1,1 @@
+netflow,source=127.0.0.1,version=IPFIX in_bytes=1024u,sampling_probability=0.25
