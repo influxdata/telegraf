@@ -48,9 +48,22 @@ When the `--config-directory` command line flag is used files ending with
 `.conf` in the specified directory will also be included in the Telegraf
 configuration.
 
-On most systems, the default locations are `/etc/telegraf/telegraf.conf` for
-the main configuration file and `/etc/telegraf/telegraf.d` for the directory of
-configuration files.
+If neither `--config` nor `--config-directory` is specified, Telegraf uses the
+first of the following default locations that exists:
+
+1. the file or URL given in the `TELEGRAF_CONFIG_PATH` environment variable
+2. `$HOME/.telegraf/telegraf.conf` (not on Windows)
+3. the system-wide locations, i.e. the main configuration file and the
+   configuration directory:
+   - `/etc/telegraf/telegraf.conf` and `/etc/telegraf/telegraf.d` on most
+     systems
+   - `C:\Program Files\Telegraf\telegraf.conf` and
+     `C:\Program Files\Telegraf\telegraf.d` on Windows
+
+Only one of these options is used: if, for example, `TELEGRAF_CONFIG_PATH` is
+set, the system-wide locations are ignored. For the system-wide locations,
+missing entries are skipped. Telegraf fails if no configuration is found at
+all.
 
 ## Environment Variables
 
