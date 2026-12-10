@@ -48,6 +48,7 @@ type Postgresql struct {
 	FieldsAsJsonb              bool                    `toml:"fields_as_jsonb"`
 	TimestampColumnName        string                  `toml:"timestamp_column_name"`
 	TimestampColumnType        string                  `toml:"timestamp_column_type"`
+	TimestampFields            map[string]string       `toml:"timestamp_fields"`
 	CreateTemplates            []*sqltemplate.Template `toml:"create_templates"`
 	AddColumnTemplates         []*sqltemplate.Template `toml:"add_column_templates"`
 	TagTableCreateTemplates    []*sqltemplate.Template `toml:"tag_table_create_templates"`
@@ -76,6 +77,8 @@ type Postgresql struct {
 	tagIDColumn      utils.Column
 	fieldsJSONColumn utils.Column
 	tagsJSONColumn   utils.Column
+
+	timestampFieldPatterns []timestampFieldPattern
 }
 
 func (*Postgresql) SampleConfig() string {
@@ -85,6 +88,9 @@ func (*Postgresql) SampleConfig() string {
 func (p *Postgresql) Init() error {
 	if p.TagCacheSize < 0 {
 		return errors.New("invalid tag_cache_size")
+	}
+	if err := p.initTimestampFields(); err != nil {
+		return err
 	}
 
 	// Set the time-column name
@@ -339,7 +345,12 @@ func (p *Postgresql) writeSequential(tableSources map[tableKey]*TableSource) err
 			}
 		}
 		if len(tableSource.skipped) > 0 {
-			rejectErrs = append(rejectErrs, fmt.Errorf("skipped %d metric(s) of table %q due to missing columns", len(tableSource.skipped), tableSource.Name()))
+			reason := "missing columns"
+			if len(tableSource.timestampFieldFormats) > 0 {
+				reason += " or invalid timestamp fields"
+			}
+			rejectErrs = append(rejectErrs, fmt.Errorf("skipped %d metric(s) of table %q due to %s",
+				len(tableSource.skipped), tableSource.Name(), reason))
 		}
 		// savepoints do not need to be committed (released), so save the round trip and skip it
 	}
