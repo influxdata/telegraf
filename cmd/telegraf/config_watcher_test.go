@@ -70,6 +70,44 @@ func TestConfigWatcherRemoteModified(t *testing.T) {
 	}
 }
 
+func TestConfigWatcherRemoteErrorRetries(t *testing.T) {
+	var calls atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Fail the second request without a header and change the modification time afterwards
+		switch calls.Add(1) {
+		case 1:
+			w.Header().Set("Last-Modified", "Mon, 07 Dec 2026 10:00:00 GMT")
+		case 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.Header().Set("Last-Modified", "Tue, 08 Dec 2026 10:00:00 GMT")
+		}
+	}))
+	defer ts.Close()
+
+	signals := make(chan os.Signal, 1)
+	w := newConfigWatcher(&watcherConfig{remoteInterval: 10 * time.Millisecond}, []string{ts.URL}, signals)
+
+	done := make(chan struct{})
+	go func() {
+		w.watchRemote(t.Context(), w.remotes)
+		close(done)
+	}()
+
+	select {
+	case sig := <-signals:
+		require.Equal(t, syscall.SIGHUP, sig)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "no reload signal received")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "watcher did not stop after triggering a reload")
+	}
+	require.Equal(t, int64(3), calls.Load())
+}
+
 func TestConfigWatcherRemoteMissingHeaderStops(t *testing.T) {
 	var calls atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
