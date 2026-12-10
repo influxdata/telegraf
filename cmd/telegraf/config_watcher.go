@@ -250,6 +250,13 @@ func (w *watcher) watchRemote(ctx context.Context, remoteConfigs []string) {
 				}
 				resp.Body.Close()
 
+				// Keep watching on errors, e.g. a proxy or controller being restarted
+				if resp.StatusCode < 200 || resp.StatusCode > 299 {
+					log.Printf("W! Fetching config from %q failed: %s", configURL, resp.Status)
+					active = append(active, configURL)
+					continue
+				}
+
 				modified := resp.Header.Get("Last-Modified")
 				if modified == "" {
 					log.Printf("E! Last-Modified header not found, stopping the watcher for %s", configURL)
