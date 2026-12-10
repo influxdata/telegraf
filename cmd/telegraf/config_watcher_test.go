@@ -28,14 +28,12 @@ func TestConfigWatcherClassification(t *testing.T) {
 	require.Equal(t, []string{file}, w.files)
 	require.Equal(t, []string{dir}, w.directories)
 	require.Equal(t, []string{remote}, w.remotes)
-	require.Equal(t, []string{missing}, w.unwatched)
 
 	// With file system watching disabled only remote configurations are kept
 	w = newConfigWatcher(&watcherConfig{}, configs, make(chan os.Signal, 1))
 	require.Empty(t, w.files)
 	require.Empty(t, w.directories)
 	require.Equal(t, []string{remote}, w.remotes)
-	require.Empty(t, w.unwatched)
 }
 
 func TestConfigWatcherRemoteModified(t *testing.T) {
@@ -116,8 +114,7 @@ func TestConfigWatcherRemoteKeepsSignals(t *testing.T) {
 
 	// A signal destined for the main loop must not be consumed by the watcher
 	signals <- syscall.SIGTERM
-	time.Sleep(100 * time.Millisecond)
-	require.Len(t, signals, 1)
+	require.Never(t, func() bool { return len(signals) != 1 }, 500*time.Millisecond, 100*time.Millisecond)
 	require.Equal(t, syscall.SIGTERM, <-signals)
 
 	cancel()

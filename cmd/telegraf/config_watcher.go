@@ -38,7 +38,6 @@ type watcher struct {
 	files       []string
 	directories []string
 	remotes     []string
-	unwatched   []string
 	signals     chan os.Signal
 	*watcherConfig
 }
@@ -65,7 +64,6 @@ func newConfigWatcher(cfg *watcherConfig, configurations []string, signals chan 
 		fi, err := os.Stat(c)
 		if err != nil {
 			log.Printf("W! Cannot watch %q: %s", c, err)
-			w.unwatched = append(w.unwatched, c)
 			continue
 		}
 
@@ -84,18 +82,10 @@ func newConfigWatcher(cfg *watcherConfig, configurations []string, signals chan 
 func (w *watcher) start(ctx context.Context) {
 	if w.mode != "" {
 		for _, f := range w.files {
-			if _, err := os.Stat(f); err != nil {
-				log.Printf("W! Cannot watch config %s: %s", f, err)
-			} else {
-				go w.watchLocal(ctx, f)
-			}
+			go w.watchLocal(ctx, f)
 		}
 		for _, d := range w.directories {
-			if _, err := os.Stat(d); err != nil {
-				log.Printf("W! Cannot watch config directory %s: %s", d, err)
-			} else {
-				go w.watchLocal(ctx, d)
-			}
+			go w.watchLocal(ctx, d)
 		}
 	}
 
