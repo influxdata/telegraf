@@ -161,6 +161,10 @@ func (i *Instrumental) Write(metrics []telegraf.Metric) error {
 	}
 
 	allPoints := strings.Join(points, "")
+	if i.Debug {
+		i.Log.Debugf("Sending to Instrumental: %s", allPoints)
+	}
+
 	if _, err := fmt.Fprint(i.conn, allPoints); err != nil {
 		if errors.Is(err, io.EOF) {
 			_ = i.Close()
