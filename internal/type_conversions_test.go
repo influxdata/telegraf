@@ -15,8 +15,6 @@ func (s testStringer) String() string {
 }
 
 func TestToUint32AndToInt32Unchanged(t *testing.T) {
-	// The 32-bit variants already used the target width; make sure the
-	// 8/16-bit fix did not change their behavior.
 	v32, err := ToUint32("70000")
 	require.NoError(t, err)
 	require.Equal(t, uint32(70000), v32)
