@@ -116,13 +116,25 @@ func decodeUint(b []byte) (any, error) {
 }
 
 func decodeFloat32(b []byte) (any, error) {
+	if len(b) != 4 {
+		return nil, fmt.Errorf("invalid length for float buffer %v", b)
+	}
 	raw := binary.BigEndian.Uint32(b)
 	return math.Float32frombits(raw), nil
 }
 
+// A float64 element may be exported in four octets using the reduced-size
+// encoding described in https://www.rfc-editor.org/rfc/rfc7011#section-6.2
 func decodeFloat64(b []byte) (any, error) {
-	raw := binary.BigEndian.Uint64(b)
-	return math.Float64frombits(raw), nil
+	switch len(b) {
+	case 4:
+		raw := binary.BigEndian.Uint32(b)
+		return float64(math.Float32frombits(raw)), nil
+	case 8:
+		raw := binary.BigEndian.Uint64(b)
+		return math.Float64frombits(raw), nil
+	}
+	return nil, fmt.Errorf("invalid length for float buffer %v", b)
 }
 
 // According to https://www.rfc-editor.org/rfc/rfc5101#section-6.1.5
