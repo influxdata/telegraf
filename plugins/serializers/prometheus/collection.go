@@ -203,9 +203,9 @@ func (c *Collection) Add(m telegraf.Metric, now time.Time) {
 		}
 
 		// Determine the metric type
-		metricType, found := c.config.TypeMappings.DetermineType(metricName, m)
+		metricType := c.config.TypeMappings.DetermineType(metricName, m)
 		fieldLabels := labels
-		if found && metricType != m.Type() {
+		if metricType != m.Type() {
 			metricName = MetricName(m.Name(), field.Key, metricType)
 			if metricName, ok = c.sanitizeMetricName(metricName); !ok {
 				continue
