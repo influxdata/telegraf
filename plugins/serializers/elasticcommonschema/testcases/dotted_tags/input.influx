@@ -1,0 +1,1 @@
+kube_pod,orchestrator.cluster.name=prod-eu,orchestrator.namespace=monitoring restarts=3i 1781699880000000000

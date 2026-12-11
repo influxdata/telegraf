@@ -9,6 +9,7 @@ plugins.
 1. [Carbon2](/plugins/serializers/carbon2)
 1. [CloudEvents](/plugins/serializers/cloudevents)
 1. [CSV](/plugins/serializers/csv)
+1. [Elastic Common Schema](/plugins/serializers/elasticcommonschema)
 1. [Graphite](/plugins/serializers/graphite)
 1. [JSON](/plugins/serializers/json)
 1. [MessagePack](/plugins/serializers/msgpack)

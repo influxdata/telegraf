@@ -1,0 +1,2 @@
+cpu,cpu=cpu0,host=srv01 usage_idle=91.5 1781699880000000000
+mem,host=srv01 used_percent=42.5,total=16777216i 1781699880000000000
