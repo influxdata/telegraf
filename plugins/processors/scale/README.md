@@ -80,6 +80,6 @@ The example below uses these scaling values:
 ```
 
 ```diff
-- temperature, cpu=25
-+ temperature, cpu=75.0
+- temperature cpu=25
++ temperature cpu=75
 ```
