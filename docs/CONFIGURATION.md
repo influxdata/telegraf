@@ -344,8 +344,12 @@ The agent table configures Telegraf and the defaults used across all plugins.
   set to -1, no archives are removed.
 
 - **log_with_timezone**:
-  Pick a timezone to use when logging or type 'local' for local time. Example: 'America/Chicago'.
-  [See this page for options/formats.](https://socketloop.com/tutorials/golang-display-list-of-timezones-with-gmt)
+  Time zone for log timestamps. Leave this setting empty or use `UTC` for UTC.
+  Use `local` (in any letter case) for the system's local time zone.
+  Otherwise, use an [IANA time zone identifier](https://data.iana.org/time-zones/tzdb/zone1970.tab)
+  such as `America/Chicago`. Telegraf passes the name to Go's
+  [`time.LoadLocation`](https://pkg.go.dev/time#LoadLocation). Telegraf fails
+  to start if Go cannot load the name from the available time zone data.
 
 - **hostname**:
   Override default hostname, if empty use os.Hostname()
