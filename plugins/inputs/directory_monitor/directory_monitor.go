@@ -432,22 +432,24 @@ func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) error {
 		return fmt.Errorf("opening output file failed: %w", err)
 	}
 
-	_, err = io.Copy(outputFile, inputFile)
+	// Keep the source file if copying failed, otherwise the data would be lost.
+	if _, err := io.Copy(outputFile, inputFile); err != nil {
+		inputFile.Close()
+		outputFile.Close()
+		return fmt.Errorf("writing output file failed: %w", err)
+	}
 
 	// We need to close the file for remove on Windows as we otherwise
 	// will run into a "being used by another process" error
 	// (see https://github.com/influxdata/telegraf/issues/12287)
-	if closeErr := inputFile.Close(); closeErr != nil {
-		monitor.Log.Errorf("Could not close input file: %s", closeErr)
+	if err := inputFile.Close(); err != nil {
+		monitor.Log.Errorf("Could not close input file: %s", err)
 	}
 
 	// Close the destination file. An error here can also mean that the data
 	// was not written completely, e.g. on network filesystems.
-	err = errors.Join(err, outputFile.Close())
-
-	// Keep the source file if copying failed, otherwise the data would be lost.
-	if err != nil {
-		return fmt.Errorf("writing output file failed: %w", err)
+	if err := outputFile.Close(); err != nil {
+		return fmt.Errorf("closing output file failed: %w", err)
 	}
 
 	// Restore the timestamps on the moved file to be able to keep track of the original file
