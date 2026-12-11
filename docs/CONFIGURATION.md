@@ -121,7 +121,6 @@ For InfluxDB Cloud 2:
 ```shell
 # For AWS West (Oregon)
 INFLUX_HOST="https://us-west-2-1.aws.cloud2.influxdata.com"
-# Other Cloud URLs at https://v2.docs.influxdata.com/v2.0/reference/urls/#influxdb-cloud-urls
 INFLUX_TOKEN=”replace_with_your_token”
 INFLUX_ORG="yourname@yourcompany.com"
 INFLUX_BUCKET="replace_with_your_bucket_name"
@@ -182,7 +181,6 @@ parsed:
 [[outputs.influxdb_v2]]
   # For AWS West (Oregon)
   INFLUX_HOST="https://us-west-2-1.aws.cloud2.influxdata.com"
-  # Other Cloud URLs at https://v2.docs.influxdata.com/v2.0/reference/urls/#influxdb-cloud-urls
   token = "replace_with_your_token"
   organization = "yourname@yourcompany.com"
   bucket = "replace_with_your_bucket_name"
@@ -345,7 +343,6 @@ The agent table configures Telegraf and the defaults used across all plugins.
 
 - **log_with_timezone**:
   Pick a timezone to use when logging or type 'local' for local time. Example: 'America/Chicago'.
-  [See this page for options/formats.](https://socketloop.com/tutorials/golang-display-list-of-timezones-with-gmt)
 
 - **hostname**:
   Override default hostname, if empty use os.Hostname()
@@ -763,7 +760,7 @@ evaluation is aborted, an error is logged, and the expression is reported as
 > compared to `namepass`/`namedrop` and friends. So consider to use the more
 > restricted filter options where possible in case of high-throughput scenarios.
 
-[CEL]:https://github.com/cel-expr/cel-go
+[CEL]: https://cel.dev
 [CEL intro]: https://codelabs.developers.google.com/codelabs/cel-go
 [CEL lang]: https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md
 [CEL ext]: https://github.com/cel-expr/cel-go/tree/master/ext#readme
@@ -822,7 +819,7 @@ metrics entering the plugin or on the metrics it produces.
   the remote destination.
 
 In all cases, [selectors](#selectors) determine *whether* a metric is handled
-by the plugin, while [modifiers](#modifiers)) determine *which tags and fields*
+by the plugin, while [modifiers](#modifiers) determine *which tags and fields*
 remain on the metrics passed to the plugin.
 
 ### Filtering Examples
