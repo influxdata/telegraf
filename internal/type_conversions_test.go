@@ -6,14 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type testStringer struct {
-	s string
-}
-
-func (s testStringer) String() string {
-	return s.s
-}
-
 func TestToUint32AndToInt32Unchanged(t *testing.T) {
 	v32, err := ToUint32("70000")
 	require.NoError(t, err)
@@ -168,4 +160,12 @@ func TestToInt8OutOfRange(t *testing.T) {
 			require.Equal(t, tc.expected, actual)
 		})
 	}
+}
+
+type testStringer struct {
+	s string
+}
+
+func (s testStringer) String() string {
+	return s.s
 }
