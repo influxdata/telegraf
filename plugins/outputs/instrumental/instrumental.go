@@ -38,7 +38,7 @@ type Instrumental struct {
 	Timeout    config.Duration `toml:"timeout"`
 	// Debug is deprecated and does not change the behaviour anymore, the
 	// communication with Instrumental is always logged at trace level.
-	Debug bool `toml:"debug" deprecated:"1.41.0;use 'log_level' 'trace' instead"`
+	Debug bool `toml:"debug" deprecated:"1.41.0;1.45.0;use trace 'log_level' instead"`
 
 	Log telegraf.Logger `toml:"-"`
 
