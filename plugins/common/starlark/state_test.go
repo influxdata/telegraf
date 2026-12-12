@@ -1,8 +1,12 @@
 package starlark
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/gob"
 	"math"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -801,4 +805,70 @@ func nest(value starlark.Value, depth int) starlark.Value {
 	}
 
 	return value
+}
+
+func TestUnmarshalSerializationFormats(t *testing.T) {
+	metrics := []telegraf.Metric{
+		metric.New("cpu", map[string]string{"host": "a"}, map[string]any{"value": 42.0}, time.Unix(0, 0)),
+		metric.New("mem", map[string]string{"host": "b"}, map[string]any{"used": int64(23)}, time.Unix(1, 0)),
+	}
+
+	m0 := &Metric{}
+	m0.Wrap(metrics[0].Copy())
+	m1 := &Metric{}
+	m1.Wrap(metrics[1].Copy())
+	state := newState(t,
+		starlark.String("first"), m0,
+		starlark.String("second"), m1,
+	)
+	serialized, err := marshal(state)
+	require.NoError(t, err)
+
+	// Replace the serialized metrics by their gob-encoded counterparts as
+	// written by older Telegraf versions
+	serializer := metric.NewMetricSerializer()
+	current := make([]string, 0, len(metrics))
+	legacy := make([]string, 0, len(metrics))
+	for _, m := range metrics {
+		buf, err := serializer.Serialize(m)
+		require.NoError(t, err)
+		current = append(current, base64.StdEncoding.EncodeToString(buf))
+
+		var gobBuf bytes.Buffer
+		require.NoError(t, gob.NewEncoder(&gobBuf).Encode(&struct {
+			M   telegraf.Metric
+			TID telegraf.TrackingID
+		}{M: m}))
+		legacy = append(legacy, base64.StdEncoding.EncodeToString(gobBuf.Bytes()))
+	}
+	for i := range current {
+		require.Contains(t, serialized, current[i])
+	}
+
+	t.Run("legacy", func(t *testing.T) {
+		old := serialized
+		for i := range current {
+			old = strings.Replace(old, current[i], legacy[i], 1)
+		}
+
+		restored, err := unmarshal(old)
+		require.NoError(t, err)
+		for i, key := range []string{"first", "second"} {
+			value, found, err := restored.Get(starlark.String(key))
+			require.NoError(t, err)
+			require.True(t, found)
+			testutil.RequireMetricEqual(t, metrics[i], value.(*Metric).Unwrap())
+		}
+
+		// Saving the state again must use the current format
+		again, err := marshal(restored)
+		require.NoError(t, err)
+		require.Equal(t, serialized, again)
+	})
+
+	t.Run("mixed", func(t *testing.T) {
+		mixed := strings.Replace(serialized, current[1], legacy[1], 1)
+		_, err := unmarshal(mixed)
+		require.ErrorContains(t, err, "decoding metric")
+	})
 }
