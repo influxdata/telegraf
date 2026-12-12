@@ -134,11 +134,11 @@ func hasLabel(name string, labels []labelPair) bool {
 	return false
 }
 
-func (c *Collection) createLabels(metric telegraf.Metric) []labelPair {
+func (c *Collection) createLabels(metric telegraf.Metric, valueType telegraf.ValueType) []labelPair {
 	labels := make([]labelPair, 0, len(metric.TagList()))
 	for _, tag := range metric.TagList() {
 		// Ignore special tags for histogram and summary types.
-		switch metric.Type() {
+		switch valueType {
 		case telegraf.Histogram:
 			if tag.Key == "le" {
 				continue
@@ -194,14 +194,28 @@ func (c *Collection) createLabels(metric telegraf.Metric) []labelPair {
 
 // Add adds a metric to the collection. It will create a new entry if the metric is not already present.
 func (c *Collection) Add(m telegraf.Metric, now time.Time) {
-	labels := c.createLabels(m)
+	labels := c.createLabels(m, m.Type())
 	for _, field := range m.FieldList() {
 		metricName := MetricName(m.Name(), field.Key, m.Type())
 		metricName, ok := c.sanitizeMetricName(metricName)
 		if !ok {
 			continue
 		}
+
+		// Determine the metric type
 		metricType := c.config.TypeMappings.DetermineType(metricName, m)
+		fieldLabels := labels
+		if metricType != m.Type() {
+			metricName = MetricName(m.Name(), field.Key, metricType)
+			if metricName, ok = c.sanitizeMetricName(metricName); !ok {
+				continue
+			}
+
+			// Special tags like "le" or "quantile" must be kept as labels if
+			// the type changes, e.g. from histogram to gauge, to keep the
+			// resulting series distinct.
+			fieldLabels = c.createLabels(m, metricType)
+		}
 
 		family := metricFamily{
 			name: metricName,
@@ -217,7 +231,7 @@ func (c *Collection) Add(m telegraf.Metric, now time.Time) {
 			c.entries[family] = singleEntry
 		}
 
-		metricKey := makeMetricKey(labels)
+		metricKey := makeMetricKey(fieldLabels)
 
 		existingMetric, ok := singleEntry.metrics[metricKey]
 		if ok {
@@ -229,7 +243,7 @@ func (c *Collection) Add(m telegraf.Metric, now time.Time) {
 			}
 		}
 
-		switch m.Type() {
+		switch metricType {
 		case telegraf.Counter:
 			fallthrough
 		case telegraf.Gauge:
@@ -241,7 +255,7 @@ func (c *Collection) Add(m telegraf.Metric, now time.Time) {
 			}
 
 			existingMetric = &promMetric{
-				labels:  labels,
+				labels:  fieldLabels,
 				time:    m.Time(),
 				addTime: now,
 				scaler:  &scaler{value: value},
@@ -251,7 +265,7 @@ func (c *Collection) Add(m telegraf.Metric, now time.Time) {
 		case telegraf.Histogram:
 			if existingMetric == nil {
 				existingMetric = &promMetric{
-					labels:    labels,
+					labels:    fieldLabels,
 					time:      m.Time(),
 					addTime:   now,
 					histogram: &histogram{},
@@ -302,7 +316,7 @@ func (c *Collection) Add(m telegraf.Metric, now time.Time) {
 		case telegraf.Summary:
 			if existingMetric == nil {
 				existingMetric = &promMetric{
-					labels:  labels,
+					labels:  fieldLabels,
 					time:    m.Time(),
 					addTime: now,
 					summary: &summary{},
