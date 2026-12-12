@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,9 +17,10 @@ import (
 const schemaAdvisoryLockID int64 = 5705450890675909945
 
 type tableState struct {
-	schema  string
-	name    string
-	columns map[string]utils.Column
+	schema          string
+	name            string
+	columns         map[string]utils.Column
+	requiredColumns map[string]bool
 	sync.RWMutex
 }
 
@@ -50,7 +52,7 @@ func (tm *TableManager) ClearTableCache() {
 	tm.tablesMutex.Lock()
 	for _, tbl := range tm.tables {
 		tbl.Lock()
-		tbl.columns = nil
+		tbl.columns, tbl.requiredColumns = nil, nil
 		tbl.Unlock()
 	}
 	tm.tablesMutex.Unlock()
@@ -71,7 +73,7 @@ func (tm *TableManager) ClearTableSourceCache(tsrc *TableSource) {
 	for _, name := range names {
 		if tbl := tm.tables[tableKey{schema: tsrc.Schema(), name: name}]; tbl != nil {
 			tbl.Lock()
-			tbl.columns = nil
+			tbl.columns, tbl.requiredColumns = nil, nil
 			tbl.Unlock()
 		}
 	}
@@ -168,6 +170,36 @@ func (tm *TableManager) MatchSource(ctx context.Context, db dbh, rowSource *Tabl
 			strings.Join(colDefs, ", "))
 	}
 
+	if len(rowSource.timestampFieldFormats) > 0 {
+		metricTable.RLock()
+		defer metricTable.RUnlock()
+		rowSource.requiredTimestampFields = rowSource.requiredTimestampFields[:0]
+		for _, field := range rowSource.FieldColumns() {
+			if rowSource.timestampFieldFormats[field.Name] == "" {
+				continue
+			}
+			// PostgreSQL truncates identifiers in COPY to its byte limit.
+			name := field.Name
+			if len(name) > maxIdentifierLength {
+				end := maxIdentifierLength
+				for end > 0 && !utf8.RuneStart(name[end]) {
+					end--
+				}
+				name = name[:end]
+			}
+			column, exists := metricTable.columns[name]
+			if !exists {
+				continue
+			}
+			if column.Type != PgTimestampWithTimeZone && column.Type != PgTimestampWithoutTimeZone {
+				return fmt.Errorf("timestamp field %q in table %q.%q has type %q, expected a timestamp column",
+					field.Name, metricTable.schema, metricTable.name, column.Type)
+			}
+			if metricTable.requiredColumns[name] {
+				rowSource.requiredTimestampFields = append(rowSource.requiredTimestampFields, field.Name)
+			}
+		}
+	}
 	return nil
 }
 
@@ -261,14 +293,13 @@ func (tm *TableManager) EnsureStructure(
 	}
 
 	// read_db
-	var err error
-	if currCols, err = tm.getColumns(ctx, db, tbl.schema, tbl.name); err != nil {
+	currCols, requiredCols, err := tm.getColumns(ctx, db, tbl.schema, tbl.name)
+	if err != nil {
 		return nil, err
 	}
-	tbl.columns = currCols
+	tbl.columns, tbl.requiredColumns = currCols, requiredCols
 	addColumns = diffMissingColumns(currCols, addColumns)
 	if len(addColumns) == 0 {
-		tbl.columns = currCols
 		return invalidColumns, nil
 	}
 
@@ -297,10 +328,10 @@ func (tm *TableManager) EnsureStructure(
 	}
 
 	// read_db
-	if currCols, err = tm.getColumns(ctx, tx, tbl.schema, tbl.name); err != nil {
+	if currCols, requiredCols, err = tm.getColumns(ctx, tx, tbl.schema, tbl.name); err != nil {
 		return nil, err
 	}
-	tbl.columns = currCols
+	tbl.columns, tbl.requiredColumns = currCols, requiredCols
 	if currCols != nil {
 		addColumns = diffMissingColumns(currCols, addColumns)
 		if len(addColumns) == 0 {
@@ -319,7 +350,7 @@ func (tm *TableManager) EnsureStructure(
 		return append(addColumns, invalidColumns...), err
 	}
 
-	if currCols, err = tm.getColumns(ctx, tx, tbl.schema, tbl.name); err != nil {
+	if currCols, requiredCols, err = tm.getColumns(ctx, tx, tbl.schema, tbl.name); err != nil {
 		return append(addColumns, invalidColumns...), err
 	}
 
@@ -327,7 +358,7 @@ func (tm *TableManager) EnsureStructure(
 		return append(addColumns, invalidColumns...), err
 	}
 
-	tbl.columns = currCols
+	tbl.columns, tbl.requiredColumns = currCols, requiredCols
 
 	// wunlock_db (deferred)
 	// wunlock (deferred)
@@ -335,26 +366,35 @@ func (tm *TableManager) EnsureStructure(
 	return invalidColumns, nil
 }
 
-func (tm *TableManager) getColumns(ctx context.Context, db dbh, schema, name string) (map[string]utils.Column, error) {
+func (tm *TableManager) getColumns(ctx context.Context, db dbh, schema, name string) (map[string]utils.Column, map[string]bool, error) {
 	rows, err := db.Query(ctx, `
 		SELECT
 			column_name,
 			CASE WHEN data_type='USER-DEFINED' THEN udt_name ELSE data_type END,
+			is_nullable = 'NO',
 			col_description(format('%I.%I', table_schema, table_name)::regclass::oid, ordinal_position)
 		FROM information_schema.columns
 		WHERE table_schema = $1 and table_name = $2`, schema, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	cols := make(map[string]utils.Column)
+	var required map[string]bool
 	for rows.Next() {
 		var colName, colType string
+		var notNull bool
 		desc := new(string)
-		err := rows.Scan(&colName, &colType, &desc)
+		err := rows.Scan(&colName, &colType, &notNull, &desc)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if notNull {
+			if required == nil {
+				required = make(map[string]bool)
+			}
+			required[colName] = true
 		}
 
 		role := utils.FieldColType
@@ -385,7 +425,7 @@ func (tm *TableManager) getColumns(ctx context.Context, db dbh, schema, name str
 		}
 	}
 
-	return cols, rows.Err()
+	return cols, required, rows.Err()
 }
 
 //nolint:revive //argument-limit conditionally more arguments allowed

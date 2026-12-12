@@ -201,7 +201,7 @@ func TestTableManagerIntegration_getColumns(t *testing.T) {
 	p.tableManager.ClearTableCache()
 	require.Empty(t, p.tableManager.table(p.Schema, t.Name()).columns)
 
-	curCols, err := p.tableManager.getColumns(ctx, p.db, p.Schema, t.Name())
+	curCols, _, err := p.tableManager.getColumns(ctx, p.db, p.Schema, t.Name())
 	require.NoError(t, err)
 
 	require.EqualValues(t, cols[0], curCols["foo"])

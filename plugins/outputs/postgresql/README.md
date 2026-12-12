@@ -150,6 +150,13 @@ to use them.
 
   ## Enable & set the log level for the Postgres driver.
   # log_level = "warn" # trace, debug, info, warn, error, none
+
+  ## Convert matching fields to PostgreSQL timestamps. Each key is an exact
+  ## field name or a glob. Epoch formats (unix, unix_ms, unix_us, unix_ns)
+  ## expect integers. Use a Go time layout for string fields.
+  # [outputs.postgresql.timestamp_fields]
+  #   "*_time" = "unix_ms"
+  #   event_time = "2006-01-02T15:04:05Z07:00"
 ```
 
 ### Concurrency
@@ -225,6 +232,36 @@ the `numeric` PostgreSQL data type. The `numeric` data type is an arbitrary
 precision decimal data type that is less efficient than `bigint`. This is
 necessary as the range of values for the Influx `uinteger` data type can
 exceed `bigint`, and thus cause errors when inserting data.
+
+### Timestamp fields
+
+Use `timestamp_fields` to write selected metric fields to PostgreSQL timestamp
+columns. Each key is a field name or glob. An exact name takes precedence over a
+glob. The optional `"*"` rule applies only when no other rule matches. If two
+matching glob rules specify different formats, the plugin logs a warning and
+omits the field.
+
+```toml
+[[outputs.postgresql]]
+  [outputs.postgresql.timestamp_fields]
+    "*_time" = "unix_ms"
+    event_time = "2006-01-02T15:04:05Z07:00"
+    received_at = "unix_ns"
+```
+
+Epoch formats `unix`, `unix_ms`, `unix_us`, and `unix_ns` take integers in
+seconds, milliseconds, microseconds, and nanoseconds respectively. The epoch
+value must fit in a signed 64-bit integer when expressed in nanoseconds. Use a
+Go time layout for strings. A string without a timezone is interpreted in UTC.
+
+The plugin creates new columns as `timestamp with time zone`. For an existing
+`timestamp without time zone` column, the value is written in UTC. An existing
+column of any other type must be migrated to a timestamp type before use.
+PostgreSQL timestamps have at most microsecond precision.
+
+Invalid field values are logged and omitted. The plugin skips a metric when
+no fields remain or a timestamp column included in the write requires a value
+and the metric has none. `timestamp_fields` requires `fields_as_jsonb = false`.
 
 ### pguint
 

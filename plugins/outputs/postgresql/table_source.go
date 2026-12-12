@@ -68,7 +68,9 @@ type TableSource struct {
 	// This data is used to build out the foreign tag table when enabled.
 	tagSets map[int64][]*telegraf.Tag
 
-	fieldColumns *columnList
+	fieldColumns            *columnList
+	timestampFieldFormats   map[string]string // An empty format indicates a conflicting field.
+	requiredTimestampFields []string
 
 	droppedTagColumns []string
 }
@@ -127,11 +129,16 @@ func NewTableSource(postgresql *Postgresql, schema, name string) *TableSource {
 	}
 	if !postgresql.FieldsAsJsonb {
 		tsrc.fieldColumns = newColumnList()
+		if len(postgresql.TimestampFields) > 0 {
+			tsrc.timestampFieldFormats = make(map[string]string)
+		}
 	}
 	return tsrc
 }
 
 func (tsrc *TableSource) AddMetric(metric telegraf.Metric) {
+	tsrc.metrics = append(tsrc.metrics, metric)
+
 	if tsrc.postgresql.TagsAsForeignKeys {
 		tagID := utils.GetTagID(metric)
 		if _, ok := tsrc.tagSets[tagID]; !ok {
@@ -147,11 +154,33 @@ func (tsrc *TableSource) AddMetric(metric telegraf.Metric) {
 
 	if !tsrc.postgresql.FieldsAsJsonb {
 		for _, f := range metric.FieldList() {
-			tsrc.fieldColumns.Add(tsrc.postgresql.columnFromField(f.Key, f.Value))
+			tsrc.addFieldColumn(f)
 		}
 	}
+}
 
-	tsrc.metrics = append(tsrc.metrics, metric)
+func (tsrc *TableSource) addFieldColumn(field *telegraf.Field) {
+	if _, ok := tsrc.fieldColumns.indices[field.Key]; ok {
+		return
+	}
+	if _, ok := tsrc.timestampFieldFormats[field.Key]; ok {
+		return
+	}
+
+	column := tsrc.postgresql.columnFromField(field.Key, field.Value)
+	if tsrc.timestampFieldFormats != nil {
+		format, err := tsrc.postgresql.timestampFieldFormat(field.Key)
+		if err != nil {
+			tsrc.postgresql.Logger.Warnf("Omitting timestamp field %q from %q.%q: %v", field.Key, tsrc.schema, tsrc.Name(), err)
+			tsrc.timestampFieldFormats[field.Key] = ""
+			return
+		}
+		if format != "" {
+			column.Type = PgTimestampWithTimeZone
+			tsrc.timestampFieldFormats[field.Key] = format
+		}
+	}
+	tsrc.fieldColumns.Add(column)
 }
 
 // Schema returns the database schema the metrics of the source are written to.
@@ -337,8 +366,24 @@ func (tsrc *TableSource) getValues() ([]any, error) {
 		for _, field := range metric.FieldList() {
 			// we might have dropped the field due to the table missing the column & schema updates being turned off
 			if fPos, ok := tsrc.fieldColumns.indices[field.Key]; ok {
-				fieldValues[fPos] = field.Value
+				value := field.Value
+				if format := tsrc.timestampFieldFormats[field.Key]; format != "" {
+					timestamp, err := parseTimestampField(format, value)
+					if err != nil {
+						tsrc.postgresql.Logger.Warnf("Omitting timestamp field %q from %q.%q: %v", field.Key, tsrc.schema, metric.Name(), err)
+						continue
+					}
+					value = timestamp
+				}
+				fieldValues[fPos] = value
 				fieldsEmpty = false
+			}
+		}
+		for _, name := range tsrc.requiredTimestampFields {
+			if fieldValues[tsrc.fieldColumns.indices[name]] == nil {
+				tsrc.postgresql.Logger.Warnf("Skipping metric for %q.%q without a valid timestamp field %q",
+					tsrc.schema, metric.Name(), name)
+				return nil, nil
 			}
 		}
 		if fieldsEmpty {
