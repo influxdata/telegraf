@@ -191,9 +191,6 @@ func (o *OAuth2) GetResolver(key string) (telegraf.ResolveFunc, error) {
 
 func init() {
 	secretstores.Add("oauth2", func(_ string) telegraf.SecretStore {
-		return &OAuth2{
-			ExpiryMargin: config.Duration(time.Second),
-			Timeout:      config.Duration(5 * time.Second),
-		}
+		return &OAuth2{ExpiryMargin: config.Duration(time.Second)}
 	})
 }
