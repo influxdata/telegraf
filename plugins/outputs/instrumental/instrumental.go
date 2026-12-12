@@ -36,7 +36,9 @@ type Instrumental struct {
 	Template   string          `toml:"template"`
 	Templates  []string        `toml:"templates"`
 	Timeout    config.Duration `toml:"timeout"`
-	Debug      bool            `toml:"debug"`
+	// Debug is deprecated and does not change the behaviour anymore, the
+	// communication with Instrumental is always logged at trace level.
+	Debug bool `toml:"debug" deprecated:"1.41.0;1.45.0;use trace 'log_level' instead"`
 
 	Log telegraf.Logger `toml:"-"`
 
@@ -161,6 +163,8 @@ func (i *Instrumental) Write(metrics []telegraf.Metric) error {
 	}
 
 	allPoints := strings.Join(points, "")
+	i.Log.Tracef("Sending to Instrumental: %s", allPoints)
+
 	if _, err := fmt.Fprint(i.conn, allPoints); err != nil {
 		if errors.Is(err, io.EOF) {
 			_ = i.Close()
