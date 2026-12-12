@@ -282,13 +282,25 @@ func (monitor *DirectoryMonitor) read(filePath string) {
 		monitor.filesDropped.Incr(1)
 		monitor.filesDroppedDir.Incr(1)
 		if monitor.ErrorDirectory != "" {
-			monitor.moveFile(filePath, monitor.ErrorDirectory)
+			if err := monitor.moveFile(filePath, monitor.ErrorDirectory); err != nil {
+				monitor.Log.Errorf("Moving %q to the error directory failed: %v", filePath, err)
+			}
 		}
 		return
 	}
 
 	// File is finished, move it to the 'finished' directory.
-	monitor.moveFile(filePath, monitor.FinishedDirectory)
+	if err := monitor.moveFile(filePath, monitor.FinishedDirectory); err != nil {
+		monitor.Log.Errorf("Moving %q to the finished directory failed: %v", filePath, err)
+
+		// Move the file out of the monitored directory if possible, otherwise
+		// its metrics are sent again on the next gather.
+		if monitor.ErrorDirectory != "" {
+			if err := monitor.moveFile(filePath, monitor.ErrorDirectory); err != nil {
+				monitor.Log.Errorf("Moving %q to the error directory failed: %v", filePath, err)
+			}
+		}
+	}
 	monitor.filesProcessed.Incr(1)
 	monitor.filesProcessedDir.Incr(1)
 }
@@ -399,7 +411,7 @@ func (monitor *DirectoryMonitor) sendMetrics(metrics []telegraf.Metric) error {
 	return nil
 }
 
-func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) {
+func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) error {
 	// Appends any subdirectories in the srcPath to the dstBaseDir and
 	// creates those subdirectories.
 	basePath := strings.Replace(srcPath, monitor.Directory, "", 1)
@@ -411,17 +423,20 @@ func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) {
 
 	inputFile, err := os.Open(srcPath)
 	if err != nil {
-		monitor.Log.Errorf("Could not open input file: %s", err)
+		return fmt.Errorf("opening input file failed: %w", err)
 	}
 
 	outputFile, err := os.Create(dstPath)
 	if err != nil {
-		monitor.Log.Errorf("Could not open output file: %s", err)
+		inputFile.Close()
+		return fmt.Errorf("opening output file failed: %w", err)
 	}
 
-	_, err = io.Copy(outputFile, inputFile)
-	if err != nil {
-		monitor.Log.Errorf("Writing to output file failed: %s", err)
+	// Keep the source file if copying failed, otherwise the data would be lost.
+	if _, err := io.Copy(outputFile, inputFile); err != nil {
+		inputFile.Close()
+		outputFile.Close()
+		return fmt.Errorf("writing output file failed: %w", err)
 	}
 
 	// We need to close the file for remove on Windows as we otherwise
@@ -431,9 +446,10 @@ func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) {
 		monitor.Log.Errorf("Could not close input file: %s", err)
 	}
 
-	// Close the destination file
+	// Close the destination file. An error here can also mean that the data
+	// was not written completely, e.g. on network filesystems.
 	if err := outputFile.Close(); err != nil {
-		monitor.Log.Errorf("Could not close output file: %s", err)
+		return fmt.Errorf("closing output file failed: %w", err)
 	}
 
 	// Restore the timestamps on the moved file to be able to keep track of the original file
@@ -449,6 +465,8 @@ func (monitor *DirectoryMonitor) moveFile(srcPath, dstBaseDir string) {
 	if err := os.Remove(srcPath); err != nil {
 		monitor.Log.Errorf("Failed removing original file: %s", err)
 	}
+
+	return nil
 }
 
 func (monitor *DirectoryMonitor) isMonitoredFile(fileName string) bool {
