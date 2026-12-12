@@ -147,6 +147,7 @@ Config:
   files = ["example"]
   data_format = "csv"
   csv_header_row_count = 1
+  csv_measurement_column = "measurement"
   csv_timestamp_column = "time"
   csv_timestamp_format = "2006-01-02T15:04:05Z07:00"
 ```
@@ -161,7 +162,7 @@ cpu,cpu0,42,42,42,2018-09-13T13:03:28Z
 Output:
 
 ```text
-cpu cpu=cpu0,time_user=42,time_system=42,time_idle=42 1536869008000000000
+cpu cpu="cpu0",time_user=42i,time_system=42i,time_idle=42i 1536843808000000000
 ```
 
 Config:
@@ -174,6 +175,7 @@ Config:
   csv_metadata_separators = [":", "="]
   csv_metadata_trim_set = " #"
   csv_header_row_count = 1
+  csv_measurement_column = "measurement"
   csv_tag_columns = ["Version","cpu"]
   csv_timestamp_column = "time"
   csv_timestamp_format = "2006-01-02T15:04:05Z07:00"
@@ -191,7 +193,7 @@ Version,measurement,cpu,time_user,time_system,time_idle,time
 Output:
 
 ```text
-cpu,cpu=cpu0,File\ Created=2021-11-17T07:02:45+10:00,Version=1.1 time_user=42,time_system=42,time_idle=42 1536869008000000000
+cpu,cpu=cpu0,File\ Created=2021-11-17T07:02:45+10:00,Version=1.1 time_user=42i,time_system=42i,time_idle=42i 1536843808000000000
 ```
 
 Config:
@@ -204,6 +206,7 @@ Config:
   csv_metadata_separators = [":", "="]
   csv_metadata_trim_set = " #"
   csv_header_row_count = 1
+  csv_measurement_column = "measurement"
   csv_tag_columns = ["Version","cpu"]
   csv_tag_overwrite = true
   csv_timestamp_column = "time"
@@ -222,7 +225,7 @@ Version,measurement,cpu,time_user,time_system,time_idle,time
 Output:
 
 ```text
-cpu,cpu=cpu0,File\ Created=2021-11-17T07:02:45+10:00,Version=1.2 time_user=42,time_system=42,time_idle=42 1536869008000000000
+cpu,cpu=cpu0,File\ Created=2021-11-17T07:02:45+10:00,Version=1.2 time_user=42i,time_system=42i,time_idle=42i 1536843808000000000
 ```
 
 [time parse]: https://pkg.go.dev/time#Parse
