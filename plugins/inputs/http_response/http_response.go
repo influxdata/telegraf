@@ -2,6 +2,7 @@
 package http_response
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -220,7 +221,7 @@ func (h *HTTPResponse) createHTTPClient(address url.URL) (*http.Client, error) {
 	}
 
 	if h.CookieAuthConfig.URL != "" {
-		if err := h.CookieAuthConfig.Start(client, h.Log, clock.New()); err != nil {
+		if err := h.CookieAuthConfig.Start(context.Background(), client, h.Log, clock.New()); err != nil {
 			return nil, err
 		}
 	}

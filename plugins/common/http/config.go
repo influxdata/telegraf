@@ -96,7 +96,7 @@ func (h *HTTPClientConfig) CreateClient(ctx context.Context, log telegraf.Logger
 	client = h.OAuth2Config.CreateOauth2Client(ctx, client)
 
 	if h.CookieAuthConfig.URL != "" {
-		if err := h.CookieAuthConfig.Start(client, log, clock.New()); err != nil {
+		if err := h.CookieAuthConfig.Start(ctx, client, log, clock.New()); err != nil {
 			return nil, err
 		}
 	}

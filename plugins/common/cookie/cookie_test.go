@@ -279,3 +279,55 @@ func TestAuthConfig_Start(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthConfig_StartContextCancelStopsRenewal(t *testing.T) {
+	srv := newFakeServer(t)
+	defer srv.Close()
+
+	c := &CookieAuthConfig{
+		URL:     srv.URL + authEndpointNoCreds,
+		Renewal: config.Duration(50 * time.Millisecond),
+	}
+	mock := clockutil.NewMock()
+	ctx, cancel := context.WithCancel(t.Context())
+	require.NoError(t, c.Start(ctx, srv.Client(), testutil.Logger{Name: "cookie_auth"}, mock))
+	srv.checkAuthCount(t, 1)
+
+	mock.Add(250 * time.Millisecond)
+	require.Eventually(t, func() bool { return atomic.LoadInt32(srv.int32) >= 3 }, time.Second, 10*time.Millisecond)
+
+	cancel()
+	// Stop waits for the renewal goroutine to exit even when the
+	// cancellation came from the context passed to Start.
+	c.Stop()
+	count := atomic.LoadInt32(srv.int32)
+	mock.Add(time.Second)
+	time.Sleep(50 * time.Millisecond)
+	require.Equal(t, count, atomic.LoadInt32(srv.int32), "auth renewal continued after context cancellation")
+}
+
+func TestAuthConfig_StopStopsRenewal(t *testing.T) {
+	srv := newFakeServer(t)
+	defer srv.Close()
+
+	c := &CookieAuthConfig{
+		URL:     srv.URL + authEndpointNoCreds,
+		Renewal: config.Duration(50 * time.Millisecond),
+	}
+	mock := clockutil.NewMock()
+	// A never-cancelled context: Stop alone must terminate the goroutine,
+	// which is the config-reload path for plugins passing
+	// context.Background() to CreateClient.
+	require.NoError(t, c.Start(context.Background(), srv.Client(), testutil.Logger{Name: "cookie_auth"}, mock))
+	srv.checkAuthCount(t, 1)
+
+	mock.Add(250 * time.Millisecond)
+	require.Eventually(t, func() bool { return atomic.LoadInt32(srv.int32) >= 3 }, time.Second, 10*time.Millisecond)
+
+	c.Stop()
+	c.Stop() // idempotent
+	count := atomic.LoadInt32(srv.int32)
+	mock.Add(time.Second)
+	time.Sleep(50 * time.Millisecond)
+	require.Equal(t, count, atomic.LoadInt32(srv.int32), "auth renewal continued after Stop")
+}
