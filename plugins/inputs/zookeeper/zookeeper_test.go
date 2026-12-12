@@ -2,7 +2,9 @@ package zookeeper
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -125,15 +127,27 @@ func TestZookeeperGeneratesMetricsIntegration(t *testing.T) {
 	}
 
 	servicePort := "2181"
+	adminPort := "8080"
 	container := testutil.Container{
 		Image:        "zookeeper",
-		ExposedPorts: []string{servicePort},
+		ExposedPorts: []string{servicePort, adminPort},
 		Env: map[string]string{
 			"ZOO_4LW_COMMANDS_WHITELIST": "mntr",
 		},
+		// The client port is opened before the server is ready to serve
+		// requests, so wait for the admin-server to report the instance as
+		// running. The "ruok" command returns an error in the body (with
+		// status 200) as long as the instance is not serving requests.
 		WaitingFor: wait.ForAll(
 			wait.ForListeningPort(servicePort),
-			wait.ForLog("ZooKeeper audit is disabled."),
+			wait.ForHTTP("/commands/ruok").
+				WithPort(adminPort).
+				WithResponseMatcher(func(body io.Reader) bool {
+					var resp struct {
+						Error *string `json:"error"`
+					}
+					return json.NewDecoder(body).Decode(&resp) == nil && resp.Error == nil
+				}),
 		),
 	}
 	err := container.Start()
