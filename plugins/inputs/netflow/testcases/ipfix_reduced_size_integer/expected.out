@@ -1,0 +1,1 @@
+netflow,source=127.0.0.1,version=IPFIX anon_flags="PmA",anon_stability_class="stable",anon_technique="precision degradation",datalink_frame_type="IEEE802.3 ethernet",in_bytes=1024u,ipv4_options="SEC",nat_type="NAT44",selector_algo="random n-out-of-N sampling"
