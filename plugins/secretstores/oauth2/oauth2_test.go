@@ -200,6 +200,34 @@ func TestGet(t *testing.T) {
 	require.Equal(t, expected, string(token))
 }
 
+func TestGetTimeout(t *testing.T) {
+	// Never answer the token request
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(
+		func(http.ResponseWriter, *http.Request) {
+			<-done
+		}))
+	defer server.Close()
+	defer close(done)
+
+	plugin := &OAuth2{
+		Service:  "custom",
+		Endpoint: server.URL + "/token",
+		Timeout:  config.Duration(100 * time.Millisecond),
+		TokenConfigs: []tokenConfig{
+			{
+				Key:          "test",
+				ClientID:     config.NewSecret([]byte("someone")),
+				ClientSecret: config.NewSecret([]byte("s3cr3t")),
+			},
+		},
+	}
+	require.NoError(t, plugin.Init())
+
+	_, err := plugin.Get("test")
+	require.ErrorContains(t, err, "Client.Timeout exceeded")
+}
+
 func TestGetMultipleTimes(t *testing.T) {
 	expected := []string{"MTQ0NjJkZmQ5OTM2NDE1ZTZjNGZmZjI3", "03807CB390319329BDF6C777D4DFAE9C0D3B3C35"}
 	index := 0
