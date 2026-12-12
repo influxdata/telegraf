@@ -14,6 +14,7 @@ import (
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/metric"
+	commonavro "github.com/influxdata/telegraf/plugins/common/avro"
 	"github.com/influxdata/telegraf/plugins/parsers"
 )
 
@@ -41,7 +42,7 @@ type Parser struct {
 	DefaultTags      map[string]string `toml:"tags"`
 	Log              telegraf.Logger   `toml:"-"`
 
-	registryObj *schemaRegistry
+	registryObj *commonavro.SchemaRegistry
 	timeFunc    func() time.Time
 }
 
@@ -77,7 +78,7 @@ func (p *Parser) Init() error {
 		return fmt.Errorf("invalid timestamp format '%v'", p.TimestampFormat)
 	}
 	if p.SchemaRegistry != "" {
-		registry, err := newSchemaRegistry(p.SchemaRegistry, p.CaCertPath)
+		registry, err := commonavro.NewSchemaRegistry(p.SchemaRegistry, p.CaCertPath, 0)
 		if err != nil {
 			return fmt.Errorf("error connecting to the schema registry %q: %w", p.SchemaRegistry, err)
 		}
@@ -111,8 +112,8 @@ func (p *Parser) Parse(buf []byte) ([]telegraf.Metric, error) {
 		if buf[0] != 0 {
 			return nil, errors.New("first byte is not 0: not Confluent Wire Protocol")
 		}
-		schemaID := int(binary.BigEndian.Uint32(buf[1:5]))
-		schemastruct, err := p.registryObj.getSchemaAndCodec(schemaID)
+		schemaID := binary.BigEndian.Uint32(buf[1:5])
+		schemastruct, err := p.registryObj.GetSchemaAndCodec(schemaID)
 		if err != nil {
 			return nil, err
 		}
