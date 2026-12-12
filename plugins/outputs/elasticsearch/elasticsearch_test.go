@@ -27,8 +27,8 @@ import (
 	"github.com/influxdata/telegraf/testutil"
 )
 
-// The v8 SDK checks X-Elastic-Product on its first successful API response,
-// so mocks serving v8 bulk or template requests set the header.
+// The v8 and v9 SDKs check X-Elastic-Product on their first successful API response,
+// so mocks serving bulk or template requests for either version set the header.
 
 const servicePort = "9200"
 
@@ -70,6 +70,14 @@ func TestConnect(t *testing.T) {
 		{
 			name:              "Elasticsearch v8 template management",
 			version:           "8.19.18",
+			index:             "test-%Y.%m.%d",
+			template:          "telegraf",
+			manageTemplate:    true,
+			expectedOverwrite: true,
+		},
+		{
+			name:              "Elasticsearch v9 template management",
+			version:           "9.4.3",
 			index:             "test-%Y.%m.%d",
 			template:          "telegraf",
 			manageTemplate:    true,
@@ -164,7 +172,7 @@ func TestLocalAddress(t *testing.T) {
 		t.Skip("Binding to 127.0.0.2 requires a loopback alias outside of Linux")
 	}
 
-	for _, version := range []string{"5.6.16", "6.8.23", "7.17.29", "8.19.18"} {
+	for _, version := range []string{"5.6.16", "6.8.23", "7.17.29", "8.19.18", "9.4.3"} {
 		t.Run(version, func(t *testing.T) {
 			// Setup a mock Elasticsearch endpoint
 			server := startMockServer(t)
@@ -385,6 +393,12 @@ func TestWrite(t *testing.T) {
 			expected: msgBulkV7,
 		},
 		{
+			name:     "Elasticsearch v9",
+			version:  "9.4.3",
+			value:    1,
+			expected: msgBulkV7,
+		},
+		{
 			name:          "float handling drop NaN",
 			value:         math.NaN(),
 			floatHandling: "drop",
@@ -581,6 +595,14 @@ func TestWrite(t *testing.T) {
 			expectedHeaders: gzipHeaders,
 		},
 		{
+			name:            "gzip enabled Elasticsearch v9",
+			version:         "9.4.3",
+			value:           1,
+			enableGzip:      true,
+			expected:        msgBulkV7,
+			expectedHeaders: gzipHeaders,
+		},
+		{
 			name:            "auth bearer token",
 			value:           1,
 			authBearerToken: "0123456789abcdef",
@@ -672,6 +694,18 @@ func TestWrite(t *testing.T) {
 		{
 			name:    "multiple header values Elasticsearch v8",
 			version: "8.19.18",
+			value:   1,
+			headers: map[string]any{
+				"X-Multi-Value": []any{"first", "second"},
+			},
+			expected: msgBulkV7,
+			expectedHeaders: map[string][]string{
+				"X-Multi-Value": {"first", "second"},
+			},
+		},
+		{
+			name:    "multiple header values Elasticsearch v9",
+			version: "9.4.3",
 			value:   1,
 			headers: map[string]any{
 				"X-Multi-Value": []any{"first", "second"},
@@ -847,7 +881,7 @@ func TestWriteAuthentication(t *testing.T) {
 			},
 		},
 	}
-	for _, version := range []string{"5.6.16", "6.8.23", "7.17.29", "8.19.18"} {
+	for _, version := range []string{"5.6.16", "6.8.23", "7.17.29", "8.19.18", "9.4.3"} {
 		t.Run(version, func(t *testing.T) {
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
@@ -964,6 +998,14 @@ func TestWriteBulkFail(t *testing.T) {
 		{
 			name:        "HTTP failure Elasticsearch v8",
 			version:     "8.19.18",
+			metricCount: 1,
+			status:      http.StatusServiceUnavailable,
+			response:    `{"error":{"type":"unavailable_shards_exception","reason":"no available shard"}}`,
+			expected:    "no available shard",
+		},
+		{
+			name:        "HTTP failure Elasticsearch v9",
+			version:     "9.4.3",
 			metricCount: 1,
 			status:      http.StatusServiceUnavailable,
 			response:    `{"error":{"type":"unavailable_shards_exception","reason":"no available shard"}}`,
@@ -1466,6 +1508,16 @@ func TestWriteIntegration(t *testing.T) {
 			waitFor: wait.ForHTTP("/").WithPort(servicePort).WithStartupTimeout(120 * time.Second),
 		},
 		{
+			name:  "v9",
+			image: "docker.elastic.co/elasticsearch/elasticsearch:9.4.3",
+			env: map[string]string{
+				"discovery.type":         "single-node",
+				"ES_JAVA_OPTS":           "-Xms1g -Xmx1g",
+				"xpack.security.enabled": "false",
+			},
+			waitFor: wait.ForHTTP("/").WithPort(servicePort).WithStartupTimeout(120 * time.Second),
+		},
+		{
 			name:  "OpenSearch v1 compatibility mode",
 			image: "opensearchproject/opensearch:1.1.0",
 			env: map[string]string{
@@ -1581,6 +1633,7 @@ func TestClientDiscovery(t *testing.T) {
 		{name: "v6", version: "6.8.23"},
 		{name: "v7", version: "7.17.29"},
 		{name: "v8", version: "8.19.18"},
+		{name: "v9", version: "9.4.3"},
 		{
 			name:           "v6 initial discovery failure",
 			version:        "6.8.23",
@@ -1594,6 +1647,11 @@ func TestClientDiscovery(t *testing.T) {
 		{
 			name:           "v8 initial discovery failure",
 			version:        "8.19.18",
+			discoveryError: "discovery unavailable",
+		},
+		{
+			name:           "v9 initial discovery failure",
+			version:        "9.4.3",
 			discoveryError: "discovery unavailable",
 		},
 	} {
@@ -1673,6 +1731,7 @@ func TestClientDiscoveryEmpty(t *testing.T) {
 		{name: "v6 no nodes", version: "6.8.23", response: `{"nodes":{}}`},
 		{name: "v7 no nodes", version: "7.17.29", response: `{"nodes":{}}`},
 		{name: "v8 no nodes", version: "8.19.18", response: `{"nodes":{}}`},
+		{name: "v9 no nodes", version: "9.4.3", response: `{"nodes":{}}`},
 		{
 			name:    "v6 separate data and ingest nodes",
 			version: "6.8.23",
@@ -1689,6 +1748,11 @@ func TestClientDiscoveryEmpty(t *testing.T) {
 		{
 			name:     "v8 master-only nodes",
 			version:  "8.19.18",
+			response: `{"nodes":{"master":{"roles":["master"],"http":{"publish_address":"127.0.0.1:9200"}}}}`,
+		},
+		{
+			name:     "v9 master-only nodes",
+			version:  "9.4.3",
 			response: `{"nodes":{"master":{"roles":["master"],"http":{"publish_address":"127.0.0.1:9200"}}}}`,
 		},
 	} {
@@ -1727,6 +1791,8 @@ func TestClientDiscoveryEmpty(t *testing.T) {
 				discover = connection.client.DiscoverNodes
 			case *clientV8:
 				discover = connection.client.DiscoverNodes
+			case *clientV9:
+				discover = connection.client.DiscoverNodes
 			default:
 				t.Fatalf("unexpected client type %T", plugin.client)
 			}
@@ -1749,6 +1815,7 @@ func TestClientDiscoveryDisabled(t *testing.T) {
 		{name: "v6 sniffer disabled", version: "6.8.23"},
 		{name: "v7 sniffer disabled", version: "7.17.29"},
 		{name: "v8 sniffer disabled", version: "8.19.18"},
+		{name: "v9 sniffer disabled", version: "9.4.3"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var writes, discoveries atomic.Int32
