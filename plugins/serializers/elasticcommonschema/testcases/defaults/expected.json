@@ -1,0 +1,16 @@
+[
+  {
+    "@timestamp": "2026-06-17T12:38:00Z",
+    "ecs": {"version": "9.6.0"},
+    "event": {"dataset": "cpu", "kind": "metric"},
+    "host": "srv01",
+    "cpu": {"value": "cpu0", "usage_idle": 91.5}
+  },
+  {
+    "@timestamp": "2026-06-17T12:38:00Z",
+    "ecs": {"version": "9.6.0"},
+    "event": {"dataset": "mem", "kind": "metric"},
+    "host": "srv01",
+    "mem": {"used_percent": 42.5, "total": 16777216}
+  }
+]
