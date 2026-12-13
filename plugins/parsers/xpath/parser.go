@@ -421,7 +421,7 @@ func (p *Parser) parseQuery(starttime time.Time, doc, selected dataNode, cfg Con
 		}
 		switch v := v.(type) {
 		case string:
-			fields[name], err = strconv.ParseInt(v, 10, 54)
+			fields[name], err = strconv.ParseInt(v, 10, 64)
 			if err != nil {
 				return nil, fmt.Errorf("failed to parse field (int) %q: %w", name, err)
 			}
