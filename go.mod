@@ -188,7 +188,7 @@ require (
 	github.com/prometheus/procfs v0.23.0
 	github.com/prometheus/prometheus v0.316.0
 	github.com/rabbitmq/amqp091-go v1.17.0
-	github.com/rclone/rclone v1.76.0
+	github.com/rclone/rclone v1.76.1
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/riemann/riemann-go-client v0.5.1-0.20211206220514-f58f10cdce16
 	github.com/robbiet480/go.nut v0.0.0-20240622015809-60e196249c53
