@@ -307,3 +307,26 @@ func TestFireboardInvalidLogTime(t *testing.T) {
 	require.Empty(t, filterMetrics(metrics, "fireboard_device"))
 	require.Len(t, filterMetrics(metrics, "fireboard"), 3)
 }
+
+func TestPercent(t *testing.T) {
+	// Fractions observed from a live FBXPD whose plain "* 100" result carried
+	// float noise, plus the 0-1 bounds.
+	tests := []struct {
+		in       float64
+		expected float64
+	}{
+		{in: 0.153, expected: 15.3},
+		{in: 0.141, expected: 14.1},
+		{in: 0.132, expected: 13.2},
+		{in: 0.229, expected: 22.9},
+		{in: 0.105721, expected: 10.5721},
+		{in: 0.162787, expected: 16.2787},
+		{in: 0.230753, expected: 23.0753},
+		{in: 0.134864, expected: 13.4864},
+		{in: 0, expected: 0},
+		{in: 1, expected: 100},
+	}
+	for _, tt := range tests {
+		require.Equal(t, tt.expected, percent(tt.in), "percent(%v)", tt.in)
+	}
+}

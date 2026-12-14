@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -199,7 +200,7 @@ func (r *Fireboard) gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
 		"model": s.Model,
 	}
 	fields := map[string]any{
-		"drive_percent": d.DrivePer * 100,
+		"drive_percent": percent(d.DrivePer),
 		"setpoint":      d.Setpoint,
 		"current_temp":  d.CurrentTemp,
 		"vbatt":         d.VBatt,
@@ -215,7 +216,7 @@ func (r *Fireboard) gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
 		if err := json.Unmarshal([]byte(d.JSONRaw), &dj); err == nil {
 			tags["pel_state"] = dj.PelState
 			tags["pel_profile"] = dj.PelProfile
-			fields["fan_speed_target"] = dj.FanSpeedTarget * 100
+			fields["fan_speed_target"] = percent(dj.FanSpeedTarget)
 			fields["lid_paused"] = dj.LidPaused
 			fields["pid_output"] = dj.POut
 			fields["pid_error_sum"] = dj.PErrSum
@@ -232,6 +233,14 @@ func (r *Fireboard) gatherDrive(s fireboardStats, acc telegraf.Accumulator) {
 	}
 
 	acc.AddFields("fireboard_drive", fields, tags, ts)
+}
+
+// percent converts a 0-1 fraction from the API to 0-100. The result is
+// rounded to four decimal places to drop float noise from the multiplication
+// (0.153 * 100 = 15.299999999999999); the API reports these fractions with at
+// most six decimal places, so no real precision is lost.
+func percent(v float64) float64 {
+	return math.Round(v*1e6) / 1e4
 }
 
 // isNewer reports whether ts is after the last timestamp recorded for uuid in
@@ -306,7 +315,7 @@ func (r *Fireboard) gatherDevice(s fireboardStats, acc telegraf.Accumulator) {
 		"onboard_temp":  dl.OnboardTemp,
 		"signal_level":  dl.SignalLevel,
 		"vbatt":         dl.VBatt,
-		"vbatt_percent": dl.VBattPer * 100,
+		"vbatt_percent": percent(dl.VBattPer),
 	}
 	acc.AddFields("fireboard_device", fields, tags, ts)
 }

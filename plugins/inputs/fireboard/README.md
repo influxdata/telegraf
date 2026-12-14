@@ -86,6 +86,11 @@ timestamped with the log's own creation time and are only emitted when the log
 is newer than the last one emitted for that device. Drive logs typically update
 about once a minute and device logs about every five minutes.
 
+The API reports `drive_percent`, `fan_speed_target` and `vbatt_percent` as
+0–1 fractions. The plugin scales them to 0–100 and rounds them to four decimal
+places, which removes float noise from the multiplication without losing any of
+the API's precision.
+
 - fireboard
   - tags:
     - channel (channel number)
