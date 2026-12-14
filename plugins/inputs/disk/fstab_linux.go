@@ -22,9 +22,9 @@ var fstabUnescaper = strings.NewReplacer(
 )
 
 func (ds *Disk) initMountStatus() error {
-	prefix := filepath.Join("/", os.Getenv("HOST_MOUNT_PREFIX"))
+	prefix := filepath.Join(string(filepath.Separator), os.Getenv("HOST_MOUNT_PREFIX"))
 	if ds.FstabPath == "" {
-		ds.FstabPath = filepath.Join(prefix, "etc/fstab")
+		ds.FstabPath = filepath.Join(prefix, "etc", "fstab")
 	}
 	points := slices.Clone(ds.MountPoints)
 	for i, p := range points {
@@ -53,7 +53,7 @@ func (ds *Disk) reportMounts(acc telegraf.Accumulator, prefix string, points []s
 		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
 		}
-		mounted[filepath.Join("/", rel)] = true
+		mounted[filepath.Join(string(filepath.Separator), rel)] = true
 	}
 
 	seen := make(map[string]bool)

@@ -39,3 +39,18 @@ func TestMountStatusInit(t *testing.T) {
 	require.Len(t, acc.Metrics, 1)
 	require.Equal(t, "/data set", acc.Metrics[0].Tags["path"])
 }
+
+func TestMountStatusRoot(t *testing.T) {
+	t.Setenv("HOST_MOUNT_PREFIX", "")
+	ds := Disk{ReportMountStatus: true}
+	require.NoError(t, ds.Init())
+	require.Equal(t, "/etc/fstab", ds.FstabPath)
+
+	ds.FstabPath = "testdata/fstab"
+	var acc testutil.Accumulator
+	mounts := []disk.PartitionStat{{Mountpoint: "/data set"}}
+	require.NoError(t, ds.reportMounts(&acc, "/", []string{"/data set"}, mounts))
+	require.Len(t, acc.Metrics, 1)
+	acc.AssertContainsTaggedFields(t, "disk_mount_status", map[string]any{"mounted": true},
+		map[string]string{"device": "/dev/a", "path": "/data set", "fstype": "ext4"})
+}
