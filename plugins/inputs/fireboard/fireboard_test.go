@@ -327,6 +327,7 @@ func TestPercent(t *testing.T) {
 		{in: 1, expected: 100},
 	}
 	for _, tt := range tests {
-		require.Equal(t, tt.expected, percent(tt.in), "percent(%v)", tt.in)
+		// A zero delta asserts an exact match: the rounding must remove float noise.
+		require.InDelta(t, tt.expected, percent(tt.in), 0, "percent(%v)", tt.in)
 	}
 }
