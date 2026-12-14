@@ -893,3 +893,167 @@ func TestNameSanitizationValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestTypeMappingHistogramsAndSummaries(t *testing.T) {
+	tests := []struct {
+		name     string
+		mappings MetricTypes
+		metrics  []telegraf.Metric
+		expected string
+	}{
+		{
+			name:     "unmatched histogram is kept",
+			mappings: MetricTypes{Gauge: []string{"rpc_*"}},
+			metrics: []telegraf.Metric{
+				metric.New(
+					"prometheus",
+					map[string]string{},
+					map[string]any{
+						"http_request_duration_seconds_count": 2.0,
+						"http_request_duration_seconds_sum":   0.5,
+					},
+					time.Unix(0, 0),
+					telegraf.Histogram,
+				),
+			},
+			expected: `
+# HELP http_request_duration_seconds Telegraf collected metric
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{le="+Inf"} 2
+http_request_duration_seconds_sum 0.5
+http_request_duration_seconds_count 2
+`,
+		},
+		{
+			name:     "histogram matched by a gauge pattern",
+			mappings: MetricTypes{Gauge: []string{"http_*"}},
+			metrics: []telegraf.Metric{
+				metric.New(
+					"prometheus",
+					map[string]string{},
+					map[string]any{
+						"http_request_duration_seconds_count": 2.0,
+						"http_request_duration_seconds_sum":   0.5,
+					},
+					time.Unix(0, 0),
+					telegraf.Histogram,
+				),
+			},
+			expected: `
+# HELP http_request_duration_seconds_count Telegraf collected metric
+# TYPE http_request_duration_seconds_count gauge
+http_request_duration_seconds_count 2
+# HELP http_request_duration_seconds_sum Telegraf collected metric
+# TYPE http_request_duration_seconds_sum gauge
+http_request_duration_seconds_sum 0.5
+`,
+		},
+		{
+			name:     "histogram buckets matched by a gauge pattern keep le label",
+			mappings: MetricTypes{Gauge: []string{"http_*"}},
+			metrics: []telegraf.Metric{
+				metric.New(
+					"prometheus",
+					map[string]string{"host": "a", "le": "0.1"},
+					map[string]any{"http_request_duration_seconds_bucket": 1.0},
+					time.Unix(0, 0),
+					telegraf.Histogram,
+				),
+				metric.New(
+					"prometheus",
+					map[string]string{"host": "a", "le": "+Inf"},
+					map[string]any{"http_request_duration_seconds_bucket": 2.0},
+					time.Unix(0, 0),
+					telegraf.Histogram,
+				),
+				metric.New(
+					"prometheus",
+					map[string]string{"host": "a"},
+					map[string]any{
+						"http_request_duration_seconds_count": 2.0,
+						"http_request_duration_seconds_sum":   0.5,
+					},
+					time.Unix(0, 0),
+					telegraf.Histogram,
+				),
+			},
+			expected: `
+# HELP http_request_duration_seconds_bucket Telegraf collected metric
+# TYPE http_request_duration_seconds_bucket gauge
+http_request_duration_seconds_bucket{host="a",le="+Inf"} 2
+http_request_duration_seconds_bucket{host="a",le="0.1"} 1
+# HELP http_request_duration_seconds_count Telegraf collected metric
+# TYPE http_request_duration_seconds_count gauge
+http_request_duration_seconds_count{host="a"} 2
+# HELP http_request_duration_seconds_sum Telegraf collected metric
+# TYPE http_request_duration_seconds_sum gauge
+http_request_duration_seconds_sum{host="a"} 0.5
+`,
+		},
+		{
+			name:     "summary matched by a counter pattern",
+			mappings: MetricTypes{Counter: []string{"rpc_*"}},
+			metrics: []telegraf.Metric{
+				metric.New(
+					"prometheus",
+					map[string]string{},
+					map[string]any{
+						"rpc_duration_seconds_count": 2.0,
+						"rpc_duration_seconds_sum":   0.5,
+					},
+					time.Unix(0, 0),
+					telegraf.Summary,
+				),
+			},
+			expected: `
+# HELP rpc_duration_seconds_count Telegraf collected metric
+# TYPE rpc_duration_seconds_count counter
+rpc_duration_seconds_count 2
+# HELP rpc_duration_seconds_sum Telegraf collected metric
+# TYPE rpc_duration_seconds_sum counter
+rpc_duration_seconds_sum 0.5
+`,
+		},
+		{
+			name:     "summary quantiles matched by a gauge pattern keep quantile label",
+			mappings: MetricTypes{Gauge: []string{"rpc_*"}},
+			metrics: []telegraf.Metric{
+				metric.New(
+					"prometheus",
+					map[string]string{"quantile": "0.5"},
+					map[string]any{"rpc_duration_seconds": 0.1},
+					time.Unix(0, 0),
+					telegraf.Summary,
+				),
+				metric.New(
+					"prometheus",
+					map[string]string{"quantile": "0.9"},
+					map[string]any{"rpc_duration_seconds": 0.3},
+					time.Unix(0, 0),
+					telegraf.Summary,
+				),
+			},
+			expected: `
+# HELP rpc_duration_seconds Telegraf collected metric
+# TYPE rpc_duration_seconds gauge
+rpc_duration_seconds{quantile="0.5"} 0.1
+rpc_duration_seconds{quantile="0.9"} 0.3
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Serializer{
+				FormatConfig{
+					TypeMappings: tt.mappings,
+					SortMetrics:  true,
+				},
+			}
+			require.NoError(t, s.Init())
+
+			actual, err := s.SerializeBatch(tt.metrics)
+			require.NoError(t, err)
+			require.Equal(t, strings.TrimSpace(tt.expected), strings.TrimSpace(string(actual)))
+		})
+	}
+}
