@@ -38,7 +38,7 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## Bind mounts can be ignored with the special 'bind' option.
   # ignore_mount_opts = []
 
-  ## Report whether each expected mount in fstab is mounted.
+  ## Linux only. Report whether each expected fstab path is mounted.
   # report_mount_status = false
 
   ## Path to the fstab file used when report_mount_status is enabled.
@@ -86,11 +86,19 @@ docker run -v /:/hostfs:ro -e HOST_MOUNT_PREFIX=/hostfs -e HOST_PROC=/hostfs/pro
   - fields:
     - mounted (boolean, whether the mount point is mounted or ready to automount)
 
-The plugin emits one status metric per eligible fstab mount point. The
-`mount_points`, `ignore_fs`, and `ignore_mount_opts` settings filter the fstab
-entries. For an fstab entry with `x-systemd.automount`, an active `autofs`
-trigger counts as mounted even when the backing filesystem is idle or has
-yet to mount. The trigger indicates readiness to attempt the mount.
+On Linux, the plugin checks each absolute fstab mount point against the
+unfiltered mount table. This tests path presence, regardless of the source,
+filesystem type or whether usage statistics are available. The device tag
+preserves the fstab source, including any `/dev/` prefix. An `autofs` trigger
+counts as a mount at that path even when the backing filesystem is idle.
+
+The plugin skips swap, ignore and noauto entries. It does not interpret
+init-system options. Use `ignore_fs` to exclude unwanted filesystems,
+including pseudo-filesystems, or `ignore_mount_opts` to exclude entries
+by option. The first eligible entry for each path wins. The `mount_points`
+filter also applies. Other operating systems reject `report_mount_status`
+when enabled.
+
 Prometheus exposes the status as `disk_mount_status_mounted` with
 `1` for mounted and `0` for unmounted.
 
