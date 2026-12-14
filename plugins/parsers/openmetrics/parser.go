@@ -7,6 +7,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/prometheus/common/expfmt"
@@ -64,7 +65,9 @@ func (p *Parser) Parse(data []byte) ([]telegraf.Metric, error) {
 		// Make sure we have a finishing newline but no trailing one
 		data = bytes.TrimPrefix(data, []byte("\n"))
 		if !bytes.HasSuffix(data, []byte("\n")) {
-			data = append(data, []byte("\n")...)
+			// Cap the capacity so append copies instead of writing into
+			// the caller's buffer past the end of the data
+			data = append(slices.Clip(data), '\n')
 		}
 
 		var err error

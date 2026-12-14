@@ -15,6 +15,18 @@ import (
 	test "github.com/influxdata/telegraf/testutil/plugin_input"
 )
 
+func TestParseKeepsCallerBuffer(t *testing.T) {
+	buf := []byte("foo 1\n# EOFXrest")
+
+	parser := &Parser{Log: testutil.Logger{}}
+	require.NoError(t, parser.Init())
+
+	metrics, err := parser.Parse(buf[:11])
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, "foo 1\n# EOFXrest", string(buf))
+}
+
 func TestCases(t *testing.T) {
 	// Get all directories in testcases
 	folders, err := os.ReadDir("testcases")
