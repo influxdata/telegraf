@@ -342,7 +342,10 @@ The agent table configures Telegraf and the defaults used across all plugins.
   set to -1, no archives are removed.
 
 - **log_with_timezone**:
-  Pick a timezone to use when logging or type 'local' for local time. Example: 'America/Chicago'.
+  Time zone for log timestamps. Leave this setting empty or use `UTC` for UTC.
+  Use `local` (in any letter case) for the system's local time zone.
+  Otherwise, use an [IANA time zone identifier](https://data.iana.org/time-zones/tzdb/zone1970.tab)
+  such as `America/Chicago`.
 
 - **hostname**:
   Override default hostname, if empty use os.Hostname()
