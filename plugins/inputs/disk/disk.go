@@ -25,9 +25,7 @@ type Disk struct {
 	FstabPath         string          `toml:"fstab_path"`
 	Log               telegraf.Logger `toml:"-"`
 
-	ps interface {
-		DiskUsage(mountPointFilter, mountOptsExclude, fstypeExclude []string) ([]*disk.UsageStat, []*disk.PartitionStat, error)
-	}
+	ps                psutil.PS
 	gatherMountStatus func(telegraf.Accumulator) error
 }
 
