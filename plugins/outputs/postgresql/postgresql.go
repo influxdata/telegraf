@@ -19,6 +19,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/filter"
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/logger"
 	"github.com/influxdata/telegraf/plugins/outputs"
@@ -48,7 +49,7 @@ type Postgresql struct {
 	FieldsAsJsonb              bool                    `toml:"fields_as_jsonb"`
 	TimestampColumnName        string                  `toml:"timestamp_column_name"`
 	TimestampColumnType        string                  `toml:"timestamp_column_type"`
-	TimestampFields            map[string]string       `toml:"timestamp_fields"`
+	TimestampFields            timestampFieldRules     `toml:"timestamp_fields"`
 	CreateTemplates            []*sqltemplate.Template `toml:"create_templates"`
 	AddColumnTemplates         []*sqltemplate.Template `toml:"add_column_templates"`
 	TagTableCreateTemplates    []*sqltemplate.Template `toml:"tag_table_create_templates"`
@@ -89,8 +90,29 @@ func (p *Postgresql) Init() error {
 	if p.TagCacheSize < 0 {
 		return errors.New("invalid tag_cache_size")
 	}
-	if err := p.initTimestampFields(); err != nil {
-		return err
+	if len(p.TimestampFields) > 0 && p.FieldsAsJsonb {
+		return errors.New("timestamp_fields cannot be used with fields_as_jsonb")
+	}
+
+	p.timestampFieldPatterns = make([]timestampFieldPattern, 0, len(p.TimestampFields))
+	for _, rule := range p.TimestampFields {
+		if rule.Format == "" {
+			return fmt.Errorf("timestamp_fields patterns %q require a non-empty format", rule.Patterns)
+		}
+		if len(rule.Patterns) == 0 {
+			return fmt.Errorf("timestamp_fields format %q requires at least one pattern", rule.Format)
+		}
+		for _, pattern := range rule.Patterns {
+			if pattern == "" {
+				return fmt.Errorf("timestamp_fields format %q contains an empty pattern", rule.Format)
+			}
+			// Compile separately so exact names keep literal backslashes.
+			matcher, err := filter.Compile([]string{pattern})
+			if err != nil {
+				return fmt.Errorf("invalid timestamp_fields pattern %q: %w", pattern, err)
+			}
+			p.timestampFieldPatterns = append(p.timestampFieldPatterns, timestampFieldPattern{format: rule.Format, filter: matcher})
+		}
 	}
 
 	// Set the time-column name

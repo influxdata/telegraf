@@ -1,7 +1,6 @@
 package postgresql
 
 import (
-	"math"
 	"strings"
 	"testing"
 	"time"
@@ -30,23 +29,23 @@ func loadTimestampFieldsConfig(t *testing.T, settings string) *Postgresql {
 func TestTimestampFields(t *testing.T) {
 	p := loadTimestampFieldsConfig(t, `
   [outputs.postgresql.timestamp_fields]
-    "*_time" = "unix_ms"
-    event_time = "2006-01-02T15:04:05Z07:00"
-    received_at = "unix_ns"
+    "2006-01-02T15:04:05Z07:00" = ["event_time"]
+    unix_ms = ["*_time"]
+    unix_ns = ["received_at"]
 `)
 	logger := &testutil.CaptureLogger{}
 	p.Logger = logger
 	require.NoError(t, p.Init())
 
 	good := newMetric(t, "", nil, MSI{
-		"start_time":  int64(1700000000123),
+		"start_time":  "1700000000123",
 		"end_time":    uint64(1700000000456),
 		"event_time":  "2024-05-06T08:30:00+08:00",
 		"received_at": int64(1700000000123456789),
 		"value":       int64(42),
 	})
 	bad := newMetric(t, "", nil, MSI{
-		"start_time": int64(math.MaxInt64),
+		"start_time": true,
 		"event_time": "invalid",
 		"value":      int64(43),
 	})
@@ -77,36 +76,63 @@ func TestTimestampFields(t *testing.T) {
 	require.Len(t, logger.Warnings(), 3)
 	value, ok := good.GetField("start_time")
 	require.True(t, ok)
-	require.Equal(t, int64(1700000000123), value)
+	require.Equal(t, "1700000000123", value)
 }
 
-func TestTimestampFieldsGlobPrecedence(t *testing.T) {
+func TestTimestampFieldsMatchOrder(t *testing.T) {
+	t.Setenv("TELEGRAF_TEST_TIMESTAMP_GLOB", "event_*")
 	p := loadTimestampFieldsConfig(t, `
   [outputs.postgresql.timestamp_fields]
-    "*" = "unix_ns"
-    "*_time" = "unix_ms"
-    "event_*" = "unix_us"
-    event_end_time = "unix"
+    unix_us = ["${TELEGRAF_TEST_TIMESTAMP_GLOB}", "queued_at"]
+    unix_ms = ["*_time", "aux_*"]
+    unix_ns = ["*"]
+    unix = ["event_end_time", "created_at"]
 `)
 	logger := &testutil.CaptureLogger{}
 	p.Logger = logger
 	require.NoError(t, p.Init())
 
 	m := newMetric(t, "", nil, MSI{
+		"aux_reading":      int64(1000),
+		"queued_at":        int64(1000000),
 		"start_time":       int64(1000),
 		"event_start_time": int64(1000),
-		"event_end_time":   int64(1),
+		"event_end_time":   float64(1.25),
 		"created_at":       int64(1000000000),
 	})
 	source := NewTableSources(p, []telegraf.Metric{m})[tableKey{p.Schema, t.Name()}]
 	second := time.Unix(1, 0).UTC()
 	require.Equal(t, MSI{
-		"time": m.Time().UTC(), "start_time": second, "event_end_time": second, "created_at": second,
+		"time":             m.Time().UTC(),
+		"aux_reading":      second,
+		"queued_at":        second,
+		"start_time":       second,
+		"event_start_time": time.Unix(0, int64(time.Millisecond)).UTC(),
+		"event_end_time":   time.Unix(0, 1250).UTC(),
+		"created_at":       second,
 	}, nextSrcRow(source))
-	require.Len(t, logger.Warnings(), 1)
-	require.Contains(t, logger.Warnings()[0], `"event_start_time"`)
-	require.Contains(t, logger.Warnings()[0], `"*_time"`)
-	require.Contains(t, logger.Warnings()[0], `"event_*"`)
+	require.Empty(t, logger.Warnings())
+}
+
+func TestTimestampFieldsExactBackslashName(t *testing.T) {
+	p := loadTimestampFieldsConfig(t, `
+  [outputs.postgresql.timestamp_fields]
+    unix_ms = ['path\time', "other*"]
+`)
+	require.NoError(t, p.Init())
+
+	m := newMetric(t, "", nil, MSI{
+		`path\time`: int64(1000),
+		"pathtime":  int64(2000),
+		"other_at":  int64(3000),
+	})
+	source := NewTableSources(p, []telegraf.Metric{m})[tableKey{p.Schema, t.Name()}]
+	require.Equal(t, MSI{
+		"time":      m.Time().UTC(),
+		`path\time`: time.UnixMilli(1000).UTC(),
+		"pathtime":  int64(2000),
+		"other_at":  time.UnixMilli(3000).UTC(),
+	}, nextSrcRow(source))
 }
 
 func TestTimestampFieldsInvalidConfig(t *testing.T) {
@@ -120,7 +146,7 @@ func TestTimestampFieldsInvalidConfig(t *testing.T) {
 			settings: `
   fields_as_jsonb = true
   [outputs.postgresql.timestamp_fields]
-    event_time = "unix_ms"
+    unix_ms = ["event_time"]
 `,
 			message: "fields_as_jsonb",
 		},
@@ -128,7 +154,7 @@ func TestTimestampFieldsInvalidConfig(t *testing.T) {
 			name: "invalid glob",
 			settings: `
   [outputs.postgresql.timestamp_fields]
-    "[" = "unix_ms"
+    unix_ms = ["[", "event_*"]
 `,
 			message: `"["`,
 		},
@@ -136,9 +162,17 @@ func TestTimestampFieldsInvalidConfig(t *testing.T) {
 			name: "empty format",
 			settings: `
   [outputs.postgresql.timestamp_fields]
-    event_time = ""
+    "" = ["event_time"]
 `,
 			message: `"event_time"`,
+		},
+		{
+			name: "empty pattern list",
+			settings: `
+  [outputs.postgresql.timestamp_fields]
+    unix_ms = []
+`,
+			message: "requires at least one pattern",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -151,8 +185,10 @@ func TestTimestampFieldsInvalidConfig(t *testing.T) {
 func TestTimestampFieldsIntegration(t *testing.T) {
 	p, err := newPostgresqlTest(t)
 	require.NoError(t, err)
-	p.TimestampFields = map[string]string{
-		"*_time": "unix_ms", "event_time": time.RFC3339, "received_at": "unix_ns",
+	p.TimestampFields = timestampFieldRules{
+		{Format: time.RFC3339, Patterns: []string{"event_time"}},
+		{Format: "unix_ms", Patterns: []string{"*_time"}},
+		{Format: "unix_ns", Patterns: []string{"received_at"}},
 	}
 	p.ColumnNameLenLimit = maxIdentifierLength
 	require.NoError(t, p.Init())
@@ -193,14 +229,18 @@ func TestTimestampFieldsIntegration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, PgTimestampWithTimeZone, columnType)
 
-	m := newMetric(t, "_existing", nil, MSI{"start_time": int64(1700000000123)})
+	m := newMetric(t, "_existing", nil, MSI{
+		"start_time": int64(1700000000123),
+		"event_time": "2024-05-06T08:30:00+08:00",
+	})
 	existing := pgx.Identifier{m.Name()}.Sanitize()
-	_, err = p.db.Exec(ctx, `CREATE TABLE `+existing+` (time timestamp, start_time timestamp)`)
+	_, err = p.db.Exec(ctx, `CREATE TABLE `+existing+` (time timestamp, start_time timestamp, event_time timestamp)`)
 	require.NoError(t, err)
 	require.NoError(t, p.Write([]telegraf.Metric{m}))
 	rows = dbTableDump(t, p.db, "_existing")
 	require.Len(t, rows, 1)
 	require.Equal(t, time.Unix(1700000000, 123000000).UTC(), rows[0]["start_time"])
+	require.Equal(t, time.Date(2024, time.May, 6, 0, 30, 0, 0, time.UTC), rows[0]["event_time"])
 
 	t.Run("required", func(t *testing.T) {
 		valid := newMetric(t, "", nil, MSI{"start_time": int64(1700000000123), "value": int64(1)})

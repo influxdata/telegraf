@@ -3,8 +3,10 @@ package postgresql
 import (
 	"fmt"
 	"hash/fnv"
+	"time"
 
 	"github.com/influxdata/telegraf"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/plugins/outputs/postgresql/utils"
 )
 
@@ -69,7 +71,7 @@ type TableSource struct {
 	tagSets map[int64][]*telegraf.Tag
 
 	fieldColumns            *columnList
-	timestampFieldFormats   map[string]string // An empty format indicates a conflicting field.
+	timestampFieldFormats   map[string]string
 	requiredTimestampFields []string
 
 	droppedTagColumns []string
@@ -163,19 +165,10 @@ func (tsrc *TableSource) addFieldColumn(field *telegraf.Field) {
 	if _, ok := tsrc.fieldColumns.indices[field.Key]; ok {
 		return
 	}
-	if _, ok := tsrc.timestampFieldFormats[field.Key]; ok {
-		return
-	}
 
 	column := tsrc.postgresql.columnFromField(field.Key, field.Value)
 	if tsrc.timestampFieldFormats != nil {
-		format, err := tsrc.postgresql.timestampFieldFormat(field.Key)
-		if err != nil {
-			tsrc.postgresql.Logger.Warnf("Omitting timestamp field %q from %q.%q: %v", field.Key, tsrc.schema, tsrc.Name(), err)
-			tsrc.timestampFieldFormats[field.Key] = ""
-			return
-		}
-		if format != "" {
+		if format := tsrc.postgresql.timestampFieldFormat(field.Key); format != "" {
 			column.Type = PgTimestampWithTimeZone
 			tsrc.timestampFieldFormats[field.Key] = format
 		}
@@ -368,12 +361,12 @@ func (tsrc *TableSource) getValues() ([]any, error) {
 			if fPos, ok := tsrc.fieldColumns.indices[field.Key]; ok {
 				value := field.Value
 				if format := tsrc.timestampFieldFormats[field.Key]; format != "" {
-					timestamp, err := parseTimestampField(format, value)
+					timestamp, err := internal.ParseTimestamp(format, value, time.UTC)
 					if err != nil {
 						tsrc.postgresql.Logger.Warnf("Omitting timestamp field %q from %q.%q: %v", field.Key, tsrc.schema, metric.Name(), err)
 						continue
 					}
-					value = timestamp
+					value = timestamp.UTC()
 				}
 				fieldValues[fPos] = value
 				fieldsEmpty = false

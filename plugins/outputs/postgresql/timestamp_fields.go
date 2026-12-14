@@ -1,93 +1,89 @@
 package postgresql
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"maps"
-	"math"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/influxdata/toml"
+	"github.com/influxdata/toml/ast"
 
 	"github.com/influxdata/telegraf/filter"
-	"github.com/influxdata/telegraf/internal"
 )
 
-type timestampFieldPattern struct {
-	pattern string
-	format  string
-	filter  filter.Filter
+type timestampFieldRule struct {
+	Format   string
+	Patterns []string
 }
 
-func (p *Postgresql) initTimestampFields() error {
-	if len(p.TimestampFields) > 0 && p.FieldsAsJsonb {
-		return errors.New("timestamp_fields cannot be used with fields_as_jsonb")
-	}
+type timestampFieldRules []timestampFieldRule
 
-	p.timestampFieldPatterns = nil
-	for _, pattern := range slices.Sorted(maps.Keys(p.TimestampFields)) {
-		format := p.TimestampFields[pattern]
-		if pattern == "" || format == "" {
-			return fmt.Errorf("timestamp_fields entry %q requires a non-empty field name and format", pattern)
-		}
-		if pattern == "*" || !strings.ContainsAny(pattern, filter.WildcardCharacters) {
-			continue
-		}
-		matcher, err := filter.Compile([]string{pattern})
-		if err != nil {
-			return fmt.Errorf("invalid timestamp_fields pattern %q: %w", pattern, err)
-		}
-		p.timestampFieldPatterns = append(p.timestampFieldPatterns, timestampFieldPattern{pattern, format, matcher})
-	}
+type timestampFieldTOML string
+
+func (source *timestampFieldTOML) UnmarshalTOML(input []byte) error {
+	*source = timestampFieldTOML(input)
 	return nil
 }
 
-func (p *Postgresql) timestampFieldFormat(name string) (string, error) {
-	if format := p.TimestampFields[name]; format != "" && !strings.ContainsAny(name, filter.WildcardCharacters) {
-		return format, nil
+func (rules *timestampFieldRules) UnmarshalTOML(decode func(any) error) error {
+	var formats map[string][]string
+	if err := decode(&formats); err != nil {
+		return err
+	}
+	if len(formats) == 0 {
+		*rules = nil
+		return nil
 	}
 
-	var match timestampFieldPattern
-	for _, candidate := range p.timestampFieldPatterns {
-		if !candidate.filter.Match(name) {
-			continue
-		}
-		if match.format == "" {
-			match = candidate
-		} else if match.format != candidate.format {
-			return "", fmt.Errorf("conflicting timestamp_fields patterns %q and %q", match.pattern, candidate.pattern)
-		}
+	// Use the source for positions and the decoded values for environment substitution.
+	var source timestampFieldTOML
+	if err := decode(&source); err != nil {
+		return err
 	}
-	if match.format != "" {
-		return match.format, nil
+	_, entries, ok := strings.Cut(string(source), "\n")
+	if !ok {
+		return errors.New("timestamp_fields must be declared as a TOML table to preserve format order")
 	}
-	return p.TimestampFields["*"], nil
+	table, err := toml.Parse([]byte(entries))
+	if err != nil {
+		return err
+	}
+
+	type positionedFormat struct {
+		format string
+		start  int
+	}
+	ordered := make([]positionedFormat, 0, len(formats))
+	for format := range formats {
+		entry, ok := table.Fields[format].(*ast.KeyValue)
+		if !ok {
+			return fmt.Errorf("cannot determine the configuration order of timestamp_fields format %q", format)
+		}
+		ordered = append(ordered, positionedFormat{format: format, start: entry.Value.Pos()})
+	}
+	slices.SortFunc(ordered, func(left, right positionedFormat) int {
+		return cmp.Compare(left.start, right.start)
+	})
+	parsed := make(timestampFieldRules, 0, len(ordered))
+	for _, entry := range ordered {
+		parsed = append(parsed, timestampFieldRule{Format: entry.format, Patterns: formats[entry.format]})
+	}
+	*rules = parsed
+	return nil
 }
 
-func parseTimestampField(format string, value any) (time.Time, error) {
-	var scale int64
-	switch format {
-	case "unix", "timestamp_tz":
-		scale = int64(time.Second)
-	case "unix_ms", "timestamp_tz_ms":
-		scale = int64(time.Millisecond)
-	case "unix_us", "timestamp_tz_us":
-		scale = int64(time.Microsecond)
-	case "unix_ns", "timestamp_tz_ns":
-		scale = 1
-	}
-	if scale != 0 {
-		switch value.(type) {
-		case int64, uint64:
-		default:
-			return time.Time{}, fmt.Errorf("format %q requires an integer, got %T", format, value)
-		}
-		// ParseTimestamp scales integer epochs to nanoseconds in an int64.
-		epoch, err := internal.ToInt64(value)
-		if err != nil || epoch < math.MinInt64/scale || epoch > math.MaxInt64/scale {
-			return time.Time{}, fmt.Errorf("timestamp is out of range for format %q", format)
+type timestampFieldPattern struct {
+	format string
+	filter filter.Filter
+}
+
+func (p *Postgresql) timestampFieldFormat(name string) string {
+	for _, candidate := range p.timestampFieldPatterns {
+		if candidate.filter.Match(name) {
+			return candidate.format
 		}
 	}
-	timestamp, err := internal.ParseTimestamp(format, value, time.UTC)
-	return timestamp.UTC(), err
+	return ""
 }
