@@ -115,6 +115,24 @@ func decodeUint(b []byte) (any, error) {
 	return nil, fmt.Errorf("invalid length for uint buffer %v", b)
 }
 
+// An integral element may be exported in fewer octets than its abstract data
+// type implies, using the reduced-size encoding described in
+// https://www.rfc-editor.org/rfc/rfc7011#section-6.2. The field length is
+// chosen by the exporter, so decode whatever width it sent instead of assuming
+// the full width of the type.
+func decodeReducedSizeUint(b []byte) (uint64, error) {
+	if len(b) == 0 || len(b) > 8 {
+		return 0, fmt.Errorf("invalid length for integer buffer %v", b)
+	}
+
+	var v uint64
+	for _, x := range b {
+		v = v<<8 | uint64(x)
+	}
+
+	return v, nil
+}
+
 func decodeFloat32(b []byte) (any, error) {
 	if len(b) != 4 {
 		return nil, fmt.Errorf("invalid length for float buffer %v", b)
@@ -191,7 +209,10 @@ func mapL4Proto(id uint8) string {
 }
 
 func decodeIPv4Options(b []byte) (any, error) {
-	flags := binary.BigEndian.Uint32(b)
+	flags, err := decodeReducedSizeUint(b)
+	if err != nil {
+		return nil, err
+	}
 
 	var result []string
 	for i := range 32 {
@@ -511,7 +532,12 @@ func decodeOpsPointType(b []byte) (any, error) {
 }
 
 func decodeAnonStabilityClass(b []byte) (any, error) {
-	switch b[1] & 0x03 {
+	flags, err := decodeReducedSizeUint(b)
+	if err != nil {
+		return nil, err
+	}
+
+	switch flags & 0x03 {
 	case 1:
 		return "session", nil
 	case 2:
@@ -537,7 +563,11 @@ func decodeAnonFlags(b []byte) (any, error) {
 
 // https://www.iana.org/assignments/ipfix/ipfix.xhtml#ipfix-anonymization-technique
 func decodeAnonTechnique(b []byte) (any, error) {
-	tech := binary.BigEndian.Uint16(b)
+	tech, err := decodeReducedSizeUint(b)
+	if err != nil {
+		return nil, err
+	}
+
 	switch tech {
 	case 0:
 		return "undefined", nil
@@ -585,7 +615,11 @@ func decodeTechnology(b []byte) (any, error) {
 
 // https://www.iana.org/assignments/ipfix/ipfix.xhtml#ipfix-nat-type
 func decodeIPNatType(b []byte) (any, error) {
-	tech := binary.BigEndian.Uint16(b)
+	tech, err := decodeReducedSizeUint(b)
+	if err != nil {
+		return nil, err
+	}
+
 	switch tech {
 	case 0:
 		return "unknown", nil
@@ -607,7 +641,11 @@ func decodeIPNatType(b []byte) (any, error) {
 
 // https://www.iana.org/assignments/psamp-parameters/psamp-parameters.xhtml
 func decodeSelectorAlgorithm(b []byte) (any, error) {
-	tech := binary.BigEndian.Uint16(b)
+	tech, err := decodeReducedSizeUint(b)
+	if err != nil {
+		return nil, err
+	}
+
 	switch tech {
 	case 0:
 		return "reserved", nil
@@ -658,7 +696,12 @@ func decodeValueDistMethod(b []byte) (any, error) {
 
 // https://www.iana.org/assignments/ipfix/ipfix.xhtml#ipfix-data-link-frame-type
 func decodeDataLinkFrameType(b []byte) (any, error) {
-	switch binary.BigEndian.Uint16(b) {
+	frameType, err := decodeReducedSizeUint(b)
+	if err != nil {
+		return nil, err
+	}
+
+	switch frameType {
 	case 0x0001:
 		return "IEEE802.3 ethernet", nil
 	case 0x0002:

@@ -481,3 +481,91 @@ func TestDecodeFragmentFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeReducedSizeIntegers(t *testing.T) {
+	require.NoError(t, initIPv4OptionMapping())
+
+	tests := []struct {
+		name     string
+		decoder  decoderFunc
+		reduced  []byte
+		full     []byte
+		expected any
+	}{
+		{
+			name:     "ipv4Options",
+			decoder:  decodeIPv4Options,
+			reduced:  []byte{0x04},
+			full:     []byte{0x00, 0x00, 0x00, 0x04},
+			expected: "SEC",
+		},
+		{
+			name:     "anonymizationFlags",
+			decoder:  decodeAnonStabilityClass,
+			reduced:  []byte{0x07},
+			full:     []byte{0x00, 0x07},
+			expected: "stable",
+		},
+		{
+			name:     "anonymizationTechnique",
+			decoder:  decodeAnonTechnique,
+			reduced:  []byte{0x02},
+			full:     []byte{0x00, 0x02},
+			expected: "precision degradation",
+		},
+		{
+			name:     "natType",
+			decoder:  decodeIPNatType,
+			reduced:  []byte{0x01},
+			full:     []byte{0x00, 0x01},
+			expected: "NAT44",
+		},
+		{
+			name:     "selectorAlgorithm",
+			decoder:  decodeSelectorAlgorithm,
+			reduced:  []byte{0x03},
+			full:     []byte{0x00, 0x03},
+			expected: "random n-out-of-N sampling",
+		},
+		{
+			name:     "dataLinkFrameType",
+			decoder:  decodeDataLinkFrameType,
+			reduced:  []byte{0x01},
+			full:     []byte{0x00, 0x01},
+			expected: "IEEE802.3 ethernet",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reduced, err := tt.decoder(tt.reduced)
+			require.NoError(t, err)
+			require.Equal(t, tt.expected, reduced)
+
+			full, err := tt.decoder(tt.full)
+			require.NoError(t, err)
+			require.Equal(t, full, reduced, "reduced and full width encodings must agree")
+		})
+	}
+}
+
+func TestDecodeReducedSizeIntegerInvalid(t *testing.T) {
+	decoders := map[string]decoderFunc{
+		"ipv4Options":            decodeIPv4Options,
+		"anonymizationFlags":     decodeAnonStabilityClass,
+		"anonymizationTechnique": decodeAnonTechnique,
+		"natType":                decodeIPNatType,
+		"selectorAlgorithm":      decodeSelectorAlgorithm,
+		"dataLinkFrameType":      decodeDataLinkFrameType,
+	}
+
+	for name, decoder := range decoders {
+		t.Run(name, func(t *testing.T) {
+			_, err := decoder(nil)
+			require.ErrorContains(t, err, "invalid length")
+
+			_, err = decoder([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0})
+			require.ErrorContains(t, err, "invalid length")
+		})
+	}
+}
