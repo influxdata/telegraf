@@ -68,8 +68,6 @@ func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 		var newMetrics []telegraf.Metric
 		if !p.DropOriginal {
 			newMetrics = append(newMetrics, metric)
-		} else {
-			metric.Drop()
 		}
 
 		// parse fields
@@ -151,6 +149,8 @@ func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 		}
 
 		if len(newMetrics) == 0 {
+			// Nothing was parsed and the original is not emitted
+			metric.Drop()
 			continue
 		}
 
@@ -166,6 +166,12 @@ func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 		default:
 			results = append(results, newMetrics...)
 		}
+
+		// Only drop the original after merging as the metrics merged with
+		// their parent are copies sharing the tracking information.
+		if p.DropOriginal {
+			metric.Drop()
+		}
 	}
 	return results
 }
@@ -173,6 +179,12 @@ func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 func mergeIndividual(base telegraf.Metric, metrics []telegraf.Metric, mergeTime bool) []telegraf.Metric {
 	result := make([]telegraf.Metric, 0, len(metrics))
 	for _, metric := range metrics {
+		// Pass on the parent itself instead of a copy to not leak its tracking
+		if metric == base {
+			result = append(result, base)
+			continue
+		}
+
 		out := base.Copy()
 		for _, field := range metric.FieldList() {
 			out.AddField(field.Key, field.Value)
