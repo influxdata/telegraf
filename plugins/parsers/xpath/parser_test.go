@@ -1818,3 +1818,85 @@ func BenchmarkParsingCBOR(b *testing.B) {
 		plugin.Parse(benchmarkData)
 	}
 }
+
+func TestFieldsInt64BitRange(t *testing.T) {
+	tests := []struct {
+		name        string
+		raw         string
+		expected    int64
+		expectedErr string
+	}{
+		{
+			name:     "nanosecond unix timestamp",
+			raw:      "1749138880574789000",
+			expected: 1749138880574789000,
+		},
+		{
+			name:     "above 54-bit signed max",
+			raw:      "9007199254740992",
+			expected: 9007199254740992,
+		},
+		{
+			name:     "below 54-bit signed min",
+			raw:      "-9007199254740993",
+			expected: -9007199254740993,
+		},
+		{
+			name:     "max int64",
+			raw:      "9223372036854775807",
+			expected: math.MaxInt64,
+		},
+		{
+			name:     "min int64",
+			raw:      "-9223372036854775808",
+			expected: math.MinInt64,
+		},
+		{
+			name:        "overflow int64",
+			raw:         "9223372036854775808",
+			expectedErr: "value out of range",
+		},
+		{
+			name:        "underflow int64",
+			raw:         "-9223372036854775809",
+			expectedErr: "value out of range",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plugin := &Parser{
+				DefaultMetricName: "test",
+				Format:            "xml",
+				Configs: []Config{
+					{
+						FieldsInt: map[string]string{
+							"val": "/root/val",
+						},
+					},
+				},
+				Log: testutil.Logger{Name: "parsers.xpath"},
+			}
+			require.NoError(t, plugin.Init())
+
+			input := []byte("<root><val>" + tt.raw + "</val></root>")
+			actual, err := plugin.Parse(input)
+			if tt.expectedErr != "" {
+				require.ErrorContains(t, err, tt.expectedErr)
+				require.Empty(t, actual)
+				return
+			}
+			require.NoError(t, err)
+
+			expected := []telegraf.Metric{
+				metric.New(
+					"test",
+					map[string]string{},
+					map[string]any{"val": tt.expected},
+					time.Unix(0, 0),
+				),
+			}
+			testutil.RequireMetricsEqual(t, expected, actual, testutil.IgnoreTime())
+		})
+	}
+}
