@@ -2,6 +2,7 @@ package binary
 
 import (
 	"encoding/hex"
+	"strconv"
 	"testing"
 	"time"
 
@@ -9,6 +10,40 @@ import (
 
 	"github.com/influxdata/telegraf/metric"
 )
+
+func TestMetricSerializationOutOfRangeIntegerText(t *testing.T) {
+	for _, tt := range []struct {
+		format string
+		value  string
+	}{
+		{"uint16", "70000"},
+		{"uint8", "300"},
+		{"int16", "40000"},
+		{"int16", "-40000"},
+		{"int8", "200"},
+		{"int8", "-200"},
+	} {
+		t.Run(tt.format+"/"+tt.value, func(t *testing.T) {
+			for _, endianness := range []string{"big", "little"} {
+				t.Run(endianness, func(t *testing.T) {
+					serializer := &Serializer{
+						Entries: []*Entry{
+							{ReadFrom: "field", Name: "prefix", DataFormat: "uint8"},
+							{ReadFrom: "field", Name: "value", DataFormat: tt.format},
+						},
+						Endianness: endianness,
+					}
+					require.NoError(t, serializer.Init())
+					m := metric.New("test", nil, map[string]any{"prefix": 1, "value": tt.value}, time.Unix(0, 0))
+
+					serialized, err := serializer.Serialize(m)
+					require.ErrorIs(t, err, strconv.ErrRange)
+					require.Nil(t, serialized)
+				})
+			}
+		})
+	}
+}
 
 func TestMetricSerialization(t *testing.T) {
 	m := metric.New(
