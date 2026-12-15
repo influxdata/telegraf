@@ -34,7 +34,7 @@ func (p *Parser) extractMetricsV1(ometrics *MetricFamily) []telegraf.Metric {
 
 		// Iterate over the metric points and construct a metric for each
 		for _, omp := range om.GetMetricPoints() {
-			if omp.Timestamp != nil {
+			if !p.IgnoreTimestamp && omp.Timestamp != nil {
 				t = omp.GetTimestamp().AsTime()
 			}
 
