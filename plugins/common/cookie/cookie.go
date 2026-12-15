@@ -30,22 +30,45 @@ type CookieAuthConfig struct {
 	Renewal config.Duration `toml:"cookie_auth_renewal"`
 
 	client *http.Client
+	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-func (c *CookieAuthConfig) Start(client *http.Client, log telegraf.Logger, clock clockutil.Clock) (err error) {
+// Start authenticates against the configured URL and, if a renewal interval
+// is set, starts a goroutine renewing the authentication periodically. The
+// renewal goroutine exits when ctx is cancelled or Stop is called, whichever
+// happens first. Callers passing a context that is never cancelled (e.g.
+// context.Background()) must call Stop when the client is no longer needed,
+// otherwise the goroutine leaks for the lifetime of the process.
+func (c *CookieAuthConfig) Start(ctx context.Context, client *http.Client, log telegraf.Logger, clock clockutil.Clock) (err error) {
 	if err := c.initializeClient(client); err != nil {
 		return err
 	}
 
+	// Stop a renewal goroutine started by a previous Start call on the
+	// same config to avoid leaking it when the client is recreated.
+	c.Stop()
+
 	// continual auth renewal if set
 	if c.Renewal > 0 {
 		ticker := clock.Ticker(time.Duration(c.Renewal))
-		// this context is used in the tests only, it is to cancel the goroutine
-		go c.authRenewal(context.Background(), ticker, log)
+		ctx, c.cancel = context.WithCancel(ctx)
+		c.wg.Add(1)
+		go c.authRenewal(ctx, ticker, log)
 	}
 
 	return nil
+}
+
+// Stop terminates the auth renewal goroutine started by Start, if any, and
+// waits for it to exit. It is safe to call Stop multiple times and on a
+// config that was never started.
+func (c *CookieAuthConfig) Stop() {
+	if c.cancel != nil {
+		c.cancel()
+		c.cancel = nil
+	}
+	c.wg.Wait()
 }
 
 func (c *CookieAuthConfig) initializeClient(client *http.Client) (err error) {
@@ -59,10 +82,11 @@ func (c *CookieAuthConfig) initializeClient(client *http.Client) (err error) {
 }
 
 func (c *CookieAuthConfig) authRenewal(ctx context.Context, ticker *clockutil.Ticker, log telegraf.Logger) {
+	defer c.wg.Done()
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			c.wg.Done()
 			return
 		case <-ticker.C:
 			if err := c.auth(); err != nil && log != nil {

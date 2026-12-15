@@ -104,6 +104,7 @@ func (h *HTTP) Connect() error {
 }
 
 func (h *HTTP) Close() error {
+	h.CookieAuthConfig.Stop()
 	if h.client != nil {
 		h.client.CloseIdleConnections()
 	}

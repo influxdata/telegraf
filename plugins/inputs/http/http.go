@@ -101,6 +101,7 @@ func (h *HTTP) Gather(acc telegraf.Accumulator) error {
 }
 
 func (h *HTTP) Stop() {
+	h.CookieAuthConfig.Stop()
 	if h.client != nil {
 		h.client.CloseIdleConnections()
 	}
