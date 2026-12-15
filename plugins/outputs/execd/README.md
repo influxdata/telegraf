@@ -50,6 +50,10 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## production of batch output formats and may more efficiently encode and write metrics.
   # use_batch_format = false
 
+  ## Buffer size used to read from the command output and error streams
+  ## Optional parameter. Default is 64 Kib, minimum is 16 bytes
+  # buffer_size = "64Kib"
+
   ## Data format to export.
   ## Each data format has its own unique set of configuration options, read
   ## more about them here:

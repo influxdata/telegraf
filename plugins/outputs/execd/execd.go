@@ -25,6 +25,7 @@ type Execd struct {
 	RestartDelay             config.Duration `toml:"restart_delay"`
 	IgnoreSerializationError bool            `toml:"ignore_serialization_error"`
 	UseBatchFormat           bool            `toml:"use_batch_format"`
+	BufferSize               config.Size     `toml:"buffer_size"`
 	Log                      telegraf.Logger
 
 	process    *process.Process
@@ -108,27 +109,56 @@ func (e *Execd) Write(metrics []telegraf.Metric) error {
 }
 
 func (e *Execd) cmdReadErr(out io.Reader) {
-	scanner := bufio.NewScanner(out)
-
-	for scanner.Scan() {
-		e.Log.Errorf("stderr: %s", scanner.Text())
-	}
-
-	if err := scanner.Err(); err != nil {
+	err := readLines(out, int(e.BufferSize), func(msg string) {
+		e.Log.Errorf("stderr: %s", msg)
+	})
+	if err != nil {
 		e.Log.Errorf("Error reading stderr: %s", err)
 	}
 }
 
 func (e *Execd) cmdReadOut(out io.Reader) {
-	scanner := bufio.NewScanner(out)
+	err := readLines(out, int(e.BufferSize), func(msg string) {
+		e.Log.Info(msg)
+	})
+	if err != nil {
+		e.Log.Errorf("Error reading stdout: %s", err)
+	}
+}
 
-	for scanner.Scan() {
-		e.Log.Info(scanner.Text())
+// readLines truncates lines longer than the buffer and drops their remainder,
+// so the process never blocks on a full pipe.
+func readLines(out io.Reader, size int, log func(string)) error {
+	reader := bufio.NewReaderSize(out, size)
+
+	var skip bool
+	for {
+		line, prefix, err := reader.ReadLine()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+
+		if skip || len(line) == 0 {
+			skip = prefix
+			continue
+		}
+		skip = prefix
+
+		msg := string(line)
+		if prefix {
+			msg += " [...]"
+		}
+		log(msg)
 	}
 }
 
 func init() {
 	outputs.Add("execd", func() telegraf.Output {
-		return &Execd{}
+		return &Execd{
+			BufferSize: config.Size(64 * 1024),
+		}
 	})
 }
