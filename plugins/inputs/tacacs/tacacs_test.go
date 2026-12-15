@@ -251,9 +251,7 @@ func TestTacacsLocalTimeout(t *testing.T) {
 
 	var conns []net.Conn
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			conn, err := l.Accept()
 			if err != nil {
@@ -261,7 +259,7 @@ func TestTacacsLocalTimeout(t *testing.T) {
 			}
 			conns = append(conns, conn)
 		}
-	}()
+	})
 	defer func() {
 		l.Close()
 		wg.Wait()
