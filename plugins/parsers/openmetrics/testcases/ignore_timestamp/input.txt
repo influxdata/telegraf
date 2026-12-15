@@ -1,0 +1,4 @@
+# TYPE test_counter counter
+# HELP test_counter help
+test_counter_total{label="test"} 1 1601830800
+# EOF
