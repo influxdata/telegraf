@@ -62,7 +62,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.59.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/aws/aws-sdk-go-v2/service/timestreamwrite v1.46.0
-	github.com/aws/smithy-go v1.29.0
+	github.com/aws/smithy-go v1.30.0
 	github.com/benbjohnson/clock v1.3.5
 	github.com/bluenviron/gomavlib/v3 v3.3.5
 	github.com/blues/jsonata-go v1.5.4
