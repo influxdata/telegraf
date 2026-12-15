@@ -3,6 +3,7 @@ package tacacs
 import (
 	"context"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -240,37 +241,38 @@ func TestTacacsLocal(t *testing.T) {
 }
 
 func TestTacacsLocalTimeout(t *testing.T) {
-	testHandler := tacplus.ServerConnHandler{
-		Handler: &testRequestHandler{
-			"testusername": {
-				password: "testpassword",
-			},
-		},
-		ConnConfig: tacplus.ConnConfig{
-			Secret: []byte(`testsecret`),
-			Mux:    true,
-		},
-	}
+	// Setup a server accepting connections but never answering any request
+	// to deterministically trigger the response timeout of the client.
 	l, err := net.Listen("tcp", "localhost:0")
 	require.NoError(t, err, "local net listen failed to start listening")
+	defer l.Close()
 
 	srvLocal := l.Addr().String()
 
-	srv := &tacplus.Server{
-		ServeConn: func(nc net.Conn) {
-			testHandler.Serve(nc)
-		},
-	}
-
+	var conns []net.Conn
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
-		if err := srv.Serve(l); err != nil {
-			t.Logf("local srv.Serve failed to start serving on %s", srvLocal)
+		defer wg.Done()
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			conns = append(conns, conn)
+		}
+	}()
+	defer func() {
+		l.Close()
+		wg.Wait()
+		for _, c := range conns {
+			c.Close()
 		}
 	}()
 
 	// Initialize the plugin
 	plugin := &Tacacs{
-		ResponseTimeout: config.Duration(time.Microsecond),
+		ResponseTimeout: config.Duration(100 * time.Millisecond),
 		Servers:         []string{srvLocal},
 		Username:        config.NewSecret([]byte(`testusername`)),
 		Password:        config.NewSecret([]byte(`testpassword`)),
