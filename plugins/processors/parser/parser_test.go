@@ -1824,6 +1824,9 @@ func TestTracking(t *testing.T) {
 		numMetrics   int
 		dropOriginal bool
 		payload      string
+		merge        string
+		// All resulting metrics share the tracking information of the original
+		tracked bool
 	}{
 		{
 			name:       "keep all",
@@ -1835,6 +1838,79 @@ func TestTracking(t *testing.T) {
 			numMetrics:   1,
 			dropOriginal: true,
 			payload:      `{"value": 1}`,
+		},
+		{
+			name:       "override keep original",
+			numMetrics: 1,
+			payload:    `{"value": 1}`,
+			merge:      "override",
+			tracked:    true,
+		},
+		{
+			name:         "override drop original",
+			numMetrics:   1,
+			dropOriginal: true,
+			payload:      `{"value": 1}`,
+			merge:        "override",
+		},
+		{
+			name:       "parent keep original",
+			numMetrics: 2,
+			payload:    `{"value": 1}`,
+			merge:      "parent",
+			tracked:    true,
+		},
+		{
+			name:       "parent keep original with multiple metrics",
+			numMetrics: 3,
+			payload:    `[{"value": 1}, {"value": 2}]`,
+			merge:      "parent",
+			tracked:    true,
+		},
+		{
+			name:       "parent keep original with parsing error",
+			numMetrics: 1,
+			payload:    `invalid`,
+			merge:      "parent",
+			tracked:    true,
+		},
+		{
+			name:         "parent drop original",
+			numMetrics:   1,
+			dropOriginal: true,
+			payload:      `{"value": 1}`,
+			merge:        "parent",
+			tracked:      true,
+		},
+		{
+			name:         "parent drop original with multiple metrics",
+			numMetrics:   2,
+			dropOriginal: true,
+			payload:      `[{"value": 1}, {"value": 2}]`,
+			merge:        "parent",
+			tracked:      true,
+		},
+		{
+			name:         "parent drop original with parsing error",
+			numMetrics:   0,
+			dropOriginal: true,
+			payload:      `invalid`,
+			merge:        "parent",
+		},
+		{
+			name:       "parent-with-timestamp keep original",
+			numMetrics: 2,
+			payload:    `{"value": 1}`,
+			merge:      "parent-with-timestamp",
+			tracked:    true,
+		},
+		{
+			name:         "parent-with-timestamp drop original",
+			numMetrics:   1,
+			dropOriginal: true,
+			payload:      `{"value": 1}`,
+			merge:        "parent-with-timestamp",
+			tracked:      true,
 		},
 	}
 	for _, tt := range testCases {
@@ -1853,6 +1929,7 @@ func TestTracking(t *testing.T) {
 			require.NoError(t, parser.Init())
 			plugin := &Parser{
 				DropOriginal: tt.dropOriginal,
+				Merge:        tt.merge,
 				ParseFields:  []string{"payload"},
 				Log:          testutil.Logger{Name: "processor.parser"},
 			}
@@ -1874,7 +1951,16 @@ func TestTracking(t *testing.T) {
 
 			// Ensure we get back the correct number of metrics
 			require.Len(t, result, tt.numMetrics)
+
+			// Simulate output acknowledging delivery of metrics. The delivery of
+			// the original must not be reported while metrics are outstanding.
 			for _, m := range result {
+				if tt.tracked {
+					mu.Lock()
+					n := len(delivered)
+					mu.Unlock()
+					require.Zero(t, n, "original metric delivered too early")
+				}
 				m.Accept()
 			}
 
@@ -1884,6 +1970,12 @@ func TestTracking(t *testing.T) {
 				defer mu.Unlock()
 				return len(delivered) == 1
 			}, 1*time.Second, 100*time.Millisecond, "original metric not delivered")
+
+			mu.Lock()
+			info := append([]telegraf.DeliveryInfo(nil), delivered...)
+			mu.Unlock()
+			require.Len(t, info, 1)
+			require.True(t, info[0].Delivered())
 		})
 	}
 }

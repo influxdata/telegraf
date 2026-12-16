@@ -65,12 +65,8 @@ func (p *Parser) SetParser(parser telegraf.Parser) {
 func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 	results := make([]telegraf.Metric, 0, len(metrics))
 	for _, metric := range metrics {
-		var newMetrics []telegraf.Metric
-		if !p.DropOriginal {
-			newMetrics = append(newMetrics, metric)
-		} else {
-			metric.Drop()
-		}
+		// Collect the parsed metrics separately from the original metric
+		var parsed []telegraf.Metric
 
 		// parse fields
 		for _, field := range metric.FieldList() {
@@ -120,10 +116,7 @@ func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 				}
 			}
 
-			// multiple parsed fields shouldn't create multiple
-			// metrics so we'll merge tags/fields down into one
-			// prior to returning.
-			newMetrics = append(newMetrics, fromFieldMetric...)
+			parsed = append(parsed, fromFieldMetric...)
 		}
 
 		// parse tags
@@ -146,25 +139,36 @@ func (p *Parser) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 					}
 				}
 
-				newMetrics = append(newMetrics, fromTagMetric...)
+				parsed = append(parsed, fromTagMetric...)
 			}
 		}
 
-		if len(newMetrics) == 0 {
-			continue
+		switch p.Merge {
+		case "override", "override-with-timestamp":
+			all := parsed
+			if !p.DropOriginal {
+				all = append([]telegraf.Metric{metric}, parsed...)
+			}
+			if len(all) > 0 {
+				results = append(results, mergeAll(all[0], all[1:], p.Merge == "override-with-timestamp"))
+			}
+		case "parent", "parent-with-timestamp":
+			if !p.DropOriginal {
+				results = append(results, metric)
+			}
+			results = append(results, mergeIndividual(metric, parsed, p.Merge == "parent-with-timestamp")...)
+		default:
+			if !p.DropOriginal {
+				results = append(results, metric)
+			}
+			results = append(results, parsed...)
 		}
 
-		switch p.Merge {
-		case "override":
-			results = append(results, mergeAll(newMetrics[0], newMetrics[1:], false))
-		case "override-with-timestamp":
-			results = append(results, mergeAll(newMetrics[0], newMetrics[1:], true))
-		case "parent":
-			results = append(results, mergeIndividual(metric, newMetrics, false)...)
-		case "parent-with-timestamp":
-			results = append(results, mergeIndividual(metric, newMetrics, true)...)
-		default:
-			results = append(results, newMetrics...)
+		// Release the original metric only after all copies were created to
+		// keep the tracking information intact. Otherwise, the delivery would
+		// be notified prematurely and copies would resurrect the metric.
+		if p.DropOriginal {
+			metric.Drop()
 		}
 	}
 	return results
