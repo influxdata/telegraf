@@ -9,12 +9,20 @@ import (
 const defaultPercentileLimit = 1000
 const defaultMedianLimit = 1000
 
+// The zero value keeps all seven statistics enabled.
+type excludedStats struct {
+	count, lower, mean, median, stddev, sum, upper bool
+}
+
 // runningStats calculates a running mean, variance, standard deviation,
 // lower bound, upper bound, count, and can calculate estimated percentiles.
 // It is based on the incremental algorithm described here:
 //
 //	https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance
 type runningStats struct {
+	skip            excludedStats
+	skipPercentiles bool
+
 	k   float64
 	n   int64
 	ex  float64
@@ -44,53 +52,62 @@ type runningStats struct {
 }
 
 func (rs *runningStats) addValue(v float64) {
-	// Whenever a value is added, the list is no longer sorted.
-	rs.sortedPerc = false
-
 	if rs.n == 0 {
 		rs.k = v
 		rs.upperBound = v
 		rs.lowerBound = v
-		if rs.percLimit == 0 {
-			rs.percLimit = defaultPercentileLimit
+		if !rs.skipPercentiles {
+			if rs.percLimit == 0 {
+				rs.percLimit = defaultPercentileLimit
+			}
+			rs.perc = make([]float64, 0, rs.percLimit)
 		}
-		if rs.medLimit == 0 {
-			rs.medLimit = defaultMedianLimit
-			rs.medInsertIndex = 0
+		if !rs.skip.median {
+			if rs.medLimit == 0 {
+				rs.medLimit = defaultMedianLimit
+			}
+			rs.med = make([]float64, 0, rs.medLimit)
 		}
-		rs.perc = make([]float64, 0, rs.percLimit)
-		rs.med = make([]float64, 0, rs.medLimit)
 	}
 
-	// These are used for the running mean and variance
+	// Both mean and variance depend on the sum of shifted values.
 	rs.n++
-	rs.ex += v - rs.k
-	rs.ex2 += (v - rs.k) * (v - rs.k)
-
-	// add to running sum
-	rs.totalSum += v
+	if !rs.skip.mean || !rs.skip.stddev {
+		rs.ex += v - rs.k
+	}
+	if !rs.skip.stddev {
+		rs.ex2 += (v - rs.k) * (v - rs.k)
+	}
+	if !rs.skip.sum {
+		rs.totalSum += v
+	}
 
 	// track upper and lower bounds
-	if v > rs.upperBound {
+	if !rs.skip.upper && v > rs.upperBound {
 		rs.upperBound = v
-	} else if v < rs.lowerBound {
+	} else if !rs.skip.lower && v < rs.lowerBound {
 		rs.lowerBound = v
 	}
 
-	if len(rs.perc) < rs.percLimit {
-		rs.perc = append(rs.perc, v)
-	} else {
-		// Reached limit, choose random index to overwrite in the percentile array
-		rs.perc[rand.Intn(len(rs.perc))] = v //nolint:gosec // G404: not security critical
+	if !rs.skipPercentiles {
+		rs.sortedPerc = false
+		if len(rs.perc) < rs.percLimit {
+			rs.perc = append(rs.perc, v)
+		} else {
+			// Reached limit, choose random index to overwrite in the percentile array
+			rs.perc[rand.Intn(len(rs.perc))] = v //nolint:gosec // G404: not security critical
+		}
 	}
 
-	if len(rs.med) < rs.medLimit {
-		rs.med = append(rs.med, v)
-	} else {
-		// Reached limit, start over
-		rs.med[rs.medInsertIndex] = v
+	if !rs.skip.median {
+		if len(rs.med) < rs.medLimit {
+			rs.med = append(rs.med, v)
+		} else {
+			// Reached limit, start over
+			rs.med[rs.medInsertIndex] = v
+		}
+		rs.medInsertIndex = (rs.medInsertIndex + 1) % rs.medLimit
 	}
-	rs.medInsertIndex = (rs.medInsertIndex + 1) % rs.medLimit
 }
 
 func (rs *runningStats) mean() float64 {

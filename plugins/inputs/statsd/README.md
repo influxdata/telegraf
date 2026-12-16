@@ -66,6 +66,11 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## You should use this when using OpenTelemetry output.
   # enable_aggregation_temporality = false
 
+  ## Statistics to compute for timings and histograms. Choose from "count",
+  ## "lower", "mean", "median", "stddev", "sum" and "upper".
+  ## An empty list or "*" enables all statistics. Set percentiles separately.
+  # include_stats = ["*"]
+
   ## Percentiles to calculate for timing & histogram stats.
   percentiles = [50.0, 90.0, 99.0, 99.9, 99.95, 100.0]
 
@@ -299,6 +304,11 @@ to allow. Used when protocol is set to tcp.
 - **delete_counters** boolean: Delete counters on every collection interval
 - **delete_sets** boolean: Delete set counters on every collection interval
 - **delete_timings** boolean: Delete timings on every collection interval
+- **include_stats** selects the statistics to compute for timings and histograms.
+  Omitting this option, setting it to `[]` or including `"*"` enables all seven
+  statistics. Selection applies before template field prefixes are added.
+  Percentiles are independent. For example, `include_stats = ["count", "sum"]`
+  with `percentiles = []` avoids storing or sorting individual samples.
 - **percentiles** []int: Percentiles to calculate for timing & histogram stats
 - **allowed_pending_messages** integer: Number of messages allowed to queue up
 waiting to be processed. When this fills, messages will be dropped and logged.

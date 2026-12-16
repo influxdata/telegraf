@@ -18,6 +18,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/filter"
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/plugins/inputs"
 	"github.com/influxdata/telegraf/plugins/parsers/graphite"
@@ -51,6 +52,8 @@ type Statsd struct {
 	// fills up, packets will get dropped until the next Gather interval is ran.
 	AllowedPendingMessages int `toml:"allowed_pending_messages"`
 	NumberWorkerThreads    int `toml:"number_workers_threads"`
+
+	IncludeStats []string `toml:"include_stats"`
 
 	// Percentiles specifies the percentiles that will be calculated for timing
 	// and histogram stats.
@@ -131,6 +134,7 @@ type Statsd struct {
 	bufPool sync.Pool // pool of byte slices to handle parsing
 
 	lastGatherTime time.Time
+	skip           excludedStats
 
 	Stats internalStats
 }
@@ -224,6 +228,32 @@ type cacheddistributions struct {
 
 func (*Statsd) SampleConfig() string {
 	return sampleConfig
+}
+
+func (s *Statsd) Init() error {
+	for _, name := range s.IncludeStats {
+		switch name {
+		case "*", "count", "lower", "mean", "median", "stddev", "sum", "upper":
+		default:
+			return fmt.Errorf("invalid include_stats entry %q", name)
+		}
+	}
+
+	// Resolve the filter once, outside the aggregation and gather locks.
+	f, err := filter.NewIncludeExcludeFilter(s.IncludeStats, nil)
+	if err != nil {
+		return err
+	}
+	s.skip = excludedStats{
+		count:  !f.Match("count"),
+		lower:  !f.Match("lower"),
+		mean:   !f.Match("mean"),
+		median: !f.Match("median"),
+		stddev: !f.Match("stddev"),
+		sum:    !f.Match("sum"),
+		upper:  !f.Match("upper"),
+	}
+	return nil
 }
 
 func (s *Statsd) Start(ac telegraf.Accumulator) error {
@@ -352,16 +382,30 @@ func (s *Statsd) Gather(acc telegraf.Accumulator) error {
 			if fieldName != defaultFieldName {
 				prefix = fieldName + "_"
 			}
-			fields[prefix+"mean"] = stats.mean()
-			fields[prefix+"median"] = stats.median()
-			fields[prefix+"stddev"] = stats.stddev()
-			fields[prefix+"sum"] = stats.sum()
-			fields[prefix+"upper"] = stats.upper()
-			fields[prefix+"lower"] = stats.lower()
-			if s.FloatTimings {
-				fields[prefix+"count"] = float64(stats.count())
-			} else {
-				fields[prefix+"count"] = stats.count()
+			if !s.skip.mean {
+				fields[prefix+"mean"] = stats.mean()
+			}
+			if !s.skip.median {
+				fields[prefix+"median"] = stats.median()
+			}
+			if !s.skip.stddev {
+				fields[prefix+"stddev"] = stats.stddev()
+			}
+			if !s.skip.sum {
+				fields[prefix+"sum"] = stats.sum()
+			}
+			if !s.skip.upper {
+				fields[prefix+"upper"] = stats.upper()
+			}
+			if !s.skip.lower {
+				fields[prefix+"lower"] = stats.lower()
+			}
+			if !s.skip.count {
+				if s.FloatTimings {
+					fields[prefix+"count"] = float64(stats.count())
+				} else {
+					fields[prefix+"count"] = stats.count()
+				}
 			}
 			for _, percentile := range s.Percentiles {
 				name := fmt.Sprintf("%s%v_percentile", prefix, percentile)
@@ -863,7 +907,9 @@ func (s *Statsd) aggregate(m rawMetric) {
 		field, ok := cached.fields[m.field]
 		if !ok {
 			field = runningStats{
-				percLimit: s.PercentileLimit,
+				skip:            s.skip,
+				skipPercentiles: len(s.Percentiles) == 0,
+				percLimit:       s.PercentileLimit,
 			}
 		}
 		if m.samplerate > 0 {
