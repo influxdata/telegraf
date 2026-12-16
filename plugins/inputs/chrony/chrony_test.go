@@ -462,9 +462,10 @@ func TestGatherSources(t *testing.T) {
 
 	// Setup the plugin
 	plugin := &Chrony{
-		Server:  "udp://" + addr,
-		Metrics: []string{"sources"},
-		Log:     testutil.Logger{},
+		Server:    "udp://" + addr,
+		Metrics:   []string{"sources"},
+		DNSLookup: true,
+		Log:       testutil.Logger{},
 	}
 	require.NoError(t, plugin.Init())
 
@@ -611,9 +612,10 @@ func TestGatherSourceStats(t *testing.T) {
 
 	// Setup the plugin
 	plugin := &Chrony{
-		Server:  "udp://" + addr,
-		Metrics: []string{"sourcestats"},
-		Log:     testutil.Logger{},
+		Server:    "udp://" + addr,
+		Metrics:   []string{"sourcestats"},
+		DNSLookup: true,
+		Log:       testutil.Logger{},
 	}
 	require.NoError(t, plugin.Init())
 
@@ -703,6 +705,158 @@ func TestGatherSourceStats(t *testing.T) {
 	testutil.RequireMetricsEqual(t, expected, actual, options...)
 }
 
+func TestGatherSourcesWithoutDNSLookup(t *testing.T) {
+	// Setup a mock server
+	server := Server{
+		SourcesInfo: []source{
+			{
+				name: "ntp1.my.org",
+				data: &fbchrony.SourceData{
+					IPAddr:         net.IPv4(192, 168, 0, 1),
+					Poll:           64,
+					Stratum:        16,
+					State:          fbchrony.SourceStateSync,
+					Mode:           fbchrony.SourceModePeer,
+					OrigLatestMeas: 1.22354,
+					LatestMeas:     1.22354,
+					LatestMeasErr:  0.00423,
+				},
+			},
+		},
+	}
+	addr, err := server.Listen(t)
+	require.NoError(t, err)
+	defer server.Shutdown()
+
+	// Setup the plugin with the default, i.e. name resolution turned off
+	plugin := &Chrony{
+		Server:  "udp://" + addr,
+		Metrics: []string{"sources"},
+		Log:     testutil.Logger{},
+	}
+	require.NoError(t, plugin.Init())
+	require.False(t, plugin.DNSLookup)
+
+	// Start the plugin, do a gather and stop everything
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Start(&acc))
+	defer plugin.Stop()
+	require.NoError(t, plugin.Gather(&acc))
+	plugin.Stop()
+	server.Shutdown()
+
+	// The peer must be the address of the source and the plugin must not ask
+	// chronyd for the name at all
+	expected := []telegraf.Metric{
+		metric.New(
+			"chrony_sources",
+			map[string]string{
+				"source": addr,
+				"peer":   "192.168.0.1",
+			},
+			map[string]any{
+				"index":                    0,
+				"ip":                       "192.168.0.1",
+				"poll":                     64,
+				"stratum":                  uint64(16),
+				"state":                    "sync",
+				"mode":                     "peer",
+				"flags":                    uint64(0),
+				"reachability":             uint64(0),
+				"sample":                   uint64(0),
+				"latest_measurement":       1.22354,
+				"latest_measurement_error": 0.00423,
+			},
+			time.Unix(0, 0),
+		),
+	}
+
+	options := []cmp.Option{
+		testutil.IgnoreTags("warning"),
+		testutil.IgnoreTime(),
+		cmpopts.EquateApprox(0.001, 0),
+	}
+	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics(), options...)
+	require.Zero(t, server.sourceNameReqs.Load(), "source name was requested")
+}
+
+func TestGatherSourceStatsWithoutDNSLookup(t *testing.T) {
+	// Setup a mock server
+	server := Server{
+		SourcesInfo: []source{
+			{
+				name: "ntp1.my.org",
+				stats: &fbchrony.SourceStats{
+					RefID:              434354566,
+					IPAddr:             net.IPv4(192, 168, 0, 1),
+					NSamples:           1254,
+					NRuns:              16,
+					SpanSeconds:        32,
+					StandardDeviation:  0.0244,
+					ResidFreqPPM:       0.0015,
+					SkewPPM:            0.0001,
+					EstimatedOffset:    0.0039,
+					EstimatedOffsetErr: 0.0007,
+				},
+			},
+		},
+	}
+	addr, err := server.Listen(t)
+	require.NoError(t, err)
+	defer server.Shutdown()
+
+	// Setup the plugin with the default, i.e. name resolution turned off
+	plugin := &Chrony{
+		Server:  "udp://" + addr,
+		Metrics: []string{"sourcestats"},
+		Log:     testutil.Logger{},
+	}
+	require.NoError(t, plugin.Init())
+	require.False(t, plugin.DNSLookup)
+
+	// Start the plugin, do a gather and stop everything
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Start(&acc))
+	defer plugin.Stop()
+	require.NoError(t, plugin.Gather(&acc))
+	plugin.Stop()
+	server.Shutdown()
+
+	// The peer must be the address of the source and the plugin must not ask
+	// chronyd for the name at all
+	expected := []telegraf.Metric{
+		metric.New(
+			"chrony_sourcestats",
+			map[string]string{
+				"source":       addr,
+				"peer":         "192.168.0.1",
+				"reference_id": "19E3B986",
+			},
+			map[string]any{
+				"index":              0,
+				"ip":                 "192.168.0.1",
+				"samples":            uint64(1254),
+				"runs":               uint64(16),
+				"span_seconds":       uint64(32),
+				"stddev":             0.0244,
+				"residual_frequency": 0.0015,
+				"skew":               0.0001,
+				"offset":             0.0039,
+				"offset_error":       0.0007,
+			},
+			time.Unix(0, 0),
+		),
+	}
+
+	options := []cmp.Option{
+		testutil.IgnoreTags("warning"),
+		testutil.IgnoreTime(),
+		cmpopts.EquateApprox(0.001, 0),
+	}
+	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics(), options...)
+	require.Zero(t, server.sourceNameReqs.Load(), "source name was requested")
+}
+
 func TestIntegration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
@@ -784,6 +938,9 @@ type Server struct {
 
 	conn   net.PacketConn
 	silent atomic.Bool
+
+	// sourceNameReqs counts the REQ_NTP_SOURCE_NAME requests the plugin sends.
+	sourceNameReqs atomic.Int64
 }
 
 func (s *Server) Shutdown() {
@@ -895,6 +1052,7 @@ func (s *Server) serve(t *testing.T) {
 				t.Log("mock server [serverstats]: successfully wrote reply")
 			}
 		case 65: // source name
+			s.sourceNameReqs.Add(1)
 			buf := make([]byte, 20)
 			_, err := data.Read(buf)
 			if err != nil {
