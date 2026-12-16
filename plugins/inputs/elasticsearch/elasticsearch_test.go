@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -364,6 +365,70 @@ func TestGatherClusterIndiceShardsStats(t *testing.T) {
 	acc.AssertContainsTaggedFields(t, "elasticsearch_indices_stats_shards",
 		clusterIndicesReplicaShardsExpected,
 		replicaTags)
+}
+
+// pathTransportMock answers node-discovery requests with the node-stats body
+// and index requests with a dedicated body, so a test can drive Gather without
+// a real Elasticsearch server.
+type pathTransportMock struct {
+	statsBody string
+}
+
+func (t *pathTransportMock) RoundTrip(r *http.Request) (*http.Response, error) {
+	body := nodeStatsResponse
+	if strings.HasSuffix(r.URL.Path, "/_stats") {
+		body = t.statsBody
+	}
+	res := &http.Response{
+		Header:     make(http.Header),
+		Request:    r,
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+	res.Header.Set("Content-Type", "application/json")
+	return res, nil
+}
+
+// TestGatherIndicesStatsDefault covers #20241: the sample configuration
+// documents `indices_include = ["_all"]` as the default, but a plugin instance
+// that does not set the option at all collected no index statistics.
+func TestGatherIndicesStatsDefault(t *testing.T) {
+	es := newElasticsearchWithClient()
+	es.Servers = []string{"http://example.com:9200"}
+	es.client.Transport = &pathTransportMock{statsBody: clusterIndicesResponse}
+	require.NoError(t, es.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, acc.GatherError(es.Gather))
+
+	acc.AssertContainsTaggedFields(t, "elasticsearch_indices_stats_primaries",
+		clusterIndicesExpected,
+		map[string]string{"index_name": "twitter"})
+}
+
+// TestGatherIndicesIncludeEmpty makes sure the default set in
+// newElasticsearch() does not get in the way of opting out: an explicitly
+// empty `indices_include` in the configuration still turns index statistics
+// off.
+func TestGatherIndicesIncludeEmpty(t *testing.T) {
+	cfg := config.NewConfig()
+	require.NoError(t, cfg.LoadConfigData([]byte(`
+[[inputs.elasticsearch]]
+  servers = ["http://example.com:9200"]
+  indices_include = []
+`), config.EmptySourcePath))
+	require.Len(t, cfg.Inputs, 1)
+
+	es := cfg.Inputs[0].Input.(*Elasticsearch)
+	require.Empty(t, es.IndicesInclude)
+
+	es.client = &http.Client{Transport: &pathTransportMock{statsBody: clusterIndicesResponse}}
+	require.NoError(t, es.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, acc.GatherError(es.Gather))
+
+	acc.AssertDoesNotContainMeasurement(t, "elasticsearch_indices_stats_primaries")
 }
 
 func newElasticsearchWithClient() *Elasticsearch {
