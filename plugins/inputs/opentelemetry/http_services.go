@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/influxdata/telegraf"
@@ -58,42 +59,56 @@ func (o *OpenTelemetry) handleTraceMessage(service *traceService) http.HandlerFu
 		// Verify content type
 		mediatype, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil {
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
 			return
 		}
-		if mediatype != "application/x-protobuf" {
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
+		switch mediatype {
+		case "application/x-protobuf", "application/json":
+		default:
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
 			return
 		}
 
 		// Read and decode message
 		body, code, err := o.readBody(w, r)
 		if err != nil {
-			o.writeError(w, r, code, err)
+			o.writeError(w, r, mediatype, code, err)
 			return
 		}
 
-		// Unmarshal protobuf message and use the service to export the traces
+		// Unmarshal the message and use the service to export the traces
 		req := ptraceotlp.NewExportRequest()
-		if err := req.UnmarshalProto(body); err != nil {
-			o.writeError(w, r, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
+		switch mediatype {
+		case "application/json":
+			err = req.UnmarshalJSON(body)
+		default:
+			err = req.UnmarshalProto(body)
+		}
+		if err != nil {
+			o.writeError(w, r, mediatype, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
 			return
 		}
 
 		resp, err := service.Export(addPeerInfo(r), req)
 		if err != nil {
-			o.writeError(w, r, http.StatusBadRequest, err)
+			o.writeError(w, r, mediatype, http.StatusBadRequest, err)
 			return
 		}
 
-		// Send the response
-		buf, err := resp.MarshalProto()
+		// Send the response using the same encoding as the request
+		var buf []byte
+		switch mediatype {
+		case "application/json":
+			buf, err = resp.MarshalJSON()
+		default:
+			buf, err = resp.MarshalProto()
+		}
 		if err != nil {
-			o.writeError(w, r, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
+			o.writeError(w, r, mediatype, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.Header().Set("Content-Type", mediatype)
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(buf); err != nil {
 			o.Log.Errorf("Writing response to %q failed: %v", r.URL.Path, err)
@@ -107,42 +122,56 @@ func (o *OpenTelemetry) handleMetricMessage(service *metricsService) http.Handle
 		// Verify content type
 		mediatype, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil {
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
 			return
 		}
-		if mediatype != "application/x-protobuf" {
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
+		switch mediatype {
+		case "application/x-protobuf", "application/json":
+		default:
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
 			return
 		}
 
 		// Read and decode message
 		body, code, err := o.readBody(w, r)
 		if err != nil {
-			o.writeError(w, r, code, err)
+			o.writeError(w, r, mediatype, code, err)
 			return
 		}
 
-		// Unmarshal protobuf message and use the service to export the metrics
+		// Unmarshal the message and use the service to export the metrics
 		req := pmetricotlp.NewExportRequest()
-		if err := req.UnmarshalProto(body); err != nil {
-			o.writeError(w, r, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
+		switch mediatype {
+		case "application/json":
+			err = req.UnmarshalJSON(body)
+		default:
+			err = req.UnmarshalProto(body)
+		}
+		if err != nil {
+			o.writeError(w, r, mediatype, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
 			return
 		}
 
 		resp, err := service.Export(addPeerInfo(r), req)
 		if err != nil {
-			o.writeError(w, r, http.StatusBadRequest, err)
+			o.writeError(w, r, mediatype, http.StatusBadRequest, err)
 			return
 		}
 
-		// Send the response
-		buf, err := resp.MarshalProto()
+		// Send the response using the same encoding as the request
+		var buf []byte
+		switch mediatype {
+		case "application/json":
+			buf, err = resp.MarshalJSON()
+		default:
+			buf, err = resp.MarshalProto()
+		}
 		if err != nil {
-			o.writeError(w, r, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
+			o.writeError(w, r, mediatype, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.Header().Set("Content-Type", mediatype)
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(buf); err != nil {
 			o.Log.Errorf("Writing response to %q failed: %v", r.URL.Path, err)
@@ -156,46 +185,59 @@ func (o *OpenTelemetry) handleLogMessage(service *logsService) http.HandlerFunc 
 		// Verify content type
 		mediatype, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil {
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
 			return
 		}
 		switch mediatype {
-		case "application/x-protobuf":
-			// Read and decode message
-			body, code, err := o.readBody(w, r)
-			if err != nil {
-				o.writeError(w, r, code, err)
-				return
-			}
-
-			// Unmarshal protobuf message and use the service to export the logs
-			req := plogotlp.NewExportRequest()
-			if err := req.UnmarshalProto(body); err != nil {
-				o.writeError(w, r, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
-				return
-			}
-
-			resp, err := service.Export(addPeerInfo(r), req)
-			if err != nil {
-				o.writeError(w, r, http.StatusBadRequest, err)
-				return
-			}
-
-			// Send the response
-			buf, err := resp.MarshalProto()
-			if err != nil {
-				o.writeError(w, r, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
-				return
-			}
-
-			w.Header().Set("Content-Type", "application/x-protobuf")
-			w.WriteHeader(http.StatusOK)
-			if _, err := w.Write(buf); err != nil {
-				o.Log.Errorf("Writing response to %q failed: %v", r.URL.Path, err)
-			}
+		case "application/x-protobuf", "application/json":
 		default:
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
 			return
+		}
+
+		// Read and decode message
+		body, code, err := o.readBody(w, r)
+		if err != nil {
+			o.writeError(w, r, mediatype, code, err)
+			return
+		}
+
+		// Unmarshal the message and use the service to export the logs
+		req := plogotlp.NewExportRequest()
+		switch mediatype {
+		case "application/json":
+			err = req.UnmarshalJSON(body)
+		default:
+			err = req.UnmarshalProto(body)
+		}
+		if err != nil {
+			o.writeError(w, r, mediatype, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
+			return
+		}
+
+		resp, err := service.Export(addPeerInfo(r), req)
+		if err != nil {
+			o.writeError(w, r, mediatype, http.StatusBadRequest, err)
+			return
+		}
+
+		// Send the response using the same encoding as the request
+		var buf []byte
+		switch mediatype {
+		case "application/json":
+			buf, err = resp.MarshalJSON()
+		default:
+			buf, err = resp.MarshalProto()
+		}
+		if err != nil {
+			o.writeError(w, r, mediatype, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
+			return
+		}
+
+		w.Header().Set("Content-Type", mediatype)
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(buf); err != nil {
+			o.Log.Errorf("Writing response to %q failed: %v", r.URL.Path, err)
 		}
 	}
 }
@@ -206,43 +248,56 @@ func (o *OpenTelemetry) handleProfileMessage(service *profileService) http.Handl
 		// Verify content type
 		mediatype, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil {
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("invalid content type: %w", err))
 			return
 		}
-		if mediatype != "application/x-protobuf" {
-			o.writeError(w, r, http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
+		switch mediatype {
+		case "application/x-protobuf", "application/json":
+		default:
+			o.writeError(w, r, "application/x-protobuf", http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", mediatype))
 			return
 		}
 
 		// Read and decode message
 		body, code, err := o.readBody(w, r)
 		if err != nil {
-			o.writeError(w, r, code, err)
+			o.writeError(w, r, mediatype, code, err)
 			return
 		}
 
-		// Unmarshal protobuf message and use the service to export the profiles
+		// Unmarshal the message and use the service to export the profiles
 		var req pprofileotlp.ExportProfilesServiceRequest
-		req.Reset()
-		if err := proto.Unmarshal(body, &req); err != nil {
-			o.writeError(w, r, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
+		switch mediatype {
+		case "application/json":
+			err = unmarshalProfilesJSON(body, &req)
+		default:
+			err = proto.Unmarshal(body, &req)
+		}
+		if err != nil {
+			o.writeError(w, r, mediatype, http.StatusBadRequest, fmt.Errorf("decoding request failed: %w", err))
 			return
 		}
 
 		resp, err := service.Export(addPeerInfo(r), &req)
 		if err != nil {
-			o.writeError(w, r, http.StatusBadRequest, err)
+			o.writeError(w, r, mediatype, http.StatusBadRequest, err)
 			return
 		}
 
-		// Send the response
-		buf, err := proto.Marshal(resp)
+		// Send the response using the same encoding as the request
+		var buf []byte
+		switch mediatype {
+		case "application/json":
+			buf, err = protojson.Marshal(resp)
+		default:
+			buf, err = proto.Marshal(resp)
+		}
 		if err != nil {
-			o.writeError(w, r, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
+			o.writeError(w, r, mediatype, http.StatusInternalServerError, fmt.Errorf("encoding response failed: %w", err))
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.Header().Set("Content-Type", mediatype)
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(buf); err != nil {
 			o.Log.Errorf("Writing response to %q failed: %v", r.URL.Path, err)
@@ -285,9 +340,9 @@ func (o *OpenTelemetry) readBody(w http.ResponseWriter, r *http.Request) ([]byte
 	return body, 0, nil
 }
 
-// writeError responds with a protobuf encoded google.rpc.Status message as
-// required by the specification.
-func (o *OpenTelemetry) writeError(w http.ResponseWriter, r *http.Request, code int, reason error) {
+// writeError responds with a google.rpc.Status message as required by the
+// specification, encoded according to the given content type.
+func (o *OpenTelemetry) writeError(w http.ResponseWriter, r *http.Request, contentType string, code int, reason error) {
 	// Client errors are reported back to the client so only log them at
 	// trace level to avoid flooding the log with misbehaving clients
 	if code < 500 {
@@ -300,13 +355,22 @@ func (o *OpenTelemetry) writeError(w http.ResponseWriter, r *http.Request, code 
 	if code >= 500 {
 		grpcCode = codes.Internal
 	}
-	buf, err := proto.Marshal(status.New(grpcCode, reason.Error()).Proto())
+	msg := status.New(grpcCode, reason.Error()).Proto()
+
+	var buf []byte
+	var err error
+	if contentType == "application/json" {
+		buf, err = protojson.Marshal(msg)
+	} else {
+		contentType = "application/x-protobuf"
+		buf, err = proto.Marshal(msg)
+	}
 	if err != nil {
 		http.Error(w, reason.Error(), code)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/x-protobuf")
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(code)
 	if _, err := w.Write(buf); err != nil {
 		o.Log.Errorf("Writing error response to %q failed: %v", r.URL.Path, err)
