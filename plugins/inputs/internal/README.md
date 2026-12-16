@@ -100,6 +100,46 @@ and `version=<telegraf_version>`.
                          (excluding startup-errors)
   - write_time_ns     -- duration of the write operation
 
+internal_process stats collect aggregate stats on all processor plugins
+that are of the same processor type. They are tagged with
+`processor=<plugin_name>` and `version=<telegraf_version>`.
+
+- internal_process
+  - errors            -- number of errors *logged* by the plugin
+
+internal_aggregate stats collect aggregate stats on all aggregator plugins
+that are of the same aggregator type. They are tagged with
+`aggregator=<plugin_name>` and `version=<telegraf_version>`.
+
+- internal_aggregate
+  - errors            -- number of errors *logged* by the plugin
+  - metrics_dropped   -- number of metrics dropped by the aggregator
+  - metrics_filtered  -- number of metrics not passing the metric-filter
+  - metrics_pushed    -- number of metrics pushed by the aggregator
+  - push_time_ns      -- duration of the push operation
+
+internal_parser stats collect aggregate stats on all parsers of the same data
+format. They are tagged with `type=<data_format>` and
+`version=<telegraf_version>`.
+
+- internal_parser
+  - errors            -- number of errors *logged* by the parser
+  - metrics_parsed    -- number of metrics produced by the parser
+  - parse_time_ns     -- duration of the parse operation
+
+internal_serializer stats collect aggregate stats on all serializers of the
+same data format. They are tagged with `type=<data_format>` and
+`version=<telegraf_version>`.
+
+- internal_serializer
+  - bytes_serialized      -- number of bytes produced by the serializer
+  - errors                -- number of errors *logged* by the serializer
+  - metrics_serialized    -- number of metrics serialized
+  - serialization_time_ns -- duration of the serialization
+
+Like the input and output measurements, these also get an `alias=<alias>` tag
+when the plugin has an alias set.
+
 internal_<plugin_name> are metrics which are defined on a per-plugin basis, and
 usually contain tags which differentiate each instance of a particular type of
 plugin and `version=<telegraf_version>`.
@@ -122,4 +162,8 @@ internal_gather,input=internal,host=tyrion,version=1.99.0 errors=2i,gather_error
 internal_gather,input=http_listener,host=tyrion,version=1.99.0 errors=0i,gather_errors=0i,gather_time_ns=167285i,gather_timeouts=0i,metrics_gathered=0i,startup_errors=0i 1480682800000000000
 internal_http_listener,address=:8186,host=tyrion,version=1.99.0 queries_received=0i,writes_received=0i,requests_received=0i,buffers_created=0i,requests_served=0i,pings_received=0i,bytes_received=0i,not_founds_served=0i,pings_served=0i,queries_served=0i,writes_served=0i 1480682800000000000
 internal_mqtt_consumer,host=tyrion,version=1.99.0 messages_received=622i,payload_size=37942i 1657282270000000000
+internal_process,processor=rename,host=tyrion,version=1.99.0 errors=0i 1480682800000000000
+internal_aggregate,aggregator=minmax,host=tyrion,version=1.99.0 errors=0i,metrics_dropped=0i,metrics_filtered=0i,metrics_pushed=0i,push_time_ns=1368i 1480682800000000000
+internal_parser,type=json,host=tyrion,version=1.99.0 errors=0i,metrics_parsed=1i,parse_time_ns=193110i 1480682800000000000
+internal_serializer,type=influx,host=tyrion,version=1.99.0 bytes_serialized=0i,errors=0i,metrics_serialized=0i,serialization_time_ns=0i 1480682800000000000
 ```
