@@ -7,6 +7,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"math/big"
 	"net"
@@ -23,6 +25,8 @@ import (
 	"github.com/influxdata/influxdb-observability/otel2influx"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
+	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
@@ -273,7 +277,7 @@ func TestCasesGRPC(t *testing.T) {
 	}
 }
 
-func TestCasesHTTPProtobuf(t *testing.T) {
+func TestCasesHTTP(t *testing.T) {
 	// Get all directories in testdata
 	folders, err := os.ReadDir("testcases")
 	require.NoError(t, err)
@@ -310,105 +314,136 @@ func TestCasesHTTPProtobuf(t *testing.T) {
 			testutil.IgnoreFields("start_time_unix_nano"),
 		}
 
-		t.Run(f.Name(), func(t *testing.T) {
-			// Read the input data
-			inputs := make(map[string][][]byte)
-			matches, err := filepath.Glob(inputFiles)
-			require.NoError(t, err)
-			require.NotEmpty(t, matches)
-			sort.Strings(matches)
-			for _, fn := range matches {
-				buf, err := os.ReadFile(fn)
+		for _, contentType := range []string{"application/x-protobuf", "application/json"} {
+			t.Run(f.Name()+"/"+contentType, func(t *testing.T) {
+				// Read the input data
+				inputs := make(map[string][][]byte)
+				matches, err := filepath.Glob(inputFiles)
 				require.NoError(t, err)
-
-				key := strings.TrimSuffix(filepath.Base(fn), ".json")
-				key, _, _ = strings.Cut(key, "_")
-				inputs[key] = append(inputs[key], buf)
-			}
-
-			// Read the expected output if any
-			var expected []telegraf.Metric
-			if _, err := os.Stat(expectedFilename); err == nil {
-				var err error
-				expected, err = testutil.ParseMetricsFromFile(expectedFilename, parser)
-				require.NoError(t, err)
-			}
-
-			// Read the expected output if any
-			var expectedErrors []string
-			if _, err := os.Stat(expectedErrorFilename); err == nil {
-				var err error
-				expectedErrors, err = testutil.ParseLinesFromFile(expectedErrorFilename)
-				require.NoError(t, err)
-				require.NotEmpty(t, expectedErrors)
-			}
-
-			// Configure the plugin
-			cfg := config.NewConfig()
-			require.NoError(t, cfg.LoadConfig(configFilename))
-			require.Len(t, cfg.Inputs, 1)
-
-			// Setup and start the plugin
-			plugin := cfg.Inputs[0].Input.(*OpenTelemetry)
-			plugin.ServiceAddress = "http://127.0.0.1:0"
-			require.NoError(t, plugin.Init())
-
-			var acc testutil.Accumulator
-			require.NoError(t, plugin.Start(&acc))
-			defer plugin.Stop()
-
-			// Send all data to the plugin
-			addr := plugin.listener.Addr().String()
-			for msgtype, messages := range inputs {
-				for _, buf := range messages {
-					// Decode the JSON test input and determine the endpoint
-					var msg proto.Message
-					var path string
-					switch msgtype {
-					case "logs":
-						msg = &otlplogs.ExportLogsServiceRequest{}
-						path = "/v1/logs"
-					case "metrics":
-						msg = &otlpmetrics.ExportMetricsServiceRequest{}
-						path = "/v1/metrics"
-					case "profiles":
-						msg = &otlpprofiles.ExportProfilesServiceRequest{}
-						path = "/v1development/profiles"
-					case "traces":
-						msg = &otlptrace.ExportTraceServiceRequest{}
-						path = "/v1/traces"
-					default:
-						require.Failf(t, "unknown message type", "type %q", msgtype)
-					}
-					require.NoError(t, protojson.Unmarshal(buf, msg))
-					body, err := proto.Marshal(msg)
+				require.NotEmpty(t, matches)
+				sort.Strings(matches)
+				for _, fn := range matches {
+					buf, err := os.ReadFile(fn)
 					require.NoError(t, err)
 
-					// Send the message as binary protobuf via HTTP
-					req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+path, bytes.NewReader(body))
-					require.NoError(t, err)
-					req.Header.Set("Content-Type", "application/x-protobuf")
-					resp, err := http.DefaultClient.Do(req)
-					require.NoError(t, err)
-					respBody, err := io.ReadAll(resp.Body)
-					resp.Body.Close()
-					require.NoError(t, err)
-					require.Equal(t, http.StatusOK, resp.StatusCode, string(respBody))
+					key := strings.TrimSuffix(filepath.Base(fn), ".json")
+					key, _, _ = strings.Cut(key, "_")
+					inputs[key] = append(inputs[key], buf)
 				}
-			}
 
-			// Close the plugin to make sure all data is flushed
-			plugin.Stop()
+				// Read the expected output if any
+				var expected []telegraf.Metric
+				if _, err := os.Stat(expectedFilename); err == nil {
+					var err error
+					expected, err = testutil.ParseMetricsFromFile(expectedFilename, parser)
+					require.NoError(t, err)
+				}
 
-			// Check the metrics
-			require.Eventually(t, func() bool {
-				return acc.NMetrics() >= uint64(len(expected))
-			}, 3*time.Second, 100*time.Millisecond)
-			require.Empty(t, acc.Errors)
+				// Read the expected output if any
+				var expectedErrors []string
+				if _, err := os.Stat(expectedErrorFilename); err == nil {
+					var err error
+					expectedErrors, err = testutil.ParseLinesFromFile(expectedErrorFilename)
+					require.NoError(t, err)
+					require.NotEmpty(t, expectedErrors)
+				}
 
-			actual := acc.GetTelegrafMetrics()
-			testutil.RequireMetricsEqual(t, expected, actual, options...)
-		})
+				// Configure the plugin
+				cfg := config.NewConfig()
+				require.NoError(t, cfg.LoadConfig(configFilename))
+				require.Len(t, cfg.Inputs, 1)
+
+				// Setup and start the plugin
+				plugin := cfg.Inputs[0].Input.(*OpenTelemetry)
+				plugin.ServiceAddress = "http://127.0.0.1:0"
+				require.NoError(t, plugin.Init())
+
+				var acc testutil.Accumulator
+				require.NoError(t, plugin.Start(&acc))
+				defer plugin.Stop()
+
+				// Send all data to the plugin
+				addr := plugin.listener.Addr().String()
+				for msgtype, messages := range inputs {
+					for _, buf := range messages {
+						// Decode the JSON test input and determine the endpoint
+						var msg proto.Message
+						var path string
+						switch msgtype {
+						case "logs":
+							msg = &otlplogs.ExportLogsServiceRequest{}
+							path = "/v1/logs"
+						case "metrics":
+							msg = &otlpmetrics.ExportMetricsServiceRequest{}
+							path = "/v1/metrics"
+						case "profiles":
+							msg = &otlpprofiles.ExportProfilesServiceRequest{}
+							path = "/v1development/profiles"
+						case "traces":
+							msg = &otlptrace.ExportTraceServiceRequest{}
+							path = "/v1/traces"
+						default:
+							require.Failf(t, "unknown message type", "type %q", msgtype)
+						}
+
+						require.NoError(t, protojson.Unmarshal(buf, msg))
+						body, err := proto.Marshal(msg)
+						require.NoError(t, err)
+						if contentType == "application/json" {
+							// Convert the message to OTLP/JSON
+							switch msgtype {
+							case "logs":
+								req := plogotlp.NewExportRequest()
+								require.NoError(t, req.UnmarshalProto(body))
+								body, err = req.MarshalJSON()
+							case "metrics":
+								req := pmetricotlp.NewExportRequest()
+								require.NoError(t, req.UnmarshalProto(body))
+								body, err = req.MarshalJSON()
+							case "profiles":
+								// The standard protobuf JSON mapping encodes IDs as
+								// base64 while OTLP/JSON requires hex encoding
+								body, err = protojson.Marshal(msg)
+								require.NoError(t, err)
+								body, err = convertProfileIDs(body, func(s string) (string, error) {
+									raw, err := base64.StdEncoding.DecodeString(s)
+									return hex.EncodeToString(raw), err
+								})
+							case "traces":
+								req := ptraceotlp.NewExportRequest()
+								require.NoError(t, req.UnmarshalProto(body))
+								body, err = req.MarshalJSON()
+							}
+							require.NoError(t, err)
+						}
+
+						// Send the message via HTTP using the requested encoding
+						req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+path, bytes.NewReader(body))
+						require.NoError(t, err)
+						req.Header.Set("Content-Type", contentType)
+						resp, err := http.DefaultClient.Do(req)
+						require.NoError(t, err)
+						respBody, err := io.ReadAll(resp.Body)
+						resp.Body.Close()
+						require.NoError(t, err)
+						require.Equal(t, http.StatusOK, resp.StatusCode, string(respBody))
+						require.Equal(t, contentType, resp.Header.Get("Content-Type"))
+					}
+				}
+
+				// Close the plugin to make sure all data is flushed
+				plugin.Stop()
+
+				// Check the metrics
+				require.Eventually(t, func() bool {
+					return acc.NMetrics() >= uint64(len(expected))
+				}, 3*time.Second, 100*time.Millisecond)
+				require.Empty(t, acc.Errors)
+
+				actual := acc.GetTelegrafMetrics()
+				testutil.RequireMetricsEqual(t, expected, actual, options...)
+			})
+		}
 	}
 }
 
@@ -1240,11 +1275,68 @@ func TestHTTPErrors(t *testing.T) {
 			expectedCode: http.StatusUnsupportedMediaType,
 		},
 		{
-			name:         "json content type",
-			path:         "/v1/traces",
-			contentType:  "application/json",
-			body:         []byte(`{}`),
-			expectedCode: http.StatusUnsupportedMediaType,
+			name:           "invalid json traces",
+			path:           "/v1/traces",
+			contentType:    "application/json",
+			body:           []byte(`{"resourceSpans":`),
+			expectedCode:   http.StatusBadRequest,
+			expectedStatus: true,
+		},
+		{
+			name:           "invalid json metrics",
+			path:           "/v1/metrics",
+			contentType:    "application/json",
+			body:           []byte(`not json`),
+			expectedCode:   http.StatusBadRequest,
+			expectedStatus: true,
+		},
+		{
+			name:           "invalid json logs",
+			path:           "/v1/logs",
+			contentType:    "application/json; charset=utf-8",
+			body:           []byte(`[]`),
+			expectedCode:   http.StatusBadRequest,
+			expectedStatus: true,
+		},
+		{
+			name:           "invalid json profiles",
+			path:           "/v1development/profiles",
+			contentType:    "application/json",
+			body:           []byte(`{"resourceProfiles":`),
+			expectedCode:   http.StatusBadRequest,
+			expectedStatus: true,
+		},
+		{
+			name:           "trailing data json profiles",
+			path:           "/v1development/profiles",
+			contentType:    "application/json",
+			body:           []byte(`{}{}`),
+			expectedCode:   http.StatusBadRequest,
+			expectedStatus: true,
+		},
+		{
+			name:           "invalid hex profile id",
+			path:           "/v1development/profiles",
+			contentType:    "application/json",
+			body:           []byte(`{"resourceProfiles":[{"scopeProfiles":[{"profiles":[{"profileId":"not-hex"}]}]}]}`),
+			expectedCode:   http.StatusBadRequest,
+			expectedStatus: true,
+		},
+		{
+			name:           "invalid hex link trace id",
+			path:           "/v1development/profiles",
+			contentType:    "application/json",
+			body:           []byte(`{"dictionary":{"linkTable":[{"traceId":"YYCY0pps79akwOqAaIDCqA=="}]}}`),
+			expectedCode:   http.StatusBadRequest,
+			expectedStatus: true,
+		},
+		{
+			name:           "too large json",
+			path:           "/v1/traces",
+			contentType:    "application/json",
+			body:           bytes.Repeat([]byte(" "), 2048),
+			expectedCode:   http.StatusRequestEntityTooLarge,
+			expectedStatus: true,
 		},
 		{
 			name:            "unsupported content encoding",
@@ -1332,15 +1424,146 @@ func TestHTTPErrors(t *testing.T) {
 				return
 			}
 
-			// Errors must be reported as protobuf encoded google.rpc.Status
-			require.Equal(t, "application/x-protobuf", resp.Header.Get("Content-Type"))
+			// Errors must be reported as google.rpc.Status encoded in the same
+			// way as the request
 			buf, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
 
 			var st status.Status
-			require.NoError(t, proto.Unmarshal(buf, &st))
+			if strings.HasPrefix(tt.contentType, "application/json") {
+				require.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+				require.NoError(t, protojson.Unmarshal(buf, &st))
+			} else {
+				require.Equal(t, "application/x-protobuf", resp.Header.Get("Content-Type"))
+				require.NoError(t, proto.Unmarshal(buf, &st))
+			}
 			require.NotEmpty(t, st.GetMessage())
 			require.NotZero(t, st.GetCode())
+		})
+	}
+}
+
+func TestHTTPTracesJSON(t *testing.T) {
+	plugin := &OpenTelemetry{
+		ServiceAddress:      "http://127.0.0.1:0",
+		SpanDimensions:      otel2influx.DefaultOtelTracesToLineProtocolConfig().SpanDimensions,
+		LogRecordDimensions: otel2influx.DefaultOtelLogsToLineProtocolConfig().LogRecordDimensions,
+		MaxMsgSize:          config.Size(4096),
+		Timeout:             config.Duration(5 * time.Second),
+		Log:                 testutil.Logger{},
+	}
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Start(&acc))
+	defer plugin.Stop()
+
+	// OTLP/JSON request using hex encoded (mixed case) IDs, integer enums,
+	// 64-bit integers as strings and an unknown field to be ignored
+	request := []byte(`{
+		"resourceSpans": [{
+			"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "test"}}]},
+			"scopeSpans": [{
+				"spans": [{
+					"traceId": "5B8EFFF798038103D269B633813FC60C",
+					"spanId": "eee19b7ec3c1b174",
+					"name": "testspan",
+					"kind": 2,
+					"startTimeUnixNano": "1544712660000000000",
+					"endTimeUnixNano": 1544712661000000000,
+					"unknownField": {"foo": "bar"}
+				}]
+			}]
+		}]
+	}`)
+
+	endpoint := "http://" + plugin.listener.Addr().String() + "/v1/traces"
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, bytes.NewReader(request))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	require.NoError(t, err)
+
+	// The response must use the same encoding as the request
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+	require.NoError(t, ptraceotlp.NewExportResponse().UnmarshalJSON(body))
+	plugin.Stop()
+
+	require.Empty(t, acc.Errors)
+
+	expected := []telegraf.Metric{
+		metric.New(
+			"spans",
+			map[string]string{
+				"trace_id":     "5b8efff798038103d269b633813fc60c",
+				"span_id":      "eee19b7ec3c1b174",
+				"service.name": "test",
+			},
+			map[string]any{
+				"duration_nano":      int64(1000000000),
+				"end_time_unix_nano": int64(1544712661000000000),
+				"span.kind":          "Server",
+				"span.name":          "testspan",
+			},
+			time.Unix(0, 0),
+		),
+	}
+	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics(), testutil.IgnoreTime())
+}
+
+func TestProfileExportRequestJSON(t *testing.T) {
+	traceID := []byte{0x5b, 0x8e, 0xff, 0xf7, 0x98, 0x03, 0x81, 0x03, 0xd2, 0x69, 0xb6, 0x33, 0x81, 0x3f, 0xc6, 0x0c}
+	spanID := []byte{0xee, 0xe1, 0x9b, 0x7e, 0xc3, 0xc1, 0xb1, 0x74}
+	profileID := []byte{0x60, 0x80, 0x98, 0xd2, 0x9a, 0x6c, 0xef, 0xd6, 0xa4, 0xc0, 0xea, 0x80, 0x68, 0x80, 0xc2, 0xa8}
+
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{
+			name: "lowerCamelCase",
+			input: `{
+				"dictionary": {"linkTable": [{}, {"traceId": "5B8EFFF798038103D269B633813FC60C", "spanId": "eee19b7ec3c1b174"}]},
+				"resourceProfiles": [{"scopeProfiles": [{"profiles": [{
+					"profileId": "608098d29a6cefd6a4c0ea806880c2a8",
+					"timeUnixNano": "18446744073709551615",
+					"originalPayload": "aGVsbG8=",
+					"unknownField": 42
+				}]}]}]
+			}`,
+		},
+		{
+			name: "original field names",
+			input: `{
+				"dictionary": {"link_table": [{}, {"trace_id": "5b8efff798038103d269b633813fc60c", "span_id": "EEE19B7EC3C1B174"}]},
+				"resource_profiles": [{"scope_profiles": [{"profiles": [{
+					"profile_id": "608098D29A6CEFD6A4C0EA806880C2A8",
+					"time_unix_nano": 18446744073709551615,
+					"original_payload": "aGVsbG8="
+				}]}]}]
+			}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var req otlpprofiles.ExportProfilesServiceRequest
+			require.NoError(t, unmarshalProfilesJSON([]byte(tt.input), &req))
+
+			links := req.GetDictionary().GetLinkTable()
+			require.Len(t, links, 2)
+			require.Empty(t, links[0].GetTraceId())
+			require.Equal(t, traceID, links[1].GetTraceId())
+			require.Equal(t, spanID, links[1].GetSpanId())
+
+			p := req.GetResourceProfiles()[0].GetScopeProfiles()[0].GetProfiles()[0]
+			require.Equal(t, profileID, p.GetProfileId())
+			require.Equal(t, uint64(18446744073709551615), p.GetTimeUnixNano())
+			require.Equal(t, []byte("hello"), p.GetOriginalPayload())
 		})
 	}
 }

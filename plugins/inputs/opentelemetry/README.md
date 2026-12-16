@@ -133,13 +133,14 @@ prefixed by the path given in `service_address` (if any):
 | logs     | `/v1/logs`                |
 | profiles | `/v1development/profiles` |
 
-Requests must be encoded as binary protobuf (`application/x-protobuf`) and may
-be compressed with `gzip`. JSON encoded requests (`application/json`) are
-currently not supported and are rejected with status `415`. TLS is enabled by
-the `tls_cert` and `tls_key` settings for both protocols. To receive data via
-gRPC and HTTP at the same time, configure two instances of the plugin.
+Requests can be encoded as binary protobuf (`application/x-protobuf`) or as
+[OTLP/JSON][otlpjson] (`application/json`) and may be compressed with `gzip`.
+Responses, including errors, use the same encoding as the request. TLS is
+enabled by the `tls_cert` and `tls_key` settings for both protocols. To receive
+data via gRPC and HTTP at the same time, configure two instances of the plugin.
 
 [otlphttp]: https://opentelemetry.io/docs/specs/otlp/#otlphttp
+[otlpjson]: https://opentelemetry.io/docs/specs/otlp/#json-protobuf-encoding
 
 ### Schema
 
