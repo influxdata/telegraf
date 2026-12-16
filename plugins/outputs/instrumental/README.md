@@ -45,6 +45,6 @@ to use them.
   template = "host.tags.measurement.field"
   ## Timeout in seconds to connect
   timeout = "2s"
-  ## Debug true - Print communication to Instrumental
-  debug = false
+  ## Print the communication with Instrumental for debugging
+  # log_level = "trace"
 ```
