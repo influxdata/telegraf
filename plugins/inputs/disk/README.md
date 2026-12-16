@@ -37,6 +37,9 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## The 'mount' command reports options of all mounts in parathesis.
   ## Bind mounts can be ignored with the special 'bind' option.
   # ignore_mount_opts = []
+
+  ## Report mount status of fstab entries (Linux only)
+  # report_mount_status = false
 ```
 
 ### Docker container
@@ -47,6 +50,9 @@ variable to the location of the `/proc` filesystem.  If desired, you can also
 set the `HOST_MOUNT_PREFIX` environment variable to the prefix containing the
 `/proc` directory, when present this variable is stripped from the reported
 `path` tag.
+
+For mount status reporting, set `HOST_ETC=/hostfs/etc` to read the host's
+`fstab` file. The default location is `/etc/fstab`.
 
 ```shell
 docker run -v /:/hostfs:ro -e HOST_MOUNT_PREFIX=/hostfs -e HOST_PROC=/hostfs/proc telegraf
@@ -70,6 +76,29 @@ docker run -v /:/hostfs:ro -e HOST_MOUNT_PREFIX=/hostfs -e HOST_PROC=/hostfs/pro
     - inodes_total (integer, files)
     - inodes_used (integer, files)
     - inodes_used_percent (float, percent)
+- disk_mount_status (when `report_mount_status` is enabled)
+  - tags:
+    - path (mount point path from fstab)
+    - device (device or source from fstab)
+    - fstype (filesystem type from fstab)
+  - fields:
+    - mounted (boolean, whether the mount point is mounted or ready to automount)
+
+On Linux, the plugin checks each absolute fstab mount point against the
+unfiltered mount table. This tests path presence, regardless of the source,
+filesystem type or whether usage statistics are available. The device tag
+preserves the fstab source, including any `/dev/` prefix. An `autofs` trigger
+counts as a mount at that path even when the backing filesystem is idle.
+
+The plugin skips swap, ignore and noauto entries. It does not interpret
+init-system options. Use `ignore_fs` to exclude unwanted filesystems,
+including pseudo-filesystems, or `ignore_mount_opts` to exclude entries
+by option. The first eligible entry for each path wins. The `mount_points`
+filter also applies. Other operating systems reject `report_mount_status`
+when enabled.
+
+Prometheus exposes the status as `disk_mount_status_mounted` with
+`1` for mounted and `0` for unmounted.
 
 ## Troubleshooting
 

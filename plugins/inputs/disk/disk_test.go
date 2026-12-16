@@ -727,3 +727,81 @@ func TestDiskUsageIssues(t *testing.T) {
 	}
 	os.Clearenv()
 }
+
+func mockMountTable(t *testing.T, ds *Disk, mounts []disk.PartitionStat) {
+	t.Helper()
+	mck := &mock.Mock{}
+	mck.On("Partitions", true).Return(mounts, nil).Once()
+	t.Cleanup(func() { mck.AssertExpectations(t) })
+	ds.ps = &psutil.SystemPS{PSDiskDeps: &psutiltest.MockDiskUsage{Mock: mck}}
+}
+
+func TestMountStatusFilters(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("mount status is only supported on Linux")
+	}
+
+	t.Setenv("HOST_ETC", "testdata")
+	t.Setenv("HOST_MOUNT_PREFIX", "/host")
+	ds := Disk{ReportMountStatus: true, IgnoreFS: []string{"tmpfs", "nfs4"}, IgnoreMountOpts: []string{"bind"}}
+	var acc testutil.Accumulator
+	require.NoError(t, ds.Init())
+	mockMountTable(t, &ds, []disk.PartitionStat{
+		{Mountpoint: "/host/data set", Fstype: "nfs4"},
+		{Mountpoint: "/host/auto", Fstype: "autofs"},
+		{Mountpoint: "/host2/proc", Fstype: "proc"},
+	})
+	require.NoError(t, ds.gatherMountStatus(&acc))
+	require.Len(t, acc.Metrics, 3)
+	acc.AssertContainsTaggedFields(t, "disk_mount_status", map[string]any{"mounted": true},
+		map[string]string{"device": "/dev/a", "path": "/data set", "fstype": "ext4"})
+	acc.AssertContainsTaggedFields(t, "disk_mount_status", map[string]any{"mounted": false},
+		map[string]string{"device": "proc", "path": "/proc", "fstype": "proc"})
+	acc.AssertContainsTaggedFields(t, "disk_mount_status", map[string]any{"mounted": true},
+		map[string]string{"device": "nas:/auto", "path": "/auto", "fstype": "nfs"})
+}
+
+func TestMountStatusInit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("mount status is only supported on Linux")
+	}
+
+	t.Setenv("HOST_MOUNT_PREFIX", "/host")
+	t.Setenv("HOST_ETC", "/custom/etc")
+	ds := Disk{ReportMountStatus: true}
+	require.NoError(t, ds.Init())
+	require.Equal(t, "/custom/etc/fstab", ds.fstabPath)
+	require.Equal(t, "/host", ds.mountPrefix)
+
+	t.Setenv("HOST_ETC", "testdata")
+	ds = Disk{ReportMountStatus: true, MountPoints: []string{"/data set/"}}
+	require.NoError(t, ds.Init())
+	require.Equal(t, []string{"/data set"}, ds.statusMountPoints)
+	mockMountTable(t, &ds, []disk.PartitionStat{})
+	var acc testutil.Accumulator
+	require.NoError(t, ds.gatherMountStatus(&acc))
+	require.Len(t, acc.Metrics, 1)
+	require.Equal(t, "/data set", acc.Metrics[0].Tags["path"])
+}
+
+func TestMountStatusRoot(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("mount status is only supported on Linux")
+	}
+
+	t.Setenv("HOST_MOUNT_PREFIX", "")
+	t.Setenv("HOST_ETC", "")
+	ds := Disk{ReportMountStatus: true}
+	require.NoError(t, ds.Init())
+	require.Equal(t, "/etc/fstab", ds.fstabPath)
+
+	t.Setenv("HOST_ETC", "testdata")
+	ds.MountPoints = []string{"/data set"}
+	require.NoError(t, ds.Init())
+	mockMountTable(t, &ds, []disk.PartitionStat{{Mountpoint: "/data set"}})
+	var acc testutil.Accumulator
+	require.NoError(t, ds.gatherMountStatus(&acc))
+	require.Len(t, acc.Metrics, 1)
+	acc.AssertContainsTaggedFields(t, "disk_mount_status", map[string]any{"mounted": true},
+		map[string]string{"device": "/dev/a", "path": "/data set", "fstype": "ext4"})
+}

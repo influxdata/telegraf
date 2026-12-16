@@ -17,13 +17,22 @@ import (
 //go:embed sample.conf
 var sampleConfig string
 
-type Disk struct {
-	MountPoints     []string        `toml:"mount_points"`
-	IgnoreFS        []string        `toml:"ignore_fs"`
-	IgnoreMountOpts []string        `toml:"ignore_mount_opts"`
-	Log             telegraf.Logger `toml:"-"`
+type diskPS interface {
+	psutil.PS
+	Partitions(bool) ([]disk.PartitionStat, error)
+}
 
-	ps psutil.PS
+type Disk struct {
+	MountPoints       []string        `toml:"mount_points"`
+	IgnoreFS          []string        `toml:"ignore_fs"`
+	IgnoreMountOpts   []string        `toml:"ignore_mount_opts"`
+	ReportMountStatus bool            `toml:"report_mount_status"`
+	Log               telegraf.Logger `toml:"-"`
+
+	ps                diskPS
+	fstabPath         string
+	mountPrefix       string
+	statusMountPoints []string
 }
 
 func (*Disk) SampleConfig() string {
@@ -34,6 +43,9 @@ func (ds *Disk) Init() error {
 	ps := psutil.NewSystemPS()
 	ps.Log = ds.Log
 	ds.ps = ps
+	if ds.ReportMountStatus {
+		return ds.initMountStatus()
+	}
 
 	return nil
 }
@@ -43,6 +55,7 @@ func (ds *Disk) Gather(acc telegraf.Accumulator) error {
 	if err != nil {
 		return fmt.Errorf("error getting disk usage info: %w", err)
 	}
+
 	for i, du := range disks {
 		if du.Total == 0 {
 			// Skip dummy filesystem (procfs, cgroupfs, ...)
@@ -91,6 +104,9 @@ func (ds *Disk) Gather(acc telegraf.Accumulator) error {
 		acc.AddGauge("disk", fields, tags)
 	}
 
+	if ds.ReportMountStatus {
+		acc.AddError(ds.gatherMountStatus(acc))
+	}
 	return nil
 }
 

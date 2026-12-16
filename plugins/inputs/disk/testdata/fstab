@@ -1,0 +1,10 @@
+# fixture
+malformed
+/dev/a /data\040set/ ext4 rw
+/dev/b /data\040set ext4 rw
+proc /proc proc defaults
+nas:/auto /auto nfs x-systemd.automount
+/dev/c /cd iso9660 noauto,x-systemd.automount
+/dev/swap none swap sw
+/dev/d /ignored tmpfs rw
+/dev/e /bind ext4 rw,bind
