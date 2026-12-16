@@ -66,6 +66,7 @@ using the `startup_error_behavior` setting. Available values are:
   ## Sniffer
   ## Set to true to ask OpenSearch a list of all cluster nodes,
   ## thus it is not necessary to list all nodes in the urls config option
+  ## The node list is refreshed every 15 minutes
   # enable_sniffer = false
 
   ## GZIP Compression

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -53,11 +54,13 @@ type Opensearch struct {
 	Log                 telegraf.Logger `toml:"-"`
 	tls.ClientConfig
 
-	indexTmpl    *template.Template
-	pipelineTmpl *template.Template
-	onSucc       func(context.Context, opensearchutil.BulkIndexerItem, opensearchutil.BulkIndexerResponseItem)
-	onFail       func(context.Context, opensearchutil.BulkIndexerItem, opensearchutil.BulkIndexerResponseItem, error)
-	osClient     *opensearch.Client
+	indexTmpl       *template.Template
+	pipelineTmpl    *template.Template
+	onSucc          func(context.Context, opensearchutil.BulkIndexerItem, opensearchutil.BulkIndexerResponseItem)
+	onFail          func(context.Context, opensearchutil.BulkIndexerItem, opensearchutil.BulkIndexerResponseItem, error)
+	osClient        *opensearch.Client
+	discoveryCancel context.CancelFunc
+	discoveryWG     sync.WaitGroup
 }
 
 //go:embed template.json
@@ -150,6 +153,20 @@ func (o *Opensearch) Connect() error {
 		return &internal.StartupError{
 			Err:   fmt.Errorf("unable to ping OpenSearch server: %w", err),
 			Retry: true,
+		}
+	}
+
+	if o.EnableSniffer {
+		if err := o.osClient.DiscoverNodes(); err != nil {
+			return fmt.Errorf("discovering OpenSearch nodes failed: %w", err)
+		}
+
+		if o.discoveryCancel == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			o.discoveryCancel = cancel
+			o.discoveryWG.Go(func() {
+				startDiscovery(ctx, o.osClient.DiscoverNodes, o.Log)
+			})
 		}
 	}
 
@@ -462,6 +479,29 @@ func (o *Opensearch) manageTemplate(ctx context.Context) error {
 }
 
 func (o *Opensearch) Close() error {
+	if o.discoveryCancel != nil {
+		o.discoveryCancel()
+		o.discoveryWG.Wait()
+	}
+
 	o.osClient = nil
 	return nil
+}
+
+// startDiscovery refreshes the node list immediately after the initial
+// discovery and then at a fixed interval until the context is canceled.
+func startDiscovery(ctx context.Context, discover func() error, log telegraf.Logger) {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := discover(); err != nil && ctx.Err() == nil {
+				log.Errorf("Discovering OpenSearch nodes failed: %v", err)
+			}
+		}
+	}
 }
