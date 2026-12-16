@@ -70,9 +70,8 @@ type TableSource struct {
 	// This data is used to build out the foreign tag table when enabled.
 	tagSets map[int64][]*telegraf.Tag
 
-	fieldColumns            *columnList
-	timestampFieldFormats   map[string]string
-	requiredTimestampFields []string
+	fieldColumns          *columnList
+	timestampFieldFormats map[string]string
 
 	droppedTagColumns []string
 }
@@ -105,8 +104,7 @@ func NewTableSources(p *Postgresql, metrics []telegraf.Metric) map[tableKey]*Tab
 			tsrc = NewTableSource(p, schema, m.Name())
 			tableSources[key] = tsrc
 		}
-		tsrc.AddMetric(m)
-		tsrc.batchIndices = append(tsrc.batchIndices, i)
+		tsrc.addMetricWithIndex(m, i)
 	}
 
 	return tableSources
@@ -139,7 +137,16 @@ func NewTableSource(postgresql *Postgresql, schema, name string) *TableSource {
 }
 
 func (tsrc *TableSource) AddMetric(metric telegraf.Metric) {
+	index := 0
+	if n := len(tsrc.batchIndices); n > 0 {
+		index = tsrc.batchIndices[n-1] + 1
+	}
+	tsrc.addMetricWithIndex(metric, index)
+}
+
+func (tsrc *TableSource) addMetricWithIndex(metric telegraf.Metric, batchIndex int) {
 	tsrc.metrics = append(tsrc.metrics, metric)
+	tsrc.batchIndices = append(tsrc.batchIndices, batchIndex)
 
 	if tsrc.postgresql.TagsAsForeignKeys {
 		tagID := utils.GetTagID(metric)
@@ -363,20 +370,12 @@ func (tsrc *TableSource) getValues() ([]any, error) {
 				if format := tsrc.timestampFieldFormats[field.Key]; format != "" {
 					timestamp, err := internal.ParseTimestamp(format, value, time.UTC)
 					if err != nil {
-						tsrc.postgresql.Logger.Warnf("Omitting timestamp field %q from %q.%q: %v", field.Key, tsrc.schema, metric.Name(), err)
 						continue
 					}
 					value = timestamp.UTC()
 				}
 				fieldValues[fPos] = value
 				fieldsEmpty = false
-			}
-		}
-		for _, name := range tsrc.requiredTimestampFields {
-			if fieldValues[tsrc.fieldColumns.indices[name]] == nil {
-				tsrc.postgresql.Logger.Warnf("Skipping metric for %q.%q without a valid timestamp field %q",
-					tsrc.schema, metric.Name(), name)
-				return nil, nil
 			}
 		}
 		if fieldsEmpty {

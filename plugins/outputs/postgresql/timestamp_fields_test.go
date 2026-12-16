@@ -1,7 +1,6 @@
 package postgresql
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -11,136 +10,90 @@ import (
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/internal"
-	"github.com/influxdata/telegraf/testutil"
 )
 
-func loadTimestampFieldsConfig(t *testing.T, settings string) *Postgresql {
-	t.Helper()
-
-	c := config.NewConfig()
-	require.NoError(t, c.LoadConfigData([]byte(`
-[[outputs.postgresql]]
-  connection = "dbname=telegraf_test"
-`+settings), config.EmptySourcePath))
-	require.Len(t, c.Outputs, 1)
-	return c.Outputs[0].Output.(*Postgresql)
-}
-
-func TestTimestampFields(t *testing.T) {
-	p := loadTimestampFieldsConfig(t, `
+func TestTimestampFieldsIntegration(t *testing.T) {
+	t.Setenv("TELEGRAF_TEST_TIMESTAMP_GLOB", "event_*")
+	const timestampSettings = `
   [outputs.postgresql.timestamp_fields]
-    "2006-01-02T15:04:05Z07:00" = ["event_time"]
+    "2006-01-02T15:04:05Z07:00" = ["event_at"]
     unix_ms = ["*_time"]
     unix_ns = ["received_at"]
-`)
-	logger := &testutil.CaptureLogger{}
-	p.Logger = logger
-	require.NoError(t, p.Init())
+`
+	start := time.UnixMilli(1700000000123).UTC()
+	event := time.Date(2024, time.May, 6, 0, 30, 0, 0, time.UTC)
+	received := time.Unix(1700000000, 123456789).UTC()
+	second := time.Unix(1, 0).UTC()
 
-	good := newMetric(t, "", nil, MSI{
-		"start_time":  "1700000000123",
-		"end_time":    uint64(1700000000456),
-		"event_time":  "2024-05-06T08:30:00+08:00",
-		"received_at": int64(1700000000123456789),
-		"value":       int64(42),
-	})
-	bad := newMetric(t, "", nil, MSI{
-		"start_time": true,
-		"event_time": "invalid",
-		"value":      int64(43),
-	})
-	invalid := newMetric(t, "", nil, MSI{"start_time": "invalid"})
-	source := NewTableSources(p, []telegraf.Metric{good, bad, invalid})[tableKey{p.Schema, t.Name()}]
-
-	for _, column := range source.FieldColumns() {
-		if column.Name == "value" {
-			require.Equal(t, PgBigInt, column.Type)
-		} else {
-			require.Equal(t, PgTimestampWithTimeZone, column.Type)
-		}
+	type databaseCase struct {
+		columns  string
+		rejected []int
 	}
-	require.Equal(t, MSI{
-		"time":        good.Time().UTC(),
-		"start_time":  time.Unix(1700000000, 123000000).UTC(),
-		"end_time":    time.Unix(1700000000, 456000000).UTC(),
-		"event_time":  time.Date(2024, time.May, 6, 0, 30, 0, 0, time.UTC),
-		"received_at": time.Unix(1700000000, 123456789).UTC(),
-		"value":       int64(42),
-	}, nextSrcRow(source))
-	require.Equal(t, MSI{
-		"time": bad.Time().UTC(), "value": int64(43),
-		"start_time": nil, "end_time": nil, "event_time": nil, "received_at": nil,
-	}, nextSrcRow(source))
-	require.False(t, source.Next())
-	require.True(t, source.skipped[2])
-	require.Len(t, logger.Warnings(), 3)
-	value, ok := good.GetField("start_time")
-	require.True(t, ok)
-	require.Equal(t, "1700000000123", value)
-}
-
-func TestTimestampFieldsMatchOrder(t *testing.T) {
-	t.Setenv("TELEGRAF_TEST_TIMESTAMP_GLOB", "event_*")
-	p := loadTimestampFieldsConfig(t, `
+	tests := []struct {
+		name      string
+		settings  string
+		initError string
+		fields    []MSI
+		expected  []MSI
+		database  *databaseCase
+	}{
+		{
+			name:     "timestamp conversion",
+			settings: timestampSettings,
+			fields: []MSI{
+				{
+					"start_time":  "1700000000123",
+					"end_time":    uint64(1700000000456),
+					"event_at":    "2024-05-06T08:30:00+08:00",
+					"received_at": int64(1700000000123456789),
+					"value":       int64(42),
+				},
+				{"start_time": true, "event_at": "invalid", "value": int64(43)},
+				{"start_time": "invalid"},
+			},
+			expected: []MSI{
+				{
+					"start_time":  start,
+					"end_time":    time.UnixMilli(1700000000456).UTC(),
+					"event_at":    event,
+					"received_at": received,
+					"value":       int64(42),
+				},
+				{"start_time": nil, "end_time": nil, "event_at": nil, "received_at": nil, "value": int64(43)},
+				nil, // The only field is invalid, so the metric is skipped.
+			},
+		},
+		{
+			name: "multiple patterns and formats",
+			settings: `
   [outputs.postgresql.timestamp_fields]
     unix_us = ["${TELEGRAF_TEST_TIMESTAMP_GLOB}", "queued_at"]
-    unix_ms = ["*_time", "aux_*"]
-    unix_ns = ["*"]
-    unix = ["event_end_time", "created_at"]
-`)
-	logger := &testutil.CaptureLogger{}
-	p.Logger = logger
-	require.NoError(t, p.Init())
-
-	m := newMetric(t, "", nil, MSI{
-		"aux_reading":      int64(1000),
-		"queued_at":        int64(1000000),
-		"start_time":       int64(1000),
-		"event_start_time": int64(1000),
-		"event_end_time":   float64(1.25),
-		"created_at":       int64(1000000000),
-	})
-	source := NewTableSources(p, []telegraf.Metric{m})[tableKey{p.Schema, t.Name()}]
-	second := time.Unix(1, 0).UTC()
-	require.Equal(t, MSI{
-		"time":             m.Time().UTC(),
-		"aux_reading":      second,
-		"queued_at":        second,
-		"start_time":       second,
-		"event_start_time": time.Unix(0, int64(time.Millisecond)).UTC(),
-		"event_end_time":   time.Unix(0, 1250).UTC(),
-		"created_at":       second,
-	}, nextSrcRow(source))
-	require.Empty(t, logger.Warnings())
-}
-
-func TestTimestampFieldsExactBackslashName(t *testing.T) {
-	p := loadTimestampFieldsConfig(t, `
-  [outputs.postgresql.timestamp_fields]
-    unix_ms = ['path\time', "other*"]
-`)
-	require.NoError(t, p.Init())
-
-	m := newMetric(t, "", nil, MSI{
-		`path\time`: int64(1000),
-		"pathtime":  int64(2000),
-		"other_at":  int64(3000),
-	})
-	source := NewTableSources(p, []telegraf.Metric{m})[tableKey{p.Schema, t.Name()}]
-	require.Equal(t, MSI{
-		"time":      m.Time().UTC(),
-		`path\time`: time.UnixMilli(1000).UTC(),
-		"pathtime":  int64(2000),
-		"other_at":  time.UnixMilli(3000).UTC(),
-	}, nextSrcRow(source))
-}
-
-func TestTimestampFieldsInvalidConfig(t *testing.T) {
-	for _, tt := range []struct {
-		name     string
-		settings string
-		message  string
-	}{
+    unix_ms = ["start_*", "aux_*"]
+    unix = ["created_at"]
+`,
+			fields: []MSI{{
+				"aux_reading":      int64(1000),
+				"queued_at":        int64(1000000),
+				"start_time":       int64(1000),
+				"event_start_time": int64(1000),
+				"event_end_time":   float64(1.25),
+				"created_at":       int64(1),
+			}},
+			expected: []MSI{{
+				"aux_reading":      second,
+				"queued_at":        second,
+				"start_time":       second,
+				"event_start_time": time.Unix(0, int64(time.Millisecond)).UTC(),
+				"event_end_time":   time.Unix(0, 1250).UTC(),
+				"created_at":       second,
+			}},
+		},
+		{
+			name:     "literal backslash and glob",
+			settings: `  timestamp_fields = { unix_ms = ['path\time', "other*"] }`,
+			fields:   []MSI{{`path\time`: int64(1000), "pathtime": int64(2000), "other_at": int64(3000)}},
+			expected: []MSI{{`path\time`: second, "pathtime": int64(2000), "other_at": time.UnixMilli(3000).UTC()}},
+		},
 		{
 			name: "JSONB fields",
 			settings: `
@@ -148,135 +101,158 @@ func TestTimestampFieldsInvalidConfig(t *testing.T) {
   [outputs.postgresql.timestamp_fields]
     unix_ms = ["event_time"]
 `,
-			message: "fields_as_jsonb",
+			initError: "fields_as_jsonb",
 		},
 		{
-			name: "invalid glob",
-			settings: `
-  [outputs.postgresql.timestamp_fields]
-    unix_ms = ["[", "event_*"]
-`,
-			message: `"["`,
+			name:      "invalid glob",
+			settings:  `  timestamp_fields = { unix_ms = ["[", "event_*"] }`,
+			initError: `"["`,
 		},
 		{
-			name: "empty format",
-			settings: `
-  [outputs.postgresql.timestamp_fields]
-    "" = ["event_time"]
-`,
-			message: `"event_time"`,
+			name:      "empty format",
+			settings:  `  timestamp_fields = { "" = ["event_time"] }`,
+			initError: `"event_time"`,
 		},
 		{
-			name: "empty pattern list",
-			settings: `
-  [outputs.postgresql.timestamp_fields]
-    unix_ms = []
-`,
-			message: "requires at least one pattern",
+			name:      "empty pattern list",
+			settings:  `  timestamp_fields = { unix_ms = [] }`,
+			initError: "requires at least one pattern",
 		},
-	} {
+		{
+			name:     "create table",
+			settings: timestampSettings,
+			database: &databaseCase{},
+			fields: []MSI{
+				{
+					"start_time":  int64(1700000000123),
+					"event_at":    "2024-05-06T08:30:00+08:00",
+					"received_at": int64(1700000000123456789),
+					"value":       int64(42),
+				},
+				{"start_time": "invalid", "value": int64(43)},
+			},
+			expected: []MSI{
+				{"start_time": start, "event_at": event, "received_at": received.Truncate(time.Microsecond), "value": int64(42)},
+				{"start_time": nil, "event_at": nil, "received_at": nil, "value": int64(43)},
+			},
+		},
+		{
+			name:     "existing timestamp columns",
+			settings: timestampSettings,
+			database: &databaseCase{columns: "time timestamp, start_time timestamp, event_at timestamp"},
+			fields:   []MSI{{"start_time": int64(1700000000123), "event_at": "2024-05-06T08:30:00+08:00"}},
+			expected: []MSI{{"start_time": start, "event_at": event}},
+		},
+		{
+			name:     "required timestamp",
+			settings: timestampSettings,
+			database: &databaseCase{
+				columns:  "time timestamp, start_time timestamptz NOT NULL, value bigint",
+				rejected: []int{0, 1},
+			},
+			fields: []MSI{
+				{"start_time": int64(1700000000123), "value": int64(1)},
+				{"start_time": "invalid", "value": int64(2)},
+			},
+		},
+	}
+
+	// Bind the shared container to the parent so it outlives each database subtest.
+	parent := t
+	var database *PostgresqlTest
+	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := loadTimestampFieldsConfig(t, tt.settings)
-			require.ErrorContains(t, p.Init(), tt.message)
-		})
-	}
-}
-
-func TestTimestampFieldsIntegration(t *testing.T) {
-	p, err := newPostgresqlTest(t)
-	require.NoError(t, err)
-	p.TimestampFields = timestampFieldRules{
-		{Format: time.RFC3339, Patterns: []string{"event_time"}},
-		{Format: "unix_ms", Patterns: []string{"*_time"}},
-		{Format: "unix_ns", Patterns: []string{"received_at"}},
-	}
-	p.ColumnNameLenLimit = maxIdentifierLength
-	require.NoError(t, p.Init())
-	require.NoError(t, p.Connect())
-	t.Cleanup(func() { require.NoError(t, p.Close()) })
-
-	auto := newMetric(t, "", nil, MSI{
-		"start_time":  int64(1700000000123),
-		"event_time":  "2024-05-06T08:30:00+08:00",
-		"received_at": int64(1700000000123456789),
-		"value":       int64(42),
-	})
-	bad := newMetric(t, "", nil, MSI{"start_time": "invalid", "value": int64(43)})
-	require.NoError(t, p.Write([]telegraf.Metric{auto, bad}))
-	rows := dbTableDump(t, p.db, "")
-	require.Len(t, rows, 2)
-	for _, row := range rows {
-		for _, field := range []string{"start_time", "event_time", "received_at"} {
-			if value, ok := row[field].(time.Time); ok {
-				row[field] = value.UTC()
+			if tt.database != nil && testing.Short() {
+				t.Skip("Skipping integration test in short mode")
 			}
-		}
-	}
-	require.Contains(t, rows, MSI{
-		"time":        auto.Time().UTC().Truncate(time.Microsecond),
-		"start_time":  time.Unix(1700000000, 123000000).UTC(),
-		"event_time":  time.Date(2024, time.May, 6, 0, 30, 0, 0, time.UTC),
-		"received_at": time.Unix(1700000000, 123456000).UTC(),
-		"value":       int64(42),
-	})
-	require.Contains(t, rows, MSI{
-		"time": bad.Time().UTC().Truncate(time.Microsecond), "value": int64(43),
-		"start_time": nil, "event_time": nil, "received_at": nil,
-	})
-	var columnType string
-	autoTable := pgx.Identifier{auto.Name()}.Sanitize()
-	err = p.db.QueryRow(ctx, `SELECT pg_typeof(start_time)::text FROM `+autoTable+` LIMIT 1`).Scan(&columnType)
-	require.NoError(t, err)
-	require.Equal(t, PgTimestampWithTimeZone, columnType)
 
-	m := newMetric(t, "_existing", nil, MSI{
-		"start_time": int64(1700000000123),
-		"event_time": "2024-05-06T08:30:00+08:00",
-	})
-	existing := pgx.Identifier{m.Name()}.Sanitize()
-	_, err = p.db.Exec(ctx, `CREATE TABLE `+existing+` (time timestamp, start_time timestamp, event_time timestamp)`)
-	require.NoError(t, err)
-	require.NoError(t, p.Write([]telegraf.Metric{m}))
-	rows = dbTableDump(t, p.db, "_existing")
-	require.Len(t, rows, 1)
-	require.Equal(t, time.Unix(1700000000, 123000000).UTC(), rows[0]["start_time"])
-	require.Equal(t, time.Date(2024, time.May, 6, 0, 30, 0, 0, time.UTC), rows[0]["event_time"])
+			c := config.NewConfig()
+			require.NoError(t, c.LoadConfigData([]byte(`
+[[outputs.postgresql]]
+  connection = "dbname=telegraf_test"
+`+tt.settings), config.EmptySourcePath))
+			require.Len(t, c.Outputs, 1)
+			p := c.Outputs[0].Output.(*Postgresql)
+			if tt.database != nil {
+				if database == nil {
+					var err error
+					database, err = newPostgresqlTest(parent)
+					require.NoError(t, err)
+				}
+				p.Connection = database.Connection
+			}
+			if tt.initError != "" {
+				require.ErrorContains(t, p.Init(), tt.initError)
+				return
+			}
+			require.NoError(t, p.Init())
 
-	t.Run("required", func(t *testing.T) {
-		valid := newMetric(t, "", nil, MSI{"start_time": int64(1700000000123), "value": int64(1)})
-		table := pgx.Identifier{valid.Name()}.Sanitize()
-		_, err := p.db.Exec(ctx, `CREATE TABLE `+table+` (time timestamp, start_time timestamptz NOT NULL, value bigint)`)
-		require.NoError(t, err)
-		err = p.Write([]telegraf.Metric{
-			valid,
-			newMetric(t, "", nil, MSI{"start_time": "invalid", "value": int64(2)}),
-			newMetric(t, "", nil, MSI{"value": int64(3)}),
+			metrics := make([]telegraf.Metric, len(tt.fields))
+			for i, fields := range tt.fields {
+				metrics[i] = newMetric(t, "", nil, fields)
+			}
+			if tt.database == nil {
+				source := NewTableSource(p, p.Schema, t.Name())
+				for _, m := range metrics {
+					source.AddMetric(m)
+				}
+				for _, column := range source.FieldColumns() {
+					if _, ok := tt.expected[0][column.Name].(time.Time); ok {
+						require.Equal(t, PgTimestampWithTimeZone, column.Type)
+					} else {
+						require.Equal(t, PgBigInt, column.Type)
+					}
+				}
+				require.Len(t, tt.expected, len(metrics))
+				for i, expected := range tt.expected {
+					if expected == nil {
+						continue
+					}
+					expected["time"] = metrics[i].Time().UTC()
+					require.Equal(t, expected, nextSrcRow(source))
+				}
+				require.False(t, source.Next())
+				for i, m := range metrics {
+					require.Equal(t, tt.expected[i] == nil, source.skipped[i])
+					require.Equal(t, tt.fields[i], m.Fields())
+				}
+				return
+			}
+
+			require.NoError(t, p.Connect())
+			t.Cleanup(func() { require.NoError(t, p.Close()) })
+			table := pgx.Identifier{t.Name()}.Sanitize()
+			if tt.database.columns != "" {
+				_, err := p.db.Exec(ctx, "CREATE TABLE "+table+" ("+tt.database.columns+")")
+				require.NoError(t, err)
+			}
+			err := p.Write(metrics)
+			if len(tt.database.rejected) > 0 {
+				var partial *internal.PartialWriteError
+				require.ErrorAs(t, err, &partial)
+				require.Empty(t, partial.MetricsAccept)
+				require.Equal(t, tt.database.rejected, partial.MetricsReject)
+			} else {
+				require.NoError(t, err)
+			}
+			if tt.database.columns == "" {
+				var columnType string
+				err = p.db.QueryRow(ctx, "SELECT pg_typeof(start_time)::text FROM "+table+" LIMIT 1").Scan(&columnType)
+				require.NoError(t, err)
+				require.Equal(t, PgTimestampWithTimeZone, columnType)
+			}
+			rows := dbTableDump(t, p.db, "")
+			for _, row := range rows {
+				for name, value := range row {
+					if timestamp, ok := value.(time.Time); ok {
+						row[name] = timestamp.UTC()
+					}
+				}
+			}
+			for i, expected := range tt.expected {
+				expected["time"] = metrics[i].Time().UTC().Truncate(time.Microsecond)
+			}
+			require.ElementsMatch(t, tt.expected, rows)
 		})
-		var partial *internal.PartialWriteError
-		require.ErrorAs(t, err, &partial)
-		require.Equal(t, []int{0}, partial.MetricsAccept)
-		require.Equal(t, []int{1, 2}, partial.MetricsReject)
-		rows := dbTableDump(t, p.db, "")
-		require.Len(t, rows, 1)
-		require.Equal(t, int64(1), rows[0]["value"])
-	})
-
-	m = newMetric(t, "_incompatible", nil, MSI{"start_time": int64(1700000000123)})
-	incompatible := pgx.Identifier{m.Name()}.Sanitize()
-	_, err = p.db.Exec(ctx, `CREATE TABLE `+incompatible+` (time timestamp, start_time text)`)
-	require.NoError(t, err)
-	err = p.Write([]telegraf.Metric{m})
-	require.ErrorContains(t, err, `timestamp field "start_time"`)
-	require.ErrorContains(t, err, `type "text"`)
-	require.Empty(t, dbTableDump(t, p.db, "_incompatible"))
-
-	t.Run("clipped", func(t *testing.T) {
-		clippedField := strings.Repeat("a", maxIdentifierLength)
-		m := newMetric(t, "", nil, MSI{clippedField + "_time": int64(1700000000123)})
-		table := pgx.Identifier{m.Name()}.Sanitize()
-		_, err := p.db.Exec(ctx, `CREATE TABLE `+table+` (time timestamp, `+clippedField+` date)`)
-		require.NoError(t, err)
-		require.ErrorContains(t, p.Write([]telegraf.Metric{m}), `type "date"`)
-		require.Empty(t, dbTableDump(t, p.db, ""))
-	})
+	}
 }

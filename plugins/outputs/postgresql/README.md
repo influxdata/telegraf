@@ -152,12 +152,12 @@ to use them.
   # log_level = "warn" # trace, debug, info, warn, error, none
 
   ## Convert matching fields to PostgreSQL timestamps. Each format can have
-  ## multiple field names or globs. The first matching format in configuration
-  ## order wins. Put broader patterns after more specific ones.
+  ## multiple field names or globs. Make sure each field matches at most
+  ## one format, as the order of formats is undefined.
   ## Epoch formats (unix, unix_ms, unix_us, unix_ns) accept numbers and numeric
   ## strings. Use a Go time layout for formatted date and time strings.
   # [outputs.postgresql.timestamp_fields]
-  #   "2006-01-02T15:04:05Z07:00" = ["event_time"]
+  #   "2006-01-02T15:04:05Z07:00" = ["event_at"]
   #   unix_ms = ["*_time", "foobar*"]
 ```
 
@@ -239,14 +239,14 @@ exceed `bigint`, and thus cause errors when inserting data.
 
 Use `timestamp_fields` to write selected metric fields to PostgreSQL timestamp
 columns. Each key in the `timestamp_fields` table is an input time format, and
-its value is a list of field names or globs. The first matching entry in table
-order wins for every field. Place more specific entries before broader ones,
-and put the `"*"` entry last when using it as a fallback.
+its value is a list of field names or globs. Make sure each field matches at
+most one format. If a field matches multiple formats, the selected format is
+undefined.
 
 ```toml
 [[outputs.postgresql]]
   [outputs.postgresql.timestamp_fields]
-    "2006-01-02T15:04:05Z07:00" = ["event_time"]
+    "2006-01-02T15:04:05Z07:00" = ["event_at"]
     unix_ms = ["*_time", "foobar*"]
     unix_ns = ["received_at"]
 ```
@@ -258,13 +258,12 @@ converted to nanoseconds. Use a Go time layout for formatted date and time
 strings. A string without a timezone is interpreted in UTC.
 
 The plugin creates new columns as `timestamp with time zone`. For an existing
-`timestamp without time zone` column, the value is written in UTC. An existing
-column of any other type must be migrated to a timestamp type before use.
+`timestamp without time zone` column, the value is written in UTC.
 PostgreSQL timestamps have at most microsecond precision.
 
-Invalid field values are logged and omitted. The plugin skips a metric when
-no fields remain or a timestamp column included in the write requires a value
-and the metric has none. `timestamp_fields` requires `fields_as_jsonb = false`.
+The plugin writes `NULL` for invalid timestamps and skips the metric if no
+fields remain. A `NOT NULL` constraint violation can cause the entire batch for
+that table to fail. `timestamp_fields` requires `fields_as_jsonb = false`.
 
 ### pguint
 

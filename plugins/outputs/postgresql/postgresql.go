@@ -49,7 +49,7 @@ type Postgresql struct {
 	FieldsAsJsonb              bool                    `toml:"fields_as_jsonb"`
 	TimestampColumnName        string                  `toml:"timestamp_column_name"`
 	TimestampColumnType        string                  `toml:"timestamp_column_type"`
-	TimestampFields            timestampFieldRules     `toml:"timestamp_fields"`
+	TimestampFields            map[string][]string     `toml:"timestamp_fields"`
 	CreateTemplates            []*sqltemplate.Template `toml:"create_templates"`
 	AddColumnTemplates         []*sqltemplate.Template `toml:"add_column_templates"`
 	TagTableCreateTemplates    []*sqltemplate.Template `toml:"tag_table_create_templates"`
@@ -95,23 +95,23 @@ func (p *Postgresql) Init() error {
 	}
 
 	p.timestampFieldPatterns = make([]timestampFieldPattern, 0, len(p.TimestampFields))
-	for _, rule := range p.TimestampFields {
-		if rule.Format == "" {
-			return fmt.Errorf("timestamp_fields patterns %q require a non-empty format", rule.Patterns)
+	for format, patterns := range p.TimestampFields {
+		if format == "" {
+			return fmt.Errorf("timestamp_fields patterns %q require a non-empty format", patterns)
 		}
-		if len(rule.Patterns) == 0 {
-			return fmt.Errorf("timestamp_fields format %q requires at least one pattern", rule.Format)
+		if len(patterns) == 0 {
+			return fmt.Errorf("timestamp_fields format %q requires at least one pattern", format)
 		}
-		for _, pattern := range rule.Patterns {
+		for _, pattern := range patterns {
 			if pattern == "" {
-				return fmt.Errorf("timestamp_fields format %q contains an empty pattern", rule.Format)
+				return fmt.Errorf("timestamp_fields format %q contains an empty pattern", format)
 			}
 			// Compile separately so exact names keep literal backslashes.
 			matcher, err := filter.Compile([]string{pattern})
 			if err != nil {
 				return fmt.Errorf("invalid timestamp_fields pattern %q: %w", pattern, err)
 			}
-			p.timestampFieldPatterns = append(p.timestampFieldPatterns, timestampFieldPattern{format: rule.Format, filter: matcher})
+			p.timestampFieldPatterns = append(p.timestampFieldPatterns, timestampFieldPattern{format: format, filter: matcher})
 		}
 	}
 
