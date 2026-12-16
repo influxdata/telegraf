@@ -1,0 +1,9 @@
+[
+  {
+    "@timestamp": "2026-06-17T12:38:00Z",
+    "ecs": {"version": "9.6.0"},
+    "event": {"dataset": "kube_pod", "kind": "metric"},
+    "orchestrator": {"cluster": {"name": "prod-eu"}, "namespace": "monitoring"},
+    "kube_pod": {"restarts": 3}
+  }
+]

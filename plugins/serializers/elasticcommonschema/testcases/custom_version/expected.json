@@ -1,0 +1,9 @@
+[
+  {
+    "@timestamp": "2026-06-17T12:38:00Z",
+    "ecs": {"version": "8.17.0"},
+    "event": {"dataset": "mem", "kind": "metric"},
+    "host": "srv01",
+    "mem": {"used_percent": 42.5}
+  }
+]
