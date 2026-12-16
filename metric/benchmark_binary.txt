@@ -1,0 +1,126 @@
+goos: linux
+goarch: amd64
+pkg: github.com/influxdata/telegraf/metric
+cpu: AMD Ryzen 7 3700X 8-Core Processor             
+BenchmarkSerialize/small-16         	12808754	        93.50 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	12642988	        90.34 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	12649458	        86.60 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	12049986	        92.31 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	12713628	        91.10 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	12619864	        92.14 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	13185091	        92.92 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	12488336	        90.85 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	12650529	        92.46 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/small-16         	13512206	        90.85 ns/op	        56.00 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 5726270	       206.3 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 6437641	       186.7 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 6305101	       187.2 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 5702607	       192.9 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 6294496	       205.6 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 5708426	       205.0 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 5794171	       199.6 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 6319777	       186.7 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 5476192	       211.7 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/typical-16       	 5611122	       207.4 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1207795	       992.0 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1213318	       988.7 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1000000	      1061 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1000000	      1101 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1000000	      1088 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1000000	      1083 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1000000	      1092 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	  969567	      1097 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1218847	       984.1 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/large-16         	 1000000	      1076 ns/op	      1303 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5170766	       229.4 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5065070	       228.6 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5180144	       232.3 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5192407	       231.6 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5454814	       210.7 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5115787	       229.9 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5189468	       231.3 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5119777	       230.7 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5150391	       229.8 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkSerialize/tracking-16      	 5052212	       231.1 ns/op	       213.0 bytes/metric	       0 B/op	       0 allocs/op
+BenchmarkDeserialize/small-16       	 4804428	       249.8 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4827357	       249.3 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4804724	       249.3 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4724767	       253.0 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4835877	       251.8 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4783142	       249.4 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4767619	       248.8 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4798610	       251.2 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4740580	       250.2 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/small-16       	 4821668	       249.2 ns/op	        56.00 bytes/metric	     248 B/op	       7 allocs/op
+BenchmarkDeserialize/typical-16     	 2125837	       563.8 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2105412	       570.4 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2121772	       564.6 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2126944	       561.8 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2076758	       583.1 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2094566	       568.8 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2118804	       564.9 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2105798	       568.9 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2105793	       567.5 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/typical-16     	 2100536	       568.3 ns/op	       213.0 bytes/metric	     848 B/op	      11 allocs/op
+BenchmarkDeserialize/large-16       	  464769	      2353 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  515127	      2311 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  524227	      2340 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  520132	      2347 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  495374	      2324 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  522361	      2337 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  482703	      2339 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  510306	      2312 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  527680	      2433 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/large-16       	  515044	      2403 ns/op	      1303 bytes/metric	    4968 B/op	      45 allocs/op
+BenchmarkDeserialize/tracking-16    	 1915784	       628.4 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1861011	       637.4 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1975900	       611.2 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1975352	       617.9 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1875010	       630.6 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1945347	       645.2 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1978357	       624.2 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1938740	       612.3 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 1999188	       604.0 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkDeserialize/tracking-16    	 2001536	       599.2 ns/op	       213.0 bytes/metric	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/small-16         	 3113070	       384.5 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3138895	       386.3 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3056991	       387.3 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3109484	       389.3 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3026209	       399.4 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3089371	       389.8 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3110841	       388.7 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3105435	       387.6 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3117433	       391.2 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/small-16         	 3079166	       404.6 ns/op	     248 B/op	       7 allocs/op
+BenchmarkRoundtrip/typical-16       	 1204668	       984.1 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1318545	       902.7 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1377160	       869.4 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1348036	       884.5 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1287676	       932.7 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1215136	       966.0 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1368658	       878.2 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1370864	       873.3 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1397889	       856.4 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/typical-16       	 1371877	       877.2 ns/op	     848 B/op	      11 allocs/op
+BenchmarkRoundtrip/large-16         	  316838	      3814 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  312939	      3759 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  310341	      3765 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  314462	      3841 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  305554	      3772 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  298248	      3948 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  315265	      3703 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  311613	      3717 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  332598	      3721 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/large-16         	  339426	      3967 ns/op	    4968 B/op	      45 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1000000	      1056 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1220462	       970.9 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1279790	       940.4 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1304376	       921.9 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1276209	       943.7 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1286215	       932.1 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1305045	       919.8 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1290051	       932.0 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1278630	       934.8 ns/op	     872 B/op	      12 allocs/op
+BenchmarkRoundtrip/tracking-16      	 1292029	       928.6 ns/op	     872 B/op	      12 allocs/op
+PASS
+ok  	github.com/influxdata/telegraf/metric	142.309s
