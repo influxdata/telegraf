@@ -433,7 +433,7 @@ func (c *Chrony) gatherSources(acc telegraf.Accumulator) error {
 			ipU32 := binary.BigEndian.Uint32(sourceData.IPAddr.To4())
 
 			peer = fbchrony.RefidToString(ipU32)
-		} else {
+		} else if c.DNSLookup {
 			peer, err = c.getSourceName(sourceData.IPAddr)
 			if err != nil {
 				return err
@@ -501,7 +501,7 @@ func (c *Chrony) gatherSourceStats(acc telegraf.Accumulator) error {
 			// For example a PPS source or a local GPS receiver.
 			// Then the name of the source is encoded in its RefID
 			peer = fbchrony.RefidToString(sourceStats.RefID)
-		} else {
+		} else if c.DNSLookup {
 			peer, err = c.getSourceName(sourceStats.IPAddr)
 			if err != nil {
 				return err

@@ -1,6 +1,17 @@
 <!-- markdownlint-disable MD013 MD024 -->
 # Changelog
 
+## Unreleased
+
+### Important Changes
+
+- PR [#20456](https://github.com/influxdata/telegraf/pull/20456) makes
+  `inputs.chrony` honor the `dns_lookup` option, which has had no effect since
+  the `chronyc` dependency was dropped. With the documented default of
+  `dns_lookup = false` the `peer` tag of `chrony_sources` and
+  `chrony_sourcestats` now carries the address of the source instead of the
+  name reported by chronyd. Set `dns_lookup = true` to keep the names.
+
 ## v1.41.0 [2026-12-14]
 
 ### Important Changes
