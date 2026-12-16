@@ -183,6 +183,8 @@ func (a *Elasticsearch) Connect() error {
 		c, err = a.newClientV7()
 	case 8:
 		c, err = a.newClientV8()
+	case 9:
+		c, err = a.newClientV9()
 	default:
 		err = fmt.Errorf("server version %q not supported", version)
 	}
