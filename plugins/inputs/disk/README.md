@@ -38,13 +38,8 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## Bind mounts can be ignored with the special 'bind' option.
   # ignore_mount_opts = []
 
-  ## Linux only. Report whether each expected fstab path is mounted.
+  ## Report mount status of fstab entries (Linux only)
   # report_mount_status = false
-
-  ## Path to the fstab file used when report_mount_status is enabled.
-  ## Defaults to /etc/fstab under HOST_MOUNT_PREFIX when set.
-  ## An explicit path is used as-is.
-  # fstab_path = ""
 ```
 
 ### Docker container
@@ -55,6 +50,9 @@ variable to the location of the `/proc` filesystem.  If desired, you can also
 set the `HOST_MOUNT_PREFIX` environment variable to the prefix containing the
 `/proc` directory, when present this variable is stripped from the reported
 `path` tag.
+
+For mount status reporting, set `HOST_ETC=/hostfs/etc` to read the host's
+`fstab` file. The default location is `/etc/fstab`.
 
 ```shell
 docker run -v /:/hostfs:ro -e HOST_MOUNT_PREFIX=/hostfs -e HOST_PROC=/hostfs/proc telegraf

@@ -17,16 +17,22 @@ import (
 //go:embed sample.conf
 var sampleConfig string
 
+type diskPS interface {
+	psutil.PS
+	Partitions(bool) ([]disk.PartitionStat, error)
+}
+
 type Disk struct {
 	MountPoints       []string        `toml:"mount_points"`
 	IgnoreFS          []string        `toml:"ignore_fs"`
 	IgnoreMountOpts   []string        `toml:"ignore_mount_opts"`
 	ReportMountStatus bool            `toml:"report_mount_status"`
-	FstabPath         string          `toml:"fstab_path"`
 	Log               telegraf.Logger `toml:"-"`
 
-	ps                psutil.PS
-	gatherMountStatus func(telegraf.Accumulator) error
+	ps                diskPS
+	fstabPath         string
+	mountPrefix       string
+	statusMountPoints []string
 }
 
 func (*Disk) SampleConfig() string {
@@ -98,7 +104,7 @@ func (ds *Disk) Gather(acc telegraf.Accumulator) error {
 		acc.AddGauge("disk", fields, tags)
 	}
 
-	if ds.gatherMountStatus != nil {
+	if ds.ReportMountStatus {
 		acc.AddError(ds.gatherMountStatus(acc))
 	}
 	return nil

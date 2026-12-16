@@ -1,3 +1,5 @@
+//go:build linux
+
 package disk
 
 import (
@@ -7,8 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/shirou/gopsutil/v4/disk"
 
 	"github.com/influxdata/telegraf"
 )
@@ -22,26 +22,26 @@ var fstabUnescaper = strings.NewReplacer(
 )
 
 func (ds *Disk) initMountStatus() error {
-	prefix := filepath.Join(string(filepath.Separator), os.Getenv("HOST_MOUNT_PREFIX"))
-	if ds.FstabPath == "" {
-		ds.FstabPath = filepath.Join(prefix, "etc", "fstab")
+	etc := os.Getenv("HOST_ETC")
+	if etc == "" {
+		etc = "/etc"
 	}
-	points := slices.Clone(ds.MountPoints)
-	for i, p := range points {
-		points[i] = filepath.Clean(p)
-	}
-	ds.gatherMountStatus = func(acc telegraf.Accumulator) error {
-		mounts, err := disk.Partitions(true)
-		if err != nil {
-			return fmt.Errorf("error reading mount table: %w", err)
-		}
-		return ds.reportMounts(acc, prefix, points, mounts)
+	ds.fstabPath = filepath.Join(etc, "fstab")
+	ds.mountPrefix = filepath.Join("/", os.Getenv("HOST_MOUNT_PREFIX"))
+	ds.statusMountPoints = slices.Clone(ds.MountPoints)
+	for i, p := range ds.statusMountPoints {
+		ds.statusMountPoints[i] = filepath.Clean(p)
 	}
 	return nil
 }
 
-func (ds *Disk) reportMounts(acc telegraf.Accumulator, prefix string, points []string, mounts []disk.PartitionStat) error {
-	f, err := os.Open(ds.FstabPath)
+func (ds *Disk) gatherMountStatus(acc telegraf.Accumulator) error {
+	mounts, err := ds.ps.Partitions(true)
+	if err != nil {
+		return fmt.Errorf("error reading mount table: %w", err)
+	}
+
+	f, err := os.Open(ds.fstabPath)
 	if err != nil {
 		return fmt.Errorf("error reading fstab: %w", err)
 	}
@@ -49,7 +49,7 @@ func (ds *Disk) reportMounts(acc telegraf.Accumulator, prefix string, points []s
 
 	mounted := make(map[string]bool, len(mounts))
 	for _, mount := range mounts {
-		rel, err := filepath.Rel(prefix, mount.Mountpoint)
+		rel, err := filepath.Rel(ds.mountPrefix, mount.Mountpoint)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
 		}
@@ -59,30 +59,31 @@ func (ds *Disk) reportMounts(acc telegraf.Accumulator, prefix string, points []s
 	seen := make(map[string]bool)
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 3 || strings.HasPrefix(fields[0], "#") {
+		columns := strings.Fields(scanner.Text())
+		if len(columns) < 3 || strings.HasPrefix(columns[0], "#") {
 			continue
 		}
-		fs := fields[2]
+		fs := columns[2]
 		switch fs {
 		case "swap", "ignore":
 			continue
 		}
-		path := filepath.Clean(fstabUnescaper.Replace(fields[1]))
+		path := filepath.Clean(fstabUnescaper.Replace(columns[1]))
 		if !filepath.IsAbs(path) || seen[path] || slices.Contains(ds.IgnoreFS, fs) {
 			continue
 		}
-		if len(points) > 0 && !slices.Contains(points, path) {
+		if len(ds.statusMountPoints) > 0 && !slices.Contains(ds.statusMountPoints, path) {
 			continue
 		}
-		if len(fields) > 3 && slices.ContainsFunc(strings.Split(fields[3], ","), func(opt string) bool {
+		if len(columns) > 3 && slices.ContainsFunc(strings.Split(columns[3], ","), func(opt string) bool {
 			return opt == "noauto" || slices.Contains(ds.IgnoreMountOpts, opt)
 		}) {
 			continue
 		}
 		seen[path] = true
-		tags := map[string]string{"path": path, "device": fstabUnescaper.Replace(fields[0]), "fstype": fs}
-		acc.AddGauge("disk_mount_status", map[string]any{"mounted": mounted[path]}, tags)
+		tags := map[string]string{"path": path, "device": fstabUnescaper.Replace(columns[0]), "fstype": fs}
+		fields := map[string]any{"mounted": mounted[path]}
+		acc.AddGauge("disk_mount_status", fields, tags)
 	}
 	return scanner.Err()
 }

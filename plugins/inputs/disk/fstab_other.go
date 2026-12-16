@@ -2,8 +2,18 @@
 
 package disk
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/influxdata/telegraf"
+)
+
+var errMountStatusUnsupported = errors.New("report_mount_status is only supported on Linux")
 
 func (*Disk) initMountStatus() error {
-	return errors.New("report_mount_status is only supported on Linux")
+	return errMountStatusUnsupported
+}
+
+func (*Disk) gatherMountStatus(telegraf.Accumulator) error {
+	return errMountStatusUnsupported
 }
