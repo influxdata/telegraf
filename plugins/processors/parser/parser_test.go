@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -1915,8 +1916,11 @@ func TestTracking(t *testing.T) {
 	for _, tt := range testCases {
 		t.Run(tt.name, func(t *testing.T) {
 			// Create a tracking metric and tap the delivery information
+			var mu sync.Mutex
 			delivered := make([]telegraf.DeliveryInfo, 0, 1)
 			notify := func(di telegraf.DeliveryInfo) {
+				mu.Lock()
+				defer mu.Unlock()
 				delivered = append(delivered, di)
 			}
 
@@ -1952,14 +1956,26 @@ func TestTracking(t *testing.T) {
 			// the original must not be reported while metrics are outstanding.
 			for _, m := range result {
 				if tt.tracked {
-					require.Empty(t, delivered, "original metric delivered too early")
+					mu.Lock()
+					n := len(delivered)
+					mu.Unlock()
+					require.Zero(t, n, "original metric delivered too early")
 				}
 				m.Accept()
 			}
 
-			// Check that the delivery is reported exactly once
-			require.Len(t, delivered, 1)
-			require.True(t, delivered[0].Delivered())
+			// Simulate output acknowledging delivery of metrics and check delivery
+			require.Eventuallyf(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(delivered) == 1
+			}, 1*time.Second, 100*time.Millisecond, "original metric not delivered")
+
+			mu.Lock()
+			info := append([]telegraf.DeliveryInfo(nil), delivered...)
+			mu.Unlock()
+			require.Len(t, info, 1)
+			require.True(t, info[0].Delivered())
 		})
 	}
 }
