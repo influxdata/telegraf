@@ -3,8 +3,10 @@ package postgresql
 import (
 	"fmt"
 	"hash/fnv"
+	"time"
 
 	"github.com/influxdata/telegraf"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/plugins/outputs/postgresql/utils"
 )
 
@@ -68,7 +70,8 @@ type TableSource struct {
 	// This data is used to build out the foreign tag table when enabled.
 	tagSets map[int64][]*telegraf.Tag
 
-	fieldColumns *columnList
+	fieldColumns          *columnList
+	timestampFieldFormats map[string]string
 
 	droppedTagColumns []string
 }
@@ -127,6 +130,7 @@ func NewTableSource(postgresql *Postgresql, schema, name string) *TableSource {
 	}
 	if !postgresql.FieldsAsJsonb {
 		tsrc.fieldColumns = newColumnList()
+		tsrc.timestampFieldFormats = make(map[string]string)
 	}
 	return tsrc
 }
@@ -147,11 +151,24 @@ func (tsrc *TableSource) AddMetric(metric telegraf.Metric) {
 
 	if !tsrc.postgresql.FieldsAsJsonb {
 		for _, f := range metric.FieldList() {
-			tsrc.fieldColumns.Add(tsrc.postgresql.columnFromField(f.Key, f.Value))
+			tsrc.addFieldColumn(f)
 		}
 	}
 
 	tsrc.metrics = append(tsrc.metrics, metric)
+}
+
+func (tsrc *TableSource) addFieldColumn(field *telegraf.Field) {
+	if _, ok := tsrc.fieldColumns.indices[field.Key]; ok {
+		return
+	}
+
+	column := tsrc.postgresql.columnFromField(field.Key, field.Value)
+	if format := tsrc.postgresql.timestampFieldFormat(field.Key); format != "" {
+		column.Type = PgTimestampWithTimeZone
+		tsrc.timestampFieldFormats[field.Key] = format
+	}
+	tsrc.fieldColumns.Add(column)
 }
 
 // Schema returns the database schema the metrics of the source are written to.
@@ -337,7 +354,15 @@ func (tsrc *TableSource) getValues() ([]any, error) {
 		for _, field := range metric.FieldList() {
 			// we might have dropped the field due to the table missing the column & schema updates being turned off
 			if fPos, ok := tsrc.fieldColumns.indices[field.Key]; ok {
-				fieldValues[fPos] = field.Value
+				value := field.Value
+				if format := tsrc.timestampFieldFormats[field.Key]; format != "" {
+					timestamp, err := internal.ParseTimestamp(format, value, time.UTC)
+					if err != nil {
+						continue
+					}
+					value = timestamp.UTC()
+				}
+				fieldValues[fPos] = value
 				fieldsEmpty = false
 			}
 		}

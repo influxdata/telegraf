@@ -19,6 +19,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/filter"
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/logger"
 	"github.com/influxdata/telegraf/plugins/outputs"
@@ -48,6 +49,7 @@ type Postgresql struct {
 	FieldsAsJsonb              bool                    `toml:"fields_as_jsonb"`
 	TimestampColumnName        string                  `toml:"timestamp_column_name"`
 	TimestampColumnType        string                  `toml:"timestamp_column_type"`
+	TimestampFields            map[string][]string     `toml:"timestamp_fields"`
 	CreateTemplates            []*sqltemplate.Template `toml:"create_templates"`
 	AddColumnTemplates         []*sqltemplate.Template `toml:"add_column_templates"`
 	TagTableCreateTemplates    []*sqltemplate.Template `toml:"tag_table_create_templates"`
@@ -76,6 +78,13 @@ type Postgresql struct {
 	tagIDColumn      utils.Column
 	fieldsJSONColumn utils.Column
 	tagsJSONColumn   utils.Column
+
+	timestampFieldPatterns []timestampFieldPattern
+}
+
+type timestampFieldPattern struct {
+	format string
+	filter filter.Filter
 }
 
 func (*Postgresql) SampleConfig() string {
@@ -85,6 +94,22 @@ func (*Postgresql) SampleConfig() string {
 func (p *Postgresql) Init() error {
 	if p.TagCacheSize < 0 {
 		return errors.New("invalid tag_cache_size")
+	}
+
+	p.timestampFieldPatterns = make([]timestampFieldPattern, 0, len(p.TimestampFields))
+	for format, patterns := range p.TimestampFields {
+		if format == "" {
+			return errors.New("timestamp_fields requires a non-empty format")
+		}
+
+		matcher, err := filter.Compile(patterns)
+		if err != nil {
+			return fmt.Errorf("error compiling timestamp_fields for %q: %w", format, err)
+		}
+		if matcher == nil {
+			continue
+		}
+		p.timestampFieldPatterns = append(p.timestampFieldPatterns, timestampFieldPattern{format: format, filter: matcher})
 	}
 
 	// Set the time-column name
@@ -339,7 +364,12 @@ func (p *Postgresql) writeSequential(tableSources map[tableKey]*TableSource) err
 			}
 		}
 		if len(tableSource.skipped) > 0 {
-			rejectErrs = append(rejectErrs, fmt.Errorf("skipped %d metric(s) of table %q due to missing columns", len(tableSource.skipped), tableSource.Name()))
+			reason := "missing columns"
+			if len(tableSource.timestampFieldFormats) > 0 {
+				reason += " or invalid timestamp fields"
+			}
+			rejectErrs = append(rejectErrs, fmt.Errorf("skipped %d metric(s) of table %q due to %s",
+				len(tableSource.skipped), tableSource.Name(), reason))
 		}
 		// savepoints do not need to be committed (released), so save the round trip and skip it
 	}
@@ -554,6 +584,15 @@ func tagTempTableName(schema, name string) string {
 	h.Write([]byte{0})
 	h.Write([]byte(name))
 	return fmt.Sprintf("telegraf_%016x_temp", h.Sum64())
+}
+
+func (p *Postgresql) timestampFieldFormat(name string) string {
+	for _, candidate := range p.timestampFieldPatterns {
+		if candidate.filter.Match(name) {
+			return candidate.format
+		}
+	}
+	return ""
 }
 
 func newPostgresql() *Postgresql {
