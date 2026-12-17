@@ -45,6 +45,7 @@ type KafkaConsumer struct {
 	Topics                               []string        `toml:"topics"`
 	TopicRegexps                         []string        `toml:"topic_regexps"`
 	TopicTag                             string          `toml:"topic_tag"`
+	MsgKeyAsTag                          string          `toml:"msg_key_as_tag"`
 	MsgHeadersAsTags                     []string        `toml:"msg_headers_as_tags"`
 	MsgHeaderAsMetricName                string          `toml:"msg_header_as_metric_name"`
 	TimestampSource                      string          `toml:"timestamp_source"`
@@ -74,6 +75,7 @@ type KafkaConsumer struct {
 type consumerGroupHandler struct {
 	maxMessageLen         int
 	topicTag              string
+	msgKeyTag             string
 	msgHeadersToTags      map[string]bool
 	msgHeaderToMetricName string
 	timestampSource       string
@@ -248,6 +250,7 @@ func (k *KafkaConsumer) Start(acc telegraf.Accumulator) error {
 			handler := newConsumerGroupHandler(acc, k.MaxUndeliveredMessages, k.parser, k.Log)
 			handler.maxMessageLen = k.MaxMessageLen
 			handler.topicTag = k.TopicTag
+			handler.msgKeyTag = k.MsgKeyAsTag
 			handler.msgHeaderToMetricName = k.MsgHeaderAsMetricName
 			// if message headers list specified, put it as map to handler
 			msgHeadersMap := make(map[string]bool, len(k.MsgHeadersAsTags))
@@ -541,6 +544,13 @@ func (h *consumerGroupHandler) handle(session sarama.ConsumerGroupSession, msg *
 	if len(h.topicTag) > 0 {
 		for _, metric := range metrics {
 			metric.AddTag(h.topicTag, msg.Topic)
+		}
+	}
+
+	// Add message key as tag with msgKeyTag name specified in the config
+	if h.msgKeyTag != "" && len(msg.Key) > 0 {
+		for _, metric := range metrics {
+			metric.AddTag(h.msgKeyTag, string(msg.Key))
 		}
 	}
 
