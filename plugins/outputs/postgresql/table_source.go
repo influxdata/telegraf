@@ -104,7 +104,8 @@ func NewTableSources(p *Postgresql, metrics []telegraf.Metric) map[tableKey]*Tab
 			tsrc = NewTableSource(p, schema, m.Name())
 			tableSources[key] = tsrc
 		}
-		tsrc.addMetricWithIndex(m, i)
+		tsrc.AddMetric(m)
+		tsrc.batchIndices = append(tsrc.batchIndices, i)
 	}
 
 	return tableSources
@@ -129,25 +130,12 @@ func NewTableSource(postgresql *Postgresql, schema, name string) *TableSource {
 	}
 	if !postgresql.FieldsAsJsonb {
 		tsrc.fieldColumns = newColumnList()
-		if len(postgresql.TimestampFields) > 0 {
-			tsrc.timestampFieldFormats = make(map[string]string)
-		}
+		tsrc.timestampFieldFormats = make(map[string]string)
 	}
 	return tsrc
 }
 
 func (tsrc *TableSource) AddMetric(metric telegraf.Metric) {
-	index := 0
-	if n := len(tsrc.batchIndices); n > 0 {
-		index = tsrc.batchIndices[n-1] + 1
-	}
-	tsrc.addMetricWithIndex(metric, index)
-}
-
-func (tsrc *TableSource) addMetricWithIndex(metric telegraf.Metric, batchIndex int) {
-	tsrc.metrics = append(tsrc.metrics, metric)
-	tsrc.batchIndices = append(tsrc.batchIndices, batchIndex)
-
 	if tsrc.postgresql.TagsAsForeignKeys {
 		tagID := utils.GetTagID(metric)
 		if _, ok := tsrc.tagSets[tagID]; !ok {
@@ -166,6 +154,8 @@ func (tsrc *TableSource) addMetricWithIndex(metric telegraf.Metric, batchIndex i
 			tsrc.addFieldColumn(f)
 		}
 	}
+
+	tsrc.metrics = append(tsrc.metrics, metric)
 }
 
 func (tsrc *TableSource) addFieldColumn(field *telegraf.Field) {
@@ -174,11 +164,9 @@ func (tsrc *TableSource) addFieldColumn(field *telegraf.Field) {
 	}
 
 	column := tsrc.postgresql.columnFromField(field.Key, field.Value)
-	if tsrc.timestampFieldFormats != nil {
-		if format := tsrc.postgresql.timestampFieldFormat(field.Key); format != "" {
-			column.Type = PgTimestampWithTimeZone
-			tsrc.timestampFieldFormats[field.Key] = format
-		}
+	if format := tsrc.postgresql.timestampFieldFormat(field.Key); format != "" {
+		column.Type = PgTimestampWithTimeZone
+		tsrc.timestampFieldFormats[field.Key] = format
 	}
 	tsrc.fieldColumns.Add(column)
 }

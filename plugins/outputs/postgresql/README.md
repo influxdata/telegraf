@@ -154,6 +154,7 @@ to use them.
   ## Convert matching fields to PostgreSQL timestamps. Each format can have
   ## multiple field names or globs. Make sure each field matches at most
   ## one format, as the order of formats is undefined.
+  ## Timestamp conversion is disabled when fields_as_jsonb is true.
   ## Epoch formats (unix, unix_ms, unix_us, unix_ns) accept numbers and numeric
   ## strings. Use a Go time layout for formatted date and time strings.
   # [outputs.postgresql.timestamp_fields]
@@ -263,7 +264,8 @@ PostgreSQL timestamps have at most microsecond precision.
 
 The plugin writes `NULL` for invalid timestamps and skips the metric if no
 fields remain. A `NOT NULL` constraint violation can cause the entire batch for
-that table to fail. `timestamp_fields` requires `fields_as_jsonb = false`.
+that table to fail. When `fields_as_jsonb = true`, the plugin stores the
+original field values in the JSONB column without converting timestamps.
 
 ### pguint
 

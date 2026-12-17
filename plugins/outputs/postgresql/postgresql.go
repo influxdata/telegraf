@@ -82,6 +82,11 @@ type Postgresql struct {
 	timestampFieldPatterns []timestampFieldPattern
 }
 
+type timestampFieldPattern struct {
+	format string
+	filter filter.Filter
+}
+
 func (*Postgresql) SampleConfig() string {
 	return sampleConfig
 }
@@ -90,29 +95,21 @@ func (p *Postgresql) Init() error {
 	if p.TagCacheSize < 0 {
 		return errors.New("invalid tag_cache_size")
 	}
-	if len(p.TimestampFields) > 0 && p.FieldsAsJsonb {
-		return errors.New("timestamp_fields cannot be used with fields_as_jsonb")
-	}
 
 	p.timestampFieldPatterns = make([]timestampFieldPattern, 0, len(p.TimestampFields))
 	for format, patterns := range p.TimestampFields {
 		if format == "" {
-			return fmt.Errorf("timestamp_fields patterns %q require a non-empty format", patterns)
+			return errors.New("timestamp_fields requires a non-empty format")
 		}
-		if len(patterns) == 0 {
-			return fmt.Errorf("timestamp_fields format %q requires at least one pattern", format)
+
+		matcher, err := filter.Compile(patterns)
+		if err != nil {
+			return fmt.Errorf("error compiling timestamp_fields for %q: %w", format, err)
 		}
-		for _, pattern := range patterns {
-			if pattern == "" {
-				return fmt.Errorf("timestamp_fields format %q contains an empty pattern", format)
-			}
-			// Compile separately so exact names keep literal backslashes.
-			matcher, err := filter.Compile([]string{pattern})
-			if err != nil {
-				return fmt.Errorf("invalid timestamp_fields pattern %q: %w", pattern, err)
-			}
-			p.timestampFieldPatterns = append(p.timestampFieldPatterns, timestampFieldPattern{format: format, filter: matcher})
+		if matcher == nil {
+			continue
 		}
+		p.timestampFieldPatterns = append(p.timestampFieldPatterns, timestampFieldPattern{format: format, filter: matcher})
 	}
 
 	// Set the time-column name
@@ -587,6 +584,15 @@ func tagTempTableName(schema, name string) string {
 	h.Write([]byte{0})
 	h.Write([]byte(name))
 	return fmt.Sprintf("telegraf_%016x_temp", h.Sum64())
+}
+
+func (p *Postgresql) timestampFieldFormat(name string) string {
+	for _, candidate := range p.timestampFieldPatterns {
+		if candidate.filter.Match(name) {
+			return candidate.format
+		}
+	}
+	return ""
 }
 
 func newPostgresql() *Postgresql {
