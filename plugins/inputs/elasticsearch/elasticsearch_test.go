@@ -3,6 +3,7 @@ package elasticsearch
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -370,4 +371,90 @@ func newElasticsearchWithClient() *Elasticsearch {
 	es := newElasticsearch()
 	es.client = &http.Client{}
 	return es
+}
+
+func TestGatherRecoveryStats(t *testing.T) {
+	tests := []struct {
+		name       string
+		enabled    bool
+		local      bool
+		masterOnly bool
+		master     string
+		wantError  string
+		wantStats  bool
+	}{
+		{name: "disabled", local: true, masterOnly: true},
+		{name: "local master", enabled: true, local: true, masterOnly: true, master: IsMasterResult, wantStats: true},
+		{name: "local non-master", enabled: true, local: true, masterOnly: true, master: IsNotMasterResult},
+		{name: "master lookup failed", enabled: true, local: true, masterOnly: true, wantError: "status-code 503"},
+		{name: "master restriction disabled", enabled: true, local: true, wantStats: true},
+		{name: "non-local", enabled: true, masterOnly: true, wantStats: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body string
+				switch r.URL.RequestURI() {
+				case "/_nodes/_local/name":
+					body = `{"nodes":{"SDFsfSDFsdfFSDSDfSFDSDF":{"name":"test.host.com"}}}`
+				case "/_cat/master":
+					if tt.master == "" {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					body = tt.master
+				case statsPathLocal, statsPath:
+					body = "{}"
+				case "/_recovery?active_only=true&detailed=true":
+					if !tt.wantStats || r.Method != http.MethodGet {
+						t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+					}
+					body = recoveryStatsResponse
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				if _, err := io.WriteString(w, body); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+
+			es := newElasticsearchWithClient()
+			es.Servers = []string{server.URL}
+			es.Local = tt.local
+			es.ClusterStatsOnlyFromMaster = tt.masterOnly
+			es.RecoveryStats = tt.enabled
+
+			var acc testutil.Accumulator
+			err := acc.GatherError(es.Gather)
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+			} else {
+				require.NoError(t, err)
+			}
+			if !tt.wantStats {
+				require.Empty(t, acc.Metrics)
+				return
+			}
+			require.Len(t, acc.Metrics, 2)
+			acc.AssertContainsTaggedFields(t, "elasticsearch_recovery", map[string]any{
+				"total_time_in_millis": int64(1234),
+				"files_recovered":      int64(3), "files_total": int64(8), "files_percent": 37.5,
+				"bytes_recovered": int64(2147483648), "bytes_total": int64(4294967296), "bytes_percent": 50.0,
+				"translog_recovered": int64(0), "translog_total": int64(-1), "translog_percent": -1.0,
+			}, map[string]string{
+				"index_name": "logs", "shard_name": "1", "type": "replica",
+				"recovery_type": "PEER", "stage": "INDEX",
+				"source_name": "node-a", "source_host": "a.internal", "source_ip": "10.0.0.1",
+				"target_name": "node-b", "target_host": "b.internal", "target_ip": "10.0.0.2",
+			})
+			require.Equal(t, "primary", acc.Metrics[1].Tags["type"])
+			require.NotContains(t, acc.Metrics[1].Tags, "source_name")
+			require.InDelta(t, 100.0, acc.Metrics[1].Fields["files_percent"], 0.001)
+			require.InDelta(t, 25.0, acc.Metrics[1].Fields["translog_percent"], 0.001)
+		})
+	}
 }

@@ -45,6 +45,7 @@ type Elasticsearch struct {
 	ClusterStats               bool              `toml:"cluster_stats"`
 	ClusterStatsOnlyFromMaster bool              `toml:"cluster_stats_only_from_master"`
 	EnrichStats                bool              `toml:"enrich_stats"`
+	RecoveryStats              bool              `toml:"recovery_stats"`
 	IndicesInclude             []string          `toml:"indices_include"`
 	IndicesLevel               string            `toml:"indices_level"`
 	NodeStats                  []string          `toml:"node_stats"`
@@ -173,7 +174,8 @@ func (e *Elasticsearch) Gather(acc telegraf.Accumulator) error {
 		e.client = client
 	}
 
-	if e.ClusterStats || len(e.IndicesInclude) > 0 || len(e.IndicesLevel) > 0 {
+	masterOnly := e.Local && e.ClusterStatsOnlyFromMaster
+	if e.ClusterStats || len(e.IndicesInclude) > 0 || len(e.IndicesLevel) > 0 || (e.RecoveryStats && masterOnly) {
 		var wgC sync.WaitGroup
 		wgC.Add(len(e.Servers))
 
@@ -231,14 +233,15 @@ func (e *Elasticsearch) Gather(acc telegraf.Accumulator) error {
 				}
 			}
 
-			if e.ClusterStats && (e.serverInfo[s].isMaster() || !e.ClusterStatsOnlyFromMaster || !e.Local) {
+			gatherCluster := !masterOnly || e.serverInfo[s].isMaster()
+			if e.ClusterStats && gatherCluster {
 				if err := e.gatherClusterStats(s+"/_cluster/stats", acc); err != nil {
 					acc.AddError(errors.New(mask.ReplaceAllString(err.Error(), "http(s)://XXX:XXX@")))
 					return
 				}
 			}
 
-			if len(e.IndicesInclude) > 0 && (e.serverInfo[s].isMaster() || !e.ClusterStatsOnlyFromMaster || !e.Local) {
+			if len(e.IndicesInclude) > 0 && gatherCluster {
 				if e.IndicesLevel != "shards" {
 					if err := e.gatherIndicesStats(s+"/"+strings.Join(e.IndicesInclude, ",")+"/_stats", acc); err != nil {
 						acc.AddError(errors.New(mask.ReplaceAllString(err.Error(), "http(s)://XXX:XXX@")))
@@ -256,6 +259,12 @@ func (e *Elasticsearch) Gather(acc telegraf.Accumulator) error {
 				if err := e.gatherEnrichStats(s+"/_enrich/_stats", acc); err != nil {
 					acc.AddError(errors.New(mask.ReplaceAllString(err.Error(), "http(s)://XXX:XXX@")))
 					return
+				}
+			}
+
+			if e.RecoveryStats && gatherCluster {
+				if err := e.gatherRecoveryStats(s+"/_recovery?active_only=true&detailed=true", acc); err != nil {
+					acc.AddError(errors.New(mask.ReplaceAllString(err.Error(), "http(s)://XXX:XXX@")))
 				}
 			}
 		}(serv, acc)
@@ -731,7 +740,7 @@ func (e *Elasticsearch) compileIndexMatchers() (map[string]filter.Filter, error)
 }
 
 func (i serverInfo) isMaster() bool {
-	return i.nodeID == i.masterID
+	return i.nodeID != "" && i.nodeID == i.masterID
 }
 
 // perform status mapping
