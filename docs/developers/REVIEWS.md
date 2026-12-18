@@ -155,7 +155,7 @@ require.Equal(t, lhs, rhs) # good
 
 The config file is the primary interface and should be carefully scrutinized.
 
-Ensure the example configuration and [README](/plugins/inputs/EXAMPLE_README.md)
+Ensure the example configuration and [README](/plugins/inputs/example/README.md)
 match with the current standards.
 
 READMEs should:
