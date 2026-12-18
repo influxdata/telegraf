@@ -3,8 +3,9 @@
 This plugin queries endpoints of a [Elasticsearch][elastic] instance to obtain
 [node statistics][node_stats] and optionally [cluster-health][cluster_health]
 metrics.
-Additionally, the plugin is able to query [cluster][cluster_stats],
-[indices and shard][indices_stats] statistics for the master node.
+The plugin can also collect [cluster statistics][cluster_stats],
+[index and shard statistics][indices_stats] and
+[active shard recoveries][recovery].
 
 > [!NOTE]
 > Specific statistics information can change between Elasticsearch versions. In
@@ -21,6 +22,7 @@ Additionally, the plugin is able to query [cluster][cluster_stats],
 [cluster_health]: https://www.elastic.co/guide/en/elasticsearch/reference/current/cluster-health.html
 [cluster_stats]: https://www.elastic.co/guide/en/elasticsearch/reference/current/cluster-stats.html
 [indices_stats]: https://www.elastic.co/guide/en/elasticsearch/reference/current/indices-stats.html
+[recovery]: https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-recovery
 
 ## Global configuration options <!-- @/docs/includes/plugin_config.md -->
 
@@ -60,9 +62,12 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## Set cluster_stats to true when you want to obtain cluster stats.
   cluster_stats = false
 
-  ## Only gather cluster_stats from the master node.
-  ## To work this require local = true
+  ## Gather cluster, index and recovery stats only from the elected master.
+  ## This setting requires local = true.
   cluster_stats_only_from_master = true
+
+  ## Gather progress for each active shard recovery across all indices.
+  # recovery_stats = false
 
   ## Gather stats from the enrich API
   # enrich_stats = false
@@ -107,6 +112,11 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## 'num_most_recent_indices' amount of most  recent indices.
   # num_most_recent_indices = 0
 ```
+
+With `recovery_stats = true`, the plugin reports one metric per active shard
+recovery across all indices, independent of `indices_include`. Set both
+`local = true` and `cluster_stats_only_from_master = true` to collect these
+metrics only on the elected master.
 
 ## Metrics
 
@@ -884,4 +894,35 @@ Emitted when the appropriate `shards_stats` options are set.
     - warmer_total (float)
     - warmer_total_time_in_millis (float)
 
+Emitted when `recovery_stats = true`:
+
+- elasticsearch_recovery
+  - tags:
+    - index_name
+    - shard_name (shard ID)
+    - type (primary or replica)
+    - recovery_type
+    - stage
+    - source_name (when available)
+    - source_host (when available)
+    - source_ip (when available)
+    - target_name
+    - target_host
+    - target_ip (when available)
+  - fields:
+    - total_time_in_millis (integer)
+    - files_recovered (integer)
+    - files_total (integer)
+    - files_percent (float)
+    - bytes_recovered (integer)
+    - bytes_total (integer)
+    - bytes_percent (float)
+    - translog_recovered (integer)
+    - translog_total (integer)
+    - translog_percent (float)
+
 ## Example Output
+
+```text
+elasticsearch_recovery,index_name=logs,recovery_type=PEER,shard_name=1,source_host=a.internal,source_ip=10.0.0.1,source_name=node-a,stage=INDEX,target_host=b.internal,target_ip=10.0.0.2,target_name=node-b,type=replica bytes_percent=50,bytes_recovered=2147483648i,bytes_total=4294967296i,files_percent=37.5,files_recovered=3i,files_total=8i,total_time_in_millis=1234i,translog_percent=-1,translog_recovered=0i,translog_total=-1i 1797592807000000000
+```

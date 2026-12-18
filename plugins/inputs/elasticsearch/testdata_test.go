@@ -5914,3 +5914,29 @@ var clusterIndicesReplicaShardsExpected = map[string]any{
 	"warmer_total":                           float64(3),
 	"warmer_total_time_in_millis":            float64(0),
 }
+
+const recoveryStatsResponse = `{
+  "logs": {
+    "shards": [{
+      "id": 1, "type": "PEER", "stage": "INDEX", "primary": false,
+      "total_time_in_millis": 1234,
+      "source": {"name": "node-a", "host": "a.internal", "ip": "10.0.0.1"},
+      "target": {"name": "node-b", "host": "b.internal", "ip": "10.0.0.2"},
+      "index": {
+        "files": {"recovered": 3, "total": 8, "percent": "37.5%"},
+        "size": {"recovered_in_bytes": 2147483648, "total_in_bytes": 4294967296, "percent": "50.0%"}
+      },
+      "translog": {"recovered": 0, "total": -1, "percent": "-1.0%"}
+    }, {
+      "id": 0, "type": "SNAPSHOT", "stage": "TRANSLOG", "primary": true,
+      "total_time_in_millis": 3456,
+      "source": {"repository": "backups", "snapshot": "daily"},
+      "target": {"name": "node-c", "host": "10.0.0.3"},
+      "index": {
+        "files": {"recovered": 0, "total": 2, "reused": 2, "percent": 100},
+        "size": {"recovered_in_bytes": 0, "total_in_bytes": 1024, "percent": "100.0%"}
+      },
+      "translog": {"recovered": 1, "total": 4, "percent": "25.0%"}
+    }]
+  }
+}`
