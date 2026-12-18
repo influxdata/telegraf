@@ -397,7 +397,7 @@ func TestGatherRecoveryStats(t *testing.T) {
 				var body string
 				switch r.URL.RequestURI() {
 				case "/_nodes/_local/name":
-					body = nodeStatsResponse
+					body = `{"nodes":{"SDFsfSDFsdfFSDSDfSFDSDF":{"name":"test.host.com"}}}`
 				case "/_cat/master":
 					if tt.master == "" {
 						w.WriteHeader(http.StatusServiceUnavailable)
