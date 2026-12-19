@@ -274,6 +274,7 @@ Counters
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			log.Printf("running #%d\n", i)
 			pf := &PF{
+				pfctlCommand: "pfctl",
 				infoFunc: func() (string, error) {
 					return tt.TestInput, nil
 				},
