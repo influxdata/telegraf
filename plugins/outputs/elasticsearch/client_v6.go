@@ -46,7 +46,7 @@ func (a *Elasticsearch) newClientV6() (client, error) {
 		}
 		client.encoder = encoder
 	}
-	if a.EnableSniffer {
+	if interval := a.discoveryInterval(); interval > 0 {
 		if err := c.DiscoverNodes(); err != nil {
 			return nil, fmt.Errorf("discovering Elasticsearch nodes failed: %w", err)
 		}
@@ -55,7 +55,7 @@ func (a *Elasticsearch) newClientV6() (client, error) {
 		ctx, cancel := context.WithCancel(context.Background())
 		client.cancelDiscovery = cancel
 		client.discoveryWG.Go(func() {
-			startDiscovery(ctx, c.DiscoverNodes, a.Log)
+			startDiscovery(ctx, interval, c.DiscoverNodes, a.Log)
 		})
 	}
 	return client, nil

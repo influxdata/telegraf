@@ -225,9 +225,20 @@ func preserveConnectionPool[Connection, Selector, Pool any](newPool func([]Conne
 	}
 }
 
+// discoveryInterval returns zero when node discovery is disabled.
+func (a *Elasticsearch) discoveryInterval() time.Duration {
+	if !a.EnableSniffer {
+		return 0
+	}
+	if a.DiscoveryInterval == 0 {
+		return 15 * time.Minute
+	}
+	return time.Duration(a.DiscoveryInterval)
+}
+
 // startDiscovery runs periodic discovery for v6 and v7 until canceled.
-func startDiscovery(ctx context.Context, discover func() error, log telegraf.Logger) {
-	ticker := time.NewTicker(15 * time.Minute)
+func startDiscovery(ctx context.Context, interval time.Duration, discover func() error, log telegraf.Logger) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {

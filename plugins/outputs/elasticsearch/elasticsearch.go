@@ -39,6 +39,7 @@ type Elasticsearch struct {
 	AuthBearerToken     config.Secret   `toml:"auth_bearer_token"`
 	DefaultPipeline     string          `toml:"default_pipeline"`
 	DefaultTagValue     string          `toml:"default_tag_value"`
+	DiscoveryInterval   config.Duration `toml:"discovery_interval"`
 	EnableGzip          bool            `toml:"enable_gzip"`
 	EnableSniffer       bool            `toml:"enable_sniffer"`
 	FloatHandling       string          `toml:"float_handling"`
@@ -79,6 +80,10 @@ func (a *Elasticsearch) Init() error {
 	}
 	if a.IndexName == "" {
 		return errors.New("no 'index_name' defined")
+	}
+
+	if a.DiscoveryInterval < 0 {
+		return errors.New("'discovery_interval' must not be negative")
 	}
 
 	// Determine if we should process NaN and inf values

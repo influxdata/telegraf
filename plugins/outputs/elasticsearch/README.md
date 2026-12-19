@@ -263,6 +263,9 @@ to use them.
   ## Set to true to ask Elasticsearch a list of all cluster nodes,
   ## thus it is not necessary to list all nodes in the urls config option
   enable_sniffer = false
+  ## Interval between node discovery requests when enable_sniffer is true.
+  ## A value of "0s" uses the default of 15 minutes.
+  # discovery_interval = "15m"
   ## Set to true to enable gzip compression
   enable_gzip = false
   ## Set the interval to check if the Elasticsearch nodes are available
@@ -385,11 +388,13 @@ the `default_tag_value` will be used instead.
 ### Optional parameters
 
 * `timeout`: Elasticsearch client timeout, defaults to "5s" if not set.
-* `enable_sniffer`: Set to true to let the client discover cluster
-  nodes every 15 minutes. The v5 client does not support
-  discovery; the plugin logs a warning and ignores this option.
+* `enable_sniffer`: Set to true to discover cluster nodes on connection and
+  periodically afterward. The v5 client ignores this option and logs a warning.
   The v6 client selects nodes with both the `data` and `ingest` roles. The v7
   and v8 clients exclude dedicated master nodes.
+* `discovery_interval`: Time between node discovery requests when
+  `enable_sniffer` is true. Omitting the interval or setting it to `"0s"`
+  uses the default of 15 minutes. Negative durations are invalid.
 * `health_check_interval`: Set the interval to check if the nodes are available,
   in seconds. Setting to 0 will disable the health check (not recommended in
   production).
