@@ -4,11 +4,43 @@ import (
 	"log"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf/plugins/common/sudo"
 	"github.com/influxdata/telegraf/testutil"
 )
+
+// Output of "pfctl -s info" on OPNsense 26.7.11 (FreeBSD 15.1), which also
+// prints the map-failed and translate counters.
+const pfctlInfoFreeBSD15 = `Status: Enabled for 0 days 06:35:30           Debug: Urgent
+
+State Table                          Total             Rate
+  current entries                       83
+  searches                          653257           27.5/s
+  inserts                            43358            1.8/s
+  removals                           43275            1.8/s
+Counters
+  match                              45464            1.9/s
+  bad-offset                             0            0.0/s
+  fragment                               0            0.0/s
+  short                               1440            0.1/s
+  normalize                              0            0.0/s
+  memory                                 0            0.0/s
+  bad-timestamp                          0            0.0/s
+  congestion                             0            0.0/s
+  ip-option                              2            0.0/s
+  proto-cksum                            0            0.0/s
+  state-mismatch                         0            0.0/s
+  state-insert                           0            0.0/s
+  state-limit                            0            0.0/s
+  src-limit                              0            0.0/s
+  synproxy                               0            0.0/s
+  map-failed                             0            0.0/s
+  translate                              0            0.0/s
+`
 
 type measurementResult struct {
 	tags   map[string]string
@@ -269,6 +301,86 @@ Counters
 				}
 				n++
 			}
+		})
+	}
+}
+
+func TestPfFreeBSD15Output(t *testing.T) {
+	// A set command skips the lookup of pfctl, which is not installed on
+	// every test host.
+	pf := &PF{
+		pfctlCommand: "pfctl",
+		infoFunc: func() (string, error) {
+			return pfctlInfoFreeBSD15, nil
+		},
+	}
+	acc := &testutil.Accumulator{}
+	require.NoError(t, acc.GatherError(pf.Gather))
+	require.Len(t, acc.Metrics, 1)
+	require.Equal(t, map[string]any{
+		"entries":        int64(83),
+		"searches":       int64(653257),
+		"inserts":        int64(43358),
+		"removals":       int64(43275),
+		"match":          int64(45464),
+		"bad-offset":     int64(0),
+		"fragment":       int64(0),
+		"short":          int64(1440),
+		"normalize":      int64(0),
+		"memory":         int64(0),
+		"bad-timestamp":  int64(0),
+		"congestion":     int64(0),
+		"ip-option":      int64(2),
+		"proto-cksum":    int64(0),
+		"state-mismatch": int64(0),
+		"state-insert":   int64(0),
+		"state-limit":    int64(0),
+		"src-limit":      int64(0),
+		"synproxy":       int64(0),
+	}, acc.Metrics[0].Fields)
+}
+
+func TestPfGatherDoesNotReusePreviousValues(t *testing.T) {
+	searchesLine := "  searches                          653257           27.5/s\n"
+	require.Contains(t, pfctlInfoFreeBSD15, searchesLine)
+	counters := strings.Index(pfctlInfoFreeBSD15, "Counters\n")
+	require.Positive(t, counters)
+
+	tests := []struct {
+		name     string
+		output   string
+		expected error
+	}{
+		{
+			name:     "line missing after a complete output",
+			output:   strings.Replace(pfctlInfoFreeBSD15, searchesLine, "", 1),
+			expected: errMissingData("searches"),
+		},
+		{
+			name:     "stanza missing after a complete output",
+			output:   pfctlInfoFreeBSD15[:counters],
+			expected: errParseHeader,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output := pfctlInfoFreeBSD15
+			pf := &PF{
+				pfctlCommand: "pfctl",
+				infoFunc: func() (string, error) {
+					return output, nil
+				},
+			}
+
+			acc := &testutil.Accumulator{}
+			require.NoError(t, acc.GatherError(pf.Gather))
+			require.Len(t, acc.Metrics, 1)
+
+			output = tt.output
+			acc = &testutil.Accumulator{}
+			require.EqualError(t, acc.GatherError(pf.Gather), tt.expected.Error())
+			require.Empty(t, acc.Metrics)
 		})
 	}
 }

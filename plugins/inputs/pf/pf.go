@@ -37,27 +37,27 @@ var (
 		},
 	}
 	stateTable = []*entry{
-		{"entries", "current entries", -1},
-		{"searches", "searches", -1},
-		{"inserts", "inserts", -1},
-		{"removals", "removals", -1},
+		{"entries", "current entries"},
+		{"searches", "searches"},
+		{"inserts", "inserts"},
+		{"removals", "removals"},
 	}
 	counterTable = []*entry{
-		{"match", "match", -1},
-		{"bad-offset", "bad-offset", -1},
-		{"fragment", "fragment", -1},
-		{"short", "short", -1},
-		{"normalize", "normalize", -1},
-		{"memory", "memory", -1},
-		{"bad-timestamp", "bad-timestamp", -1},
-		{"congestion", "congestion", -1},
-		{"ip-option", "ip-option", -1},
-		{"proto-cksum", "proto-cksum", -1},
-		{"state-mismatch", "state-mismatch", -1},
-		{"state-insert", "state-insert", -1},
-		{"state-limit", "state-limit", -1},
-		{"src-limit", "src-limit", -1},
-		{"synproxy", "synproxy", -1},
+		{"match", "match"},
+		{"bad-offset", "bad-offset"},
+		{"fragment", "fragment"},
+		{"short", "short"},
+		{"normalize", "normalize"},
+		{"memory", "memory"},
+		{"bad-timestamp", "bad-timestamp"},
+		{"congestion", "congestion"},
+		{"ip-option", "ip-option"},
+		{"proto-cksum", "proto-cksum"},
+		{"state-mismatch", "state-mismatch"},
+		{"state-insert", "state-insert"},
+		{"state-limit", "state-limit"},
+		{"src-limit", "src-limit"},
+		{"synproxy", "synproxy"},
 	}
 )
 
@@ -77,13 +77,11 @@ type PF struct {
 type pfctlOutputStanza struct {
 	headerRE  *regexp.Regexp
 	parseFunc func([]string, map[string]any) error
-	found     bool
 }
 
 type entry struct {
 	field      string
 	pfctlTitle string
-	value      int64
 }
 
 func (*PF) SampleConfig() string {
@@ -117,10 +115,13 @@ func errMissingData(tag string) error {
 
 func parsePfctlOutput(pfoutput string, acc telegraf.Accumulator) error {
 	fields := make(map[string]any)
+	// Tracked per call, because the stanza definitions are shared by every
+	// plugin instance and every gather.
+	found := make([]bool, len(pfctlOutputStanzas))
 	scanner := bufio.NewScanner(strings.NewReader(pfoutput))
 	for scanner.Scan() {
 		line := scanner.Text()
-		for _, s := range pfctlOutputStanzas {
+		for i, s := range pfctlOutputStanzas {
 			if s.headerRE.MatchString(line) {
 				var stanzaLines []string
 				scanner.Scan()
@@ -136,12 +137,12 @@ func parsePfctlOutput(pfoutput string, acc telegraf.Accumulator) error {
 				if perr := s.parseFunc(stanzaLines, fields); perr != nil {
 					return perr
 				}
-				s.found = true
+				found[i] = true
 			}
 		}
 	}
-	for _, s := range pfctlOutputStanzas {
-		if !s.found {
+	for _, f := range found {
+		if !f {
 			return errParseHeader
 		}
 	}
@@ -159,25 +160,30 @@ func parseCounterTable(lines []string, fields map[string]any) error {
 }
 
 func storeFieldValues(lines []string, regex *regexp.Regexp, fields map[string]any, entryTable []*entry) error {
+	// Collect the values of this output only, so a line missing from it is
+	// reported instead of being filled in from an earlier gather.
+	values := make(map[string]int64, len(entryTable))
 	for _, v := range lines {
 		entries := regex.FindStringSubmatch(v)
 		if entries != nil {
 			for _, f := range entryTable {
 				if f.pfctlTitle == entries[1] {
-					var err error
-					if f.value, err = strconv.ParseInt(entries[2], 10, 64); err != nil {
+					value, err := strconv.ParseInt(entries[2], 10, 64)
+					if err != nil {
 						return err
 					}
+					values[f.field] = value
 				}
 			}
 		}
 	}
 
 	for _, v := range entryTable {
-		if v.value == -1 {
+		value, ok := values[v.field]
+		if !ok {
 			return errMissingData(v.pfctlTitle)
 		}
-		fields[v.field] = v.value
+		fields[v.field] = value
 	}
 
 	return nil
