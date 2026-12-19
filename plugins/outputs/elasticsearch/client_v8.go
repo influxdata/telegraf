@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/elastic/elastic-transport-go/v8/elastictransport"
 	"github.com/elastic/go-elasticsearch/v8"
@@ -21,10 +20,7 @@ type clientV8 struct {
 }
 
 func (a *Elasticsearch) newClientV8() (client, error) {
-	var discoveryInterval time.Duration
-	if a.EnableSniffer {
-		discoveryInterval = 15 * time.Minute
-	}
+	discoveryInterval := a.discoveryInterval()
 
 	opts := []elasticsearch.Option{
 		elasticsearch.WithAddresses(a.URLs...),
@@ -44,7 +40,7 @@ func (a *Elasticsearch) newClientV8() (client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.EnableSniffer {
+	if discoveryInterval > 0 {
 		// Preserve Connect's behavior of waiting for initial discovery and returning its error.
 		// WithDiscoverNodesOnStart starts a goroutine that BaseClient.Close does not wait for.
 		if err := c.DiscoverNodes(); err != nil {

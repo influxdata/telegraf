@@ -1902,18 +1902,52 @@ func TestClientClose(t *testing.T) {
 	}
 }
 
+func TestDiscoveryInterval(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		enabled  bool
+		interval time.Duration
+		expected time.Duration
+	}{
+		{name: "disabled", interval: time.Minute},
+		{name: "default", enabled: true, expected: 15 * time.Minute},
+		{name: "custom", enabled: true, interval: 30 * time.Second, expected: 30 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			plugin := &Elasticsearch{
+				EnableSniffer:     tt.enabled,
+				DiscoveryInterval: config.Duration(tt.interval),
+			}
+			require.Equal(t, tt.expected, plugin.discoveryInterval())
+		})
+	}
+}
+
+func TestNegativeDiscoveryInterval(t *testing.T) {
+	plugin := &Elasticsearch{
+		URLs:              []string{"http://localhost:9200"},
+		IndexName:         "test",
+		EnableSniffer:     true,
+		DiscoveryInterval: config.Duration(-time.Second),
+	}
+	require.ErrorContains(t, plugin.Init(), "discovery_interval")
+}
+
 func TestStartDiscovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute+5*time.Second)
+		const interval = 30 * time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), interval+time.Second)
 		defer cancel()
 
 		logger := &testutil.CaptureLogger{}
-		startDiscovery(ctx, func() error {
+		start := time.Now()
+		startDiscovery(ctx, interval, func() error {
 			cancel()
 			return context.Canceled
 		}, logger)
 
 		require.ErrorIs(t, ctx.Err(), context.Canceled, "periodic discovery should run before the timeout")
+		require.Equal(t, interval, time.Since(start))
 		require.Empty(t, logger.Errors())
 	})
 }
