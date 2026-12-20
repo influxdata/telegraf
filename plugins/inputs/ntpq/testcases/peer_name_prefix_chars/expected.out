@@ -1,0 +1,5 @@
+ntpq,remote=x.ns.gin.ntt.n,state_prefix=*,refid=.GPS.,stratum=1,type=u when=34i,poll=64i,reach=377i,delay=5.012,offset=-0.321,jitter=0.201 0
+ntpq,remote=ox.example.org,state_prefix=+,refid=192.0.2.1,stratum=2,type=u when=12i,poll=64i,reach=377i,delay=10.5,offset=0.15,jitter=0.09 0
+ntpq,remote=o.pool.ntp.org,state_prefix=-,refid=192.0.2.2,stratum=2,type=u when=20i,poll=64i,reach=377i,delay=8.1,offset=-0.12,jitter=0.05 0
+ntpq,remote=-.dot.example,state_prefix=#,refid=192.0.2.3,stratum=2,type=u when=15i,poll=64i,reach=377i,delay=9.2,offset=0.04,jitter=0.03 0
+ntpq,remote=x.no-prefix.net,refid=192.0.2.4,stratum=2,type=u when=10i,poll=64i,reach=377i,delay=7.3,offset=0.01,jitter=0.02 0
