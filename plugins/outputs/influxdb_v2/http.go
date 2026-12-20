@@ -224,9 +224,11 @@ func (c *httpClient) Write(ctx context.Context, metrics []telegraf.Metric) error
 			if err := c.writeBatch(ctx, batch); err != nil {
 				if terr, ok := errors.AsType[*ThrottleError](err); ok {
 					if terr.StatusCode == http.StatusRequestEntityTooLarge {
-						splitMu.Lock()
-						split = append(split, i)
-						splitMu.Unlock()
+						if len(batch.metrics) > 1 {
+							splitMu.Lock()
+							split = append(split, i)
+							splitMu.Unlock()
+						}
 					} else {
 						throttle.Store(true)
 
@@ -260,6 +262,7 @@ func (c *httpClient) Write(ctx context.Context, metrics []telegraf.Metric) error
 	// Handle the batches that need resending and remove the split instances
 	if !throttle.Load() {
 		start = time.Now()
+		slices.Sort(split)
 		slices.Reverse(split)
 		for _, idx := range split {
 			// Delete the split patch
@@ -452,6 +455,7 @@ func (c *httpClient) splitAndWrite(ctx context.Context, b *batch) []*batch {
 	// Serialize each element and send it
 	var splits []*batch
 	for _, current := range []*batch{first, second} {
+		current.processed = true
 		if _, err := current.serialize(c.serializer, limit, c.encoder); err != nil {
 			current.err = err
 			splits = append(splits, current)
@@ -460,7 +464,7 @@ func (c *httpClient) splitAndWrite(ctx context.Context, b *batch) []*batch {
 				current.err = err
 
 				var terr *ThrottleError
-				if errors.As(err, &terr) && terr.StatusCode == http.StatusRequestEntityTooLarge && len(b.metrics) > 1 {
+				if errors.As(err, &terr) && terr.StatusCode == http.StatusRequestEntityTooLarge && len(current.metrics) > 1 {
 					s := c.splitAndWrite(ctx, current)
 					splits = append(splits, s...)
 				} else {
