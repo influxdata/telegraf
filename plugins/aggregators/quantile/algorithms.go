@@ -38,7 +38,7 @@ func (e *exactAlgorithmR7) Quantile(q float64) float64 {
 	size := len(e.xs)
 
 	// No information
-	if len(e.xs) == 0 {
+	if size == 0 || math.IsNaN(q) {
 		return math.NaN()
 	}
 
@@ -52,14 +52,14 @@ func (e *exactAlgorithmR7) Quantile(q float64) float64 {
 	// Hyndman & Fan; Sample Quantiles in Statistical Packages; The American Statistician vol 50; pp 361-365; 1996 -- R7
 	// Same as Excel and Numpy.
 	n := q * (float64(size) - 1)
-	i, gamma := math.Modf(n)
-	j := int(i)
-	if j < 0 {
+	if n <= 0 {
 		return e.xs[0]
 	}
-	if j >= size {
+	if n >= float64(size-1) {
 		return e.xs[size-1]
 	}
+	i, gamma := math.Modf(n)
+	j := int(i)
 	// Linear interpolation
 	return e.xs[j] + gamma*(e.xs[j+1]-e.xs[j])
 }
@@ -86,7 +86,7 @@ func (e *exactAlgorithmR8) Quantile(q float64) float64 {
 	size := len(e.xs)
 
 	// No information
-	if size == 0 {
+	if size == 0 || math.IsNaN(q) {
 		return math.NaN()
 	}
 
@@ -99,14 +99,14 @@ func (e *exactAlgorithmR8) Quantile(q float64) float64 {
 	// Get the quantile index and the fraction to the neighbor
 	// Hyndman & Fan; Sample Quantiles in Statistical Packages; The American Statistician vol 50; pp 361-365; 1996 -- R8
 	n := q*(float64(size)+1.0/3.0) - (2.0 / 3.0) // Indices are zero-base here but one-based in the paper
-	i, gamma := math.Modf(n)
-	j := int(i)
-	if j < 0 {
+	if n <= 0 {
 		return e.xs[0]
 	}
-	if j >= size {
+	if n >= float64(size-1) {
 		return e.xs[size-1]
 	}
+	i, gamma := math.Modf(n)
+	j := int(i)
 	// Linear interpolation
 	return e.xs[j] + gamma*(e.xs[j+1]-e.xs[j])
 }
