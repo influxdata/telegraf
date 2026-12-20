@@ -54,8 +54,12 @@ func (p *Persister) Load() error {
 		// Create a new empty state of the "state"-type. As we need a pointer
 		// of the state, we cannot dereference it here due to the unknown
 		// nature of the state-type.
-		nstate := reflect.New(reflect.TypeOf(plugin.GetState())).Interface()
-		if err := json.Unmarshal(serialized, &nstate); err != nil {
+		initial := plugin.GetState()
+		if initial == nil {
+			return fmt.Errorf("initial state for %q is nil", id)
+		}
+		nstate := reflect.New(reflect.TypeOf(initial)).Interface()
+		if err := json.Unmarshal(serialized, nstate); err != nil {
 			return fmt.Errorf("unmarshalling state for %q failed: %w", id, err)
 		}
 		state := reflect.ValueOf(nstate).Elem().Interface()
