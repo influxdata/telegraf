@@ -2,10 +2,13 @@ package influxdb_v2
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -297,6 +300,229 @@ func TestHeadersDoNotOverrideConfig(t *testing.T) {
 	require.NoError(t, c.Init())
 	require.Equal(t, &authHeader, c.headers["Authorization"])
 	require.Equal(t, &userAgentHeader, c.headers["User-Agent"])
+}
+
+func TestSplitAndWriteSuccessMarksProcessed(t *testing.T) {
+	var requests atomic.Int64
+	ts := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				t.Error(err)
+				return
+			}
+			// Reject batches with more than one line (413), accept single metrics
+			if strings.Count(strings.TrimSpace(string(body)), "\n") >= 1 {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}),
+	)
+	defer ts.Close()
+
+	serializer := &influx.Serializer{}
+	require.NoError(t, serializer.Init())
+	var limiterCfg ratelimiter.RateLimitConfig
+	limiter, err := limiterCfg.CreateRateLimiter()
+	require.NoError(t, err)
+	u, err := url.Parse("http://" + ts.Listener.Addr().String())
+	require.NoError(t, err)
+
+	c := &httpClient{
+		url:             u,
+		bucket:          "my_bucket",
+		contentEncoding: "identity",
+		serializer:      ratelimiter.NewIndividualSerializer(serializer),
+		rateLimiter:     limiter,
+		log:             &testutil.Logger{},
+	}
+	require.NoError(t, c.Init())
+
+	metrics := []telegraf.Metric{
+		metric.New("cpu", nil, map[string]any{"value": 1.0}, time.Unix(0, 1)),
+		metric.New("cpu", nil, map[string]any{"value": 2.0}, time.Unix(0, 2)),
+	}
+	require.NoError(t, c.Write(t.Context(), metrics))
+	require.EqualValues(t, 3, requests.Load())
+}
+
+func TestSplitIndicesSortedDescending(t *testing.T) {
+	batch2Done := make(chan struct{})
+	var mu sync.Mutex
+	var splitBodies []string
+	var batch3Count atomic.Int64
+
+	ts := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bodyBytes, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				t.Error(err)
+				return
+			}
+			body := strings.TrimSpace(string(bodyBytes))
+			lines := strings.Count(body, "\n") + 1
+			if strings.Contains(body, "v=7i") {
+				batch3Count.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if strings.Contains(body, "v=1i") && lines > 1 {
+				// Ensure batch 2 records its 413 before batch 0 so split is appended as [2, 0]
+				<-batch2Done
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+			if strings.Contains(body, "v=5i") && lines > 1 {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				close(batch2Done)
+				return
+			}
+			if lines == 1 {
+				mu.Lock()
+				splitBodies = append(splitBodies, body)
+				mu.Unlock()
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}),
+	)
+	defer ts.Close()
+
+	serializer := &influx.Serializer{}
+	require.NoError(t, serializer.Init())
+	var limiterCfg ratelimiter.RateLimitConfig
+	limiter, err := limiterCfg.CreateRateLimiter()
+	require.NoError(t, err)
+	u, err := url.Parse("http://" + ts.Listener.Addr().String())
+	require.NoError(t, err)
+
+	c := &httpClient{
+		url:             u,
+		bucket:          "my_bucket",
+		concurrent:      4,
+		contentEncoding: "identity",
+		serializer:      ratelimiter.NewIndividualSerializer(serializer),
+		rateLimiter:     limiter,
+		log:             &testutil.Logger{},
+	}
+	require.NoError(t, c.Init())
+
+	// With concurrent=4 and 8 metrics, createBatches produces deterministic batches [0..3] of size 2.
+	metrics := []telegraf.Metric{
+		metric.New("cpu", nil, map[string]any{"v": 1}, time.Unix(0, 1)),
+		metric.New("cpu", nil, map[string]any{"v": 2}, time.Unix(0, 2)),
+		metric.New("cpu", nil, map[string]any{"v": 3}, time.Unix(0, 3)),
+		metric.New("cpu", nil, map[string]any{"v": 4}, time.Unix(0, 4)),
+		metric.New("cpu", nil, map[string]any{"v": 5}, time.Unix(0, 5)),
+		metric.New("cpu", nil, map[string]any{"v": 6}, time.Unix(0, 6)),
+		metric.New("cpu", nil, map[string]any{"v": 7}, time.Unix(0, 7)),
+		metric.New("cpu", nil, map[string]any{"v": 8}, time.Unix(0, 8)),
+	}
+	require.NoError(t, c.Write(t.Context(), metrics))
+	require.EqualValues(t, 1, batch3Count.Load(), "batch 3 should not be re-split")
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, splitBodies, 4, "expected the 4 metrics from batch 0 and batch 2 to be sent after splitting")
+}
+
+func TestTwoMetric413StopsAtSingleMetrics(t *testing.T) {
+	var requests atomic.Int64
+	var emptyRequests atomic.Int64
+	ts := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				t.Error(err)
+				return
+			}
+			if len(body) == 0 {
+				emptyRequests.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		}),
+	)
+	defer ts.Close()
+
+	serializer := &influx.Serializer{}
+	require.NoError(t, serializer.Init())
+	var limiterCfg ratelimiter.RateLimitConfig
+	limiter, err := limiterCfg.CreateRateLimiter()
+	require.NoError(t, err)
+	u, err := url.Parse("http://" + ts.Listener.Addr().String())
+	require.NoError(t, err)
+
+	c := &httpClient{
+		url:             u,
+		bucket:          "my_bucket",
+		contentEncoding: "identity",
+		serializer:      ratelimiter.NewIndividualSerializer(serializer),
+		rateLimiter:     limiter,
+		log:             &testutil.Logger{},
+	}
+	require.NoError(t, c.Init())
+
+	err = c.Write(t.Context(), []telegraf.Metric{
+		metric.New("cpu", nil, map[string]any{"value": 1.0}, time.Unix(0, 1)),
+		metric.New("cpu", nil, map[string]any{"value": 2.0}, time.Unix(0, 2)),
+	})
+	require.ErrorContains(t, err, "413 Request Entity Too Large")
+	require.EqualValues(t, 3, requests.Load(), "expected 1 initial batch + 2 single-metric retries")
+	require.Zero(t, emptyRequests.Load())
+}
+
+func TestSingleMetric413DoesNotSendEmptySplit(t *testing.T) {
+	var requests atomic.Int64
+	var emptyRequests atomic.Int64
+	ts := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				t.Error(err)
+				return
+			}
+			if len(body) == 0 {
+				emptyRequests.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		}),
+	)
+	defer ts.Close()
+
+	serializer := &influx.Serializer{}
+	require.NoError(t, serializer.Init())
+	var limiterCfg ratelimiter.RateLimitConfig
+	limiter, err := limiterCfg.CreateRateLimiter()
+	require.NoError(t, err)
+	u, err := url.Parse("http://" + ts.Listener.Addr().String())
+	require.NoError(t, err)
+
+	c := &httpClient{
+		url:             u,
+		bucket:          "my_bucket",
+		contentEncoding: "identity",
+		serializer:      ratelimiter.NewIndividualSerializer(serializer),
+		rateLimiter:     limiter,
+		log:             &testutil.Logger{},
+	}
+	require.NoError(t, c.Init())
+
+	err = c.Write(t.Context(), []telegraf.Metric{
+		metric.New("cpu", nil, map[string]any{"value": 1.0}, time.Unix(0, 1)),
+	})
+	require.ErrorContains(t, err, "413 Request Entity Too Large")
+	require.EqualValues(t, 1, requests.Load())
+	require.Zero(t, emptyRequests.Load())
 }
 
 // goos: linux
