@@ -767,6 +767,22 @@ func TestTsModder(t *testing.T) {
 	reftime = time.Time{}
 	modt = tsm.tsMod(reftime)
 	require.Equal(t, reftime, modt)
+
+	// Epoch 0 and pre-1970 timestamps must not overflow or divide by zero.
+	for _, ts := range []time.Time{
+		time.Unix(0, 0).UTC(),
+		time.Date(1969, time.December, 31, 23, 59, 59, 0, time.UTC),
+		time.Date(1969, time.December, 31, 23, 59, 59, int(time.Millisecond), time.UTC),
+		time.Date(2300, time.January, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		m := &tsModder{}
+		require.Equal(t, ts, m.tsMod(ts))
+		expectedIncr := time.Millisecond
+		if ts.Nanosecond() != 0 {
+			expectedIncr = time.Microsecond
+		}
+		require.Equal(t, ts.Add(expectedIncr), m.tsMod(ts))
+	}
 }
 
 func TestTsModder_Rollover(t *testing.T) {
@@ -778,6 +794,15 @@ func TestTsModder_Rollover(t *testing.T) {
 		modt = tsm.tsMod(reftime)
 	}
 	require.Equal(t, reftime.Add(time.Microsecond*999+time.Nanosecond), modt)
+
+	// Verify a second rollover accumulates rollover instead of jumping backwards.
+	tsm = &tsModder{}
+	reftime = time.Date(2006, time.December, 1, 1, 1, 1, 0, time.UTC)
+	modt = tsm.tsMod(reftime)
+	for i := 1; i < 2000; i++ {
+		modt = tsm.tsMod(reftime)
+	}
+	require.Equal(t, reftime.Add(time.Millisecond*999+time.Microsecond*999+time.Nanosecond*3), modt)
 
 	reftime = time.Date(2006, time.December, 1, 1, 1, 1, int(time.Microsecond), time.UTC)
 	modt = tsm.tsMod(reftime)

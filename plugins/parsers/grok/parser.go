@@ -516,32 +516,31 @@ func (t *tsModder) tsMod(ts time.Time) time.Time {
 	}
 
 	if ts.Equal(t.dupe) && t.incr == time.Duration(0) {
-		tsNano := ts.UnixNano()
-
-		d := int64(10)
-		counter := 1
-		for {
-			a := tsNano % d
-			if a > 0 {
-				break
-			}
-			d = d * 10
-			counter++
-		}
-
-		switch {
-		case counter <= 6:
-			t.incr = time.Nanosecond
-		case counter <= 9:
-			t.incr = time.Microsecond
-		case counter > 9:
+		nsec := ts.Nanosecond()
+		if nsec == 0 {
 			t.incr = time.Millisecond
+		} else {
+			d := 10
+			counter := 1
+			for nsec%d == 0 {
+				d *= 10
+				counter++
+			}
+
+			switch {
+			case counter <= 6:
+				t.incr = time.Nanosecond
+			case counter <= 9:
+				t.incr = time.Microsecond
+			default:
+				t.incr = time.Millisecond
+			}
 		}
 	}
 
 	t.incrn++
 	if t.incrn == 999 && t.incr > time.Nanosecond {
-		t.rollover = t.incr * t.incrn
+		t.rollover += t.incr * t.incrn
 		t.incrn = 1
 		t.incr = max(t.incr/1000, time.Nanosecond)
 	}
