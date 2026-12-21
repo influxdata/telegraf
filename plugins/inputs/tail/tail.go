@@ -4,6 +4,7 @@
 package tail
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	_ "embed"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dimchansky/utfbom"
@@ -46,6 +48,12 @@ type Tail struct {
 	MaxUndeliveredLines int      `toml:"max_undelivered_lines"`
 	CharacterEncoding   string   `toml:"character_encoding"`
 	PathTag             string   `toml:"path_tag"`
+
+	// Parser settings required for skipping the header when resuming a file
+	DataFormat        string `toml:"data_format"`
+	CSVHeaderRowCount int    `toml:"csv_header_row_count"`
+	CSVMetadataRows   int    `toml:"csv_metadata_rows"`
+	CSVSkipRows       int    `toml:"csv_skip_rows"`
 
 	Filters      []string `toml:"filters"`
 	filterColors bool
@@ -95,6 +103,10 @@ func (t *Tail) Init() error {
 		return errors.New("max_undelivered_lines must be positive")
 	}
 	t.sem = make(semaphore, t.MaxUndeliveredLines)
+
+	if t.DataFormat != "csv" && t.CSVHeaderRowCount+t.CSVMetadataRows+t.CSVSkipRows != 0 {
+		return errors.New("'csv_header_row_count', 'csv_metadata_rows' and 'csv_skip_rows' require the 'csv' data format")
+	}
 
 	for _, filter := range t.Filters {
 		if filter == "ansi_color" {
@@ -305,6 +317,7 @@ func (t *Tail) tailNewFiles() error {
 				return err
 			}
 
+			var opened atomic.Int32
 			tailer, err := tail.TailFile(file,
 				tail.Config{
 					ReOpen:    true,
@@ -315,6 +328,7 @@ func (t *Tail) tailNewFiles() error {
 					Pipe:      t.Pipe,
 					Logger:    tail.DiscardingLogger,
 					OpenReaderFunc: func(rd io.Reader) io.Reader {
+						opened.Add(1)
 						r, _ := utfbom.Skip(t.decoder.Reader(rd))
 						return r
 					},
@@ -332,6 +346,9 @@ func (t *Tail) tailNewFiles() error {
 				t.Log.Errorf("Creating parser: %v", err)
 				continue
 			}
+			if err := t.skipHeader(parser, file, seek); err != nil {
+				t.Log.Errorf("Skipping header of %q: %v", file, err)
+			}
 
 			// create a goroutine for each "tailer"
 			t.wg.Add(1)
@@ -343,7 +360,7 @@ func (t *Tail) tailNewFiles() error {
 
 			go func(tl *tail.Tail) {
 				defer t.wg.Done()
-				t.receiver(parser, tl)
+				t.receiver(parser, tl, &opened)
 
 				t.Log.Debugf("Tail removed for %q", tl.Filename)
 
@@ -403,6 +420,57 @@ func (t *Tail) cleanupUnusedTailers(currentFiles map[string]bool) error {
 	return nil
 }
 
+// skipHeader passes the leading lines of the file to the parser if tailing
+// starts behind them. Otherwise the parser takes the first new lines as header.
+func (t *Tail) skipHeader(parser telegraf.Parser, file string, seek *tail.SeekInfo) error {
+	if seek == nil || t.CSVHeaderRowCount+t.CSVMetadataRows+t.CSVSkipRows == 0 {
+		return nil
+	}
+
+	f, err := tail.OpenFile(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	offset, err := f.Seek(seek.Offset, seek.Whence)
+	if err != nil {
+		return err
+	}
+	if offset > size {
+		// The file was truncated and will be read from the beginning
+		return nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+
+	// The decoder is stateful and t.decoder is in use by the tailers
+	decoder, err := encoding.NewDecoder(t.CharacterEncoding)
+	if err != nil {
+		return err
+	}
+	r, _ := utfbom.Skip(decoder.Reader(io.LimitReader(f, offset)))
+	reader := bufio.NewReader(r)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		// The parser returns an error until it got the complete header
+		if _, err := parser.Parse([]byte(strings.TrimRight(line, "\r\n"))); err == nil {
+			return nil
+		}
+	}
+}
+
 func parseLine(parser telegraf.Parser, line string) ([]telegraf.Metric, error) {
 	m, err := parser.Parse([]byte(line))
 	if err != nil {
@@ -416,7 +484,7 @@ func parseLine(parser telegraf.Parser, line string) ([]telegraf.Metric, error) {
 
 // receiver is launched as a goroutine to continuously watch a tailed logfile
 // for changes, parse any incoming messages, and add to the accumulator.
-func (t *Tail) receiver(parser telegraf.Parser, tailer *tail.Tail) {
+func (t *Tail) receiver(parser telegraf.Parser, tailer *tail.Tail, opened *atomic.Int32) {
 	// holds the individual lines of multi-line log entries.
 	var buffer bytes.Buffer
 
@@ -432,6 +500,7 @@ func (t *Tail) receiver(parser telegraf.Parser, tailer *tail.Tail) {
 
 	channelOpen := true
 	tailerOpen := true
+	firstLine := true
 	var line *tail.Line
 
 	for {
@@ -454,6 +523,18 @@ func (t *Tail) receiver(parser telegraf.Parser, tailer *tail.Tail) {
 		var text string
 
 		if line != nil {
+			// The file was replaced before reading any new line, so the header
+			// of the new file is still to come.
+			if firstLine && opened.Load() > 1 {
+				p, err := t.parserFunc()
+				if err != nil {
+					t.Log.Errorf("Creating parser: %v", err)
+				} else {
+					parser = p
+				}
+			}
+			firstLine = false
+
 			// Fix up files with Windows line endings.
 			text = strings.TrimRight(line.Text, "\r")
 
