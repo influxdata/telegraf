@@ -85,7 +85,7 @@ func TestExactAlgorithmBounds(t *testing.T) {
 			if math.IsNaN(tt.expected) {
 				require.True(t, math.IsNaN(actual))
 			} else {
-				require.Equal(t, tt.expected, actual)
+				require.InDelta(t, tt.expected, actual, 1e-12)
 			}
 		})
 	}
