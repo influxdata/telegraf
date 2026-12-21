@@ -435,6 +435,165 @@ skip2,mem,100
 	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics())
 }
 
+func TestCSVHeaderSkippedOnResume(t *testing.T) {
+	tests := []struct {
+		name         string
+		content      string
+		appended     string
+		offset       int64
+		headerRows   int
+		metadataRows int
+		skipRows     int
+		expected     []map[string]any
+	}{
+		{
+			name:       "header",
+			content:    "id,state\n1,running\n",
+			appended:   "2,stopped\n3,failed\n",
+			headerRows: 1,
+			expected: []map[string]any{
+				{"id": int64(2), "state": "stopped"},
+				{"id": int64(3), "state": "failed"},
+			},
+		},
+		{
+			name:       "comment before header",
+			content:    "# exported\nid,state\n1,running\n",
+			appended:   "2,stopped\n",
+			headerRows: 1,
+			expected: []map[string]any{
+				{"id": int64(2), "state": "stopped"},
+			},
+		},
+		{
+			name:         "skipped rows, metadata and multiple headers",
+			content:      "generated\nhost:web1\nid,state\n_nr,_name\n1,running\n",
+			appended:     "2,stopped\n3,failed\n",
+			headerRows:   2,
+			metadataRows: 1,
+			skipRows:     1,
+			expected: []map[string]any{
+				{"id_nr": int64(2), "state_name": "stopped"},
+				{"id_nr": int64(3), "state_name": "failed"},
+			},
+		},
+		{
+			name:       "header not complete yet",
+			content:    "id,state\n",
+			appended:   "_nr,_name\n1,running\n",
+			headerRows: 2,
+			expected: []map[string]any{
+				{"id_nr": int64(1), "state_name": "running"},
+			},
+		},
+		{
+			name:       "truncated file",
+			content:    "id,state\n1,running\n",
+			offset:     100,
+			headerRows: 1,
+			expected: []map[string]any{
+				{"id": int64(1), "state": "running"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpfile := filepath.Join(t.TempDir(), "input.csv")
+			require.NoError(t, os.WriteFile(tmpfile, []byte(tt.content+tt.appended), 0600))
+
+			plugin := newTestTail()
+			plugin.Log = testutil.Logger{}
+			// With inotify, truncation is only noticed on the next write
+			plugin.WatchMethod = "poll"
+			plugin.Files = []string{tmpfile}
+			plugin.DataFormat = "csv"
+			plugin.CSVHeaderRowCount = tt.headerRows
+			plugin.CSVMetadataRows = tt.metadataRows
+			plugin.CSVSkipRows = tt.skipRows
+			plugin.SetParserFunc(func() (telegraf.Parser, error) {
+				parser := &csv.Parser{
+					MetricName:         "tail",
+					Comment:            "#",
+					HeaderRowCount:     tt.headerRows,
+					MetadataRows:       tt.metadataRows,
+					MetadataSeparators: []string{":"},
+					SkipRows:           tt.skipRows,
+				}
+				err := parser.Init()
+				return parser, err
+			})
+			require.NoError(t, plugin.Init())
+
+			offset := tt.offset
+			if offset == 0 {
+				offset = int64(len(tt.content))
+			}
+			require.NoError(t, plugin.SetState(map[string]int64{tmpfile: offset}))
+
+			var acc testutil.Accumulator
+			require.NoError(t, plugin.Start(&acc))
+			defer plugin.Stop()
+
+			require.Eventuallyf(t, func() bool {
+				return acc.NMetrics() >= uint64(len(tt.expected))
+			}, 3*time.Second, 100*time.Millisecond, "Expected %d metrics found %d", len(tt.expected), acc.NMetrics())
+			plugin.Stop()
+
+			actual := make([]map[string]any, 0, len(tt.expected))
+			for _, m := range acc.GetTelegrafMetrics() {
+				actual = append(actual, m.Fields())
+			}
+			require.Equal(t, tt.expected, actual)
+		})
+	}
+}
+
+func TestCSVOptionsRequireCSVFormat(t *testing.T) {
+	plugin := newTestTail()
+	plugin.DataFormat = "json"
+	plugin.CSVHeaderRowCount = 1
+	require.ErrorContains(t, plugin.Init(), "require the 'csv' data format")
+}
+
+func TestCSVHeaderAfterTruncation(t *testing.T) {
+	tmpfile := filepath.Join(t.TempDir(), "input.csv")
+	require.NoError(t, os.WriteFile(tmpfile, []byte("id,state\n1,running\n2,stopped\n"), 0600))
+
+	plugin := newTestTail()
+	plugin.Log = testutil.Logger{}
+	plugin.InitialReadOffset = "end"
+	plugin.Files = []string{tmpfile}
+	plugin.DataFormat = "csv"
+	plugin.CSVHeaderRowCount = 1
+	plugin.SetParserFunc(func() (telegraf.Parser, error) {
+		parser := &csv.Parser{
+			MetricName:     "tail",
+			HeaderRowCount: 1,
+		}
+		err := parser.Init()
+		return parser, err
+	})
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, plugin.Start(&acc))
+	defer plugin.Stop()
+
+	// Wait for the watcher to pick up the initial size before replacing the content
+	time.Sleep(500 * time.Millisecond)
+	require.NoError(t, os.WriteFile(tmpfile, []byte("id,state\n3,failed\n"), 0600))
+
+	require.Eventually(t, func() bool {
+		return acc.NMetrics() >= 1
+	}, 3*time.Second, 100*time.Millisecond)
+	plugin.Stop()
+
+	actual := acc.GetTelegrafMetrics()
+	require.Len(t, actual, 1)
+	require.Equal(t, map[string]any{"id": int64(3), "state": "failed"}, actual[0].Fields())
+}
+
 // Ensure that the first line can produce multiple metrics (#6138)
 func TestMultipleMetricsOnFirstLine(t *testing.T) {
 	content := `
