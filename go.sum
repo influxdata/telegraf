@@ -2369,8 +2369,8 @@ github.com/srebhan/cborquery v1.0.5 h1:RUui8vcw9sxeNuFLm+NmhyMBrlZKQG/5HWNRozJBv
 github.com/srebhan/cborquery v1.0.5/go.mod h1:ccI9DBeq+a2IkjjmGiGbrPaI9wsNiZigp9/HUYID/9Q=
 github.com/srebhan/protobufquery v1.0.6 h1:PxK4UJb0sxkAuu7qlTBZ/u7NVYqcRChTZd7RgnA2aBA=
 github.com/srebhan/protobufquery v1.0.6/go.mod h1:gEeK1W80BHIOPWD/vL8JelqNb/28txPdk1x5NyxCEt0=
-github.com/stmcginnis/gofish v0.28.0 h1:5oNzuzjfRy64lUxchLCVi/EIyay/TXpbBOQ+/BDLtDo=
-github.com/stmcginnis/gofish v0.28.0/go.mod h1:PzF5i8ecRG9A2ol8XT64npKUunyraJ+7t0kYMpQAtqU=
+github.com/stmcginnis/gofish v0.29.0 h1:ElRYBYztA2hxY3bpoMsp68oWCyLRvtFOqS8ew8Fhl6w=
+github.com/stmcginnis/gofish v0.29.0/go.mod h1:PzF5i8ecRG9A2ol8XT64npKUunyraJ+7t0kYMpQAtqU=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/objx v0.1.1/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/objx v0.4.0/go.mod h1:YvHI0jy2hoMjB+UWwv71VJQ9isScKT/TqJzVSSt89Yw=
