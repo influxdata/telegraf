@@ -256,7 +256,15 @@ func (d *Docker) Gather(acc telegraf.Accumulator) error {
 
 	// Swarm services
 	if d.GatherServices {
-		acc.AddError(d.gatherSwarmInfo(acc))
+		success := int64(1)
+		if err := d.gatherSwarmInfo(acc); err != nil {
+			acc.AddError(err)
+			success = 0
+		}
+		acc.AddFields("docker", map[string]any{"swarm_gather_success": success}, map[string]string{
+			"engine_host":    d.engineHost,
+			"server_version": d.serverVersion,
+		})
 	}
 
 	// List containers for detailed metrics
