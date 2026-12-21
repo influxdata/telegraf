@@ -241,7 +241,7 @@ require (
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
 	go.step.sm/crypto v0.92.1
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/exp v0.0.0-20261124000051-d6646c509b6d
 	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
