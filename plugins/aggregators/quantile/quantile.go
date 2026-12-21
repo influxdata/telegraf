@@ -4,6 +4,7 @@ package quantile
 import (
 	_ "embed"
 	"fmt"
+	"math"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/plugins/aggregators"
@@ -58,14 +59,14 @@ func (q *Quantile) Init() error {
 	duplicates := make(map[float64]bool)
 	q.suffixes = make([]string, 0, len(q.Quantiles))
 	for _, qtl := range q.Quantiles {
-		if qtl < 0.0 || qtl > 1.0 {
+		if math.IsNaN(qtl) || qtl < 0.0 || qtl > 1.0 {
 			return fmt.Errorf("quantile %v out of range", qtl)
 		}
 		if _, found := duplicates[qtl]; found {
 			return fmt.Errorf("duplicate quantile %v", qtl)
 		}
 		duplicates[qtl] = true
-		q.suffixes = append(q.suffixes, fmt.Sprintf("_%03d", int(qtl*100.0)))
+		q.suffixes = append(q.suffixes, fmt.Sprintf("_%03d", int(math.Round(qtl*100.0))))
 	}
 
 	q.Reset()

@@ -1,6 +1,7 @@
 package quantile
 
 import (
+	"math"
 	"math/rand"
 	"testing"
 	"time"
@@ -42,6 +43,77 @@ func TestConfigInvalidQuantiles(t *testing.T) {
 	err = q.Init()
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "duplicate quantile")
+
+	q = Quantile{Compression: 100, Quantiles: []float64{math.NaN()}}
+	err = q.Init()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "quantile NaN out of range")
+}
+
+func TestExactAlgorithmBounds(t *testing.T) {
+	tests := []struct {
+		name     string
+		newAlgo  newAlgorithmFunc
+		values   []float64
+		q        float64
+		expected float64
+	}{
+		{name: "R7 single sample q=0", newAlgo: newExactR7, values: []float64{42}, q: 0.0, expected: 42},
+		{name: "R7 single sample q=0.5", newAlgo: newExactR7, values: []float64{42}, q: 0.5, expected: 42},
+		{name: "R7 single sample q=1", newAlgo: newExactR7, values: []float64{42}, q: 1.0, expected: 42},
+		{name: "R7 two samples q=0", newAlgo: newExactR7, values: []float64{10, 20}, q: 0.0, expected: 10},
+		{name: "R7 two samples q=1", newAlgo: newExactR7, values: []float64{10, 20}, q: 1.0, expected: 20},
+		{name: "R7 NaN quantile", newAlgo: newExactR7, values: []float64{10, 20}, q: math.NaN(), expected: math.NaN()},
+		{name: "R8 single sample q=0", newAlgo: newExactR8, values: []float64{42}, q: 0.0, expected: 42},
+		{name: "R8 single sample q=0.5", newAlgo: newExactR8, values: []float64{42}, q: 0.5, expected: 42},
+		{name: "R8 single sample q=1", newAlgo: newExactR8, values: []float64{42}, q: 1.0, expected: 42},
+		{name: "R8 two samples q=0", newAlgo: newExactR8, values: []float64{10, 20}, q: 0.0, expected: 10},
+		{name: "R8 two samples q=0.1 clamped to min", newAlgo: newExactR8, values: []float64{10, 20}, q: 0.1, expected: 10},
+		{name: "R8 two samples q=1", newAlgo: newExactR8, values: []float64{10, 20}, q: 1.0, expected: 20},
+		{name: "R8 ten samples q=0.99 clamped to max", newAlgo: newExactR8, values: []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, q: 0.99, expected: 9},
+		{name: "R8 NaN quantile", newAlgo: newExactR8, values: []float64{10, 20}, q: math.NaN(), expected: math.NaN()},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			algo, err := tt.newAlgo(0)
+			require.NoError(t, err)
+			for _, v := range tt.values {
+				require.NoError(t, algo.Add(v))
+			}
+			actual := algo.Quantile(tt.q)
+			if math.IsNaN(tt.expected) {
+				require.True(t, math.IsNaN(actual))
+			} else {
+				require.InDelta(t, tt.expected, actual, 1e-12)
+			}
+		})
+	}
+}
+
+func TestQuantileSuffixRounding(t *testing.T) {
+	q := Quantile{
+		AlgorithmType: "exact R7",
+		Quantiles:     []float64{0.28, 0.29, 0.56, 0.57, 0.58},
+		Log:           testutil.Logger{},
+	}
+	require.NoError(t, q.Init())
+	require.Equal(t, []string{"_028", "_029", "_056", "_057", "_058"}, q.suffixes)
+
+	var acc testutil.Accumulator
+	q.Add(metric.New("test", nil, map[string]any{"v": 1.0}, time.Now()))
+	q.Push(&acc)
+
+	expected := []telegraf.Metric{
+		metric.New("test", nil, map[string]any{
+			"v_028": 1.0,
+			"v_029": 1.0,
+			"v_056": 1.0,
+			"v_057": 1.0,
+			"v_058": 1.0,
+		}, time.Now()),
+	}
+	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics(), testutil.IgnoreTime())
 }
 
 func TestSingleMetricTDigest(t *testing.T) {
