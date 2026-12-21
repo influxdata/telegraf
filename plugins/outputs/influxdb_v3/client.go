@@ -123,8 +123,12 @@ func (c *client) connect() error {
 }
 
 func (c *client) close() {
-	c.cancel()
-	c.client.CloseIdleConnections()
+	if c.cancel != nil {
+		c.cancel()
+	}
+	if c.client != nil {
+		c.client.CloseIdleConnections()
+	}
 }
 
 func (c *client) write(ctx context.Context, metrics []telegraf.Metric) error {
@@ -167,9 +171,25 @@ func (c *client) write(ctx context.Context, metrics []telegraf.Metric) error {
 
 		// Check if the request was too large and split it
 		if apiErr, ok := errors.AsType[*APIError](err); ok {
-			if apiErr.StatusCode == http.StatusRequestEntityTooLarge {
+			if apiErr.StatusCode == http.StatusRequestEntityTooLarge && len(batch) > 1 {
 				// TODO: Need a testcase to verify rejected metrics are not retried...
-				return c.splitAndWriteBatch(ctx, database, batch)
+				err = c.splitAndWriteBatch(ctx, database, batch)
+				if err == nil {
+					wErr.MetricsAccept = append(wErr.MetricsAccept, batchIndices[database]...)
+					continue
+				}
+				if writeErr, ok := errors.AsType[*internal.PartialWriteError](err); ok {
+					wErr.Err = writeErr.Err
+					for _, idx := range writeErr.MetricsAccept {
+						wErr.MetricsAccept = append(wErr.MetricsAccept, batchIndices[database][idx])
+					}
+					for _, idx := range writeErr.MetricsReject {
+						wErr.MetricsReject = append(wErr.MetricsReject, batchIndices[database][idx])
+					}
+					return &wErr
+				}
+				wErr.Err = err
+				return &wErr
 			}
 			wErr.Err = err
 			if !apiErr.Retryable {
@@ -198,6 +218,9 @@ func (c *client) write(ctx context.Context, metrics []telegraf.Metric) error {
 
 		// Return the error without special treatment
 		wErr.Err = err
+		return &wErr
+	}
+	if wErr.Err != nil {
 		return &wErr
 	}
 	return nil
