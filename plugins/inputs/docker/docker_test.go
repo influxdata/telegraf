@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/system"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf"
@@ -733,6 +734,12 @@ func TestGatherSwarmInfo(t *testing.T) {
 	// Define the expected result
 	expected := []telegraf.Metric{
 		metric.New(
+			"docker",
+			map[string]string{"engine_host": "absol", "server_version": "17.09.0-ce"},
+			map[string]any{"swarm_gather_success": int64(1)},
+			time.Unix(0, 0),
+		),
+		metric.New(
 			"docker_swarm",
 			map[string]string{
 				"service_id":   "qolkls9g5iasdiuihcyz9rnx2",
@@ -809,6 +816,73 @@ func TestGatherSwarmInfo(t *testing.T) {
 	// Collect data and check the result
 	require.NoError(t, acc.GatherError(plugin.Gather))
 	testutil.RequireMetricsSubset(t, expected, acc.GetTelegrafMetrics(), testutil.IgnoreTime(), testutil.SortMetrics())
+}
+
+func TestSwarmGatherSuccess(t *testing.T) {
+	tests := []struct {
+		name       string
+		enabled    bool
+		services   string
+		wantStatus int64
+		wantError  string
+	}{
+		{name: "disabled"},
+		{name: "empty swarm", enabled: true, services: "[]", wantStatus: 1},
+		{name: "service list failed", enabled: true, wantError: "getting service list failed"},
+		{name: "task list failed", enabled: true, services: `[{"ID":"test"}]`, wantError: "getting task list failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			respond := func(body string) http.HandlerFunc {
+				return func(w http.ResponseWriter, _ *http.Request) {
+					if body == "" {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					if _, err := w.Write([]byte(body)); err != nil {
+						t.Errorf("writing response failed: %v", err)
+					}
+				}
+			}
+
+			mux := http.NewServeMux()
+			mux.HandleFunc("/_ping", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("API-Version", client.MaxAPIVersion)
+			})
+			mux.HandleFunc("/{version}/info", respond(`{"Name":"node","ServerVersion":"27.0.0"}`))
+			mux.HandleFunc("/{version}/containers/json", respond("[]"))
+			mux.HandleFunc("/{version}/services", respond(tt.services))
+			mux.HandleFunc("/{version}/tasks", respond(""))
+			server := httptest.NewServer(mux)
+			defer server.Close()
+
+			plugin := &Docker{
+				Endpoint:       server.URL,
+				GatherServices: tt.enabled,
+				Timeout:        config.Duration(5 * time.Second),
+				Log:            testutil.Logger{},
+			}
+			require.NoError(t, plugin.Init())
+			var acc testutil.Accumulator
+			require.NoError(t, plugin.Start(&acc))
+			defer plugin.Stop()
+
+			err := acc.GatherError(plugin.Gather)
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+			} else {
+				require.NoError(t, err)
+			}
+			acc.AssertDoesNotContainMeasurement(t, "docker_swarm")
+			if !tt.enabled {
+				require.False(t, acc.HasField("docker", "swarm_gather_success"))
+				return
+			}
+			acc.AssertContainsTaggedFields(t, "docker", map[string]any{"swarm_gather_success": tt.wantStatus},
+				map[string]string{"engine_host": "node", "server_version": "27.0.0"})
+		})
+	}
 }
 
 func TestGatherDiskUsage(t *testing.T) {

@@ -190,6 +190,9 @@ to selected ones, e.g.
     - n_goroutines
     - n_listener_events
     - memory_total
+    - swarm_gather_success (integer, only when `gather_services = true`):
+      `1` if Swarm collection succeeded, including when there are no services,
+      or `0` if listing services or tasks failed.
     - pool_blocksize (requires devicemapper storage driver) (deprecated see: `docker_devicemapper`)
 
 The `docker_data` and `docker_metadata` measurements are available only for
