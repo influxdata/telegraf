@@ -1069,6 +1069,16 @@ func TestGetTagKeys(t *testing.T) {
 			indexName:         "indexname-{{tag1}}-{{tag2}}-{{tag3}}-%y-%m",
 			expectedIndexName: "indexname-%s-%s-%s-%y-%m",
 			expectedTagKeys:   []string{"tag1", "tag2", "tag3"},
+		}, {
+			name:              "stray closing braces before tag",
+			indexName:         "foo}}bar{{baz}}",
+			expectedIndexName: "foo}}bar%s",
+			expectedTagKeys:   []string{"baz"},
+		}, {
+			name:              "stray closing braces before unclosed tag",
+			indexName:         "foo}}bar{{baz",
+			expectedIndexName: "foo}}bar{{baz",
+			expectedTagKeys:   make([]string, 0),
 		},
 	}
 	for _, tt := range tests {

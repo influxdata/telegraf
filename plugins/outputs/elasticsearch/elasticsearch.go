@@ -366,22 +366,21 @@ func getTagKeys(indexName string) (string, []string) {
 	startTag := strings.Index(indexName, "{{")
 
 	for startTag >= 0 {
-		endTag := strings.Index(indexName, "}}")
-
-		if endTag < 0 {
-			startTag = -1
-		} else {
-			tagName := indexName[startTag+2 : endTag]
-
-			var tagReplacer = strings.NewReplacer(
-				"{{"+tagName+"}}", "%s",
-			)
-
-			indexName = tagReplacer.Replace(indexName)
-			tagKeys = append(tagKeys, strings.TrimSpace(tagName))
-
-			startTag = strings.Index(indexName, "{{")
+		endRel := strings.Index(indexName[startTag+2:], "}}")
+		if endRel < 0 {
+			break
 		}
+		endTag := startTag + 2 + endRel
+		tagName := indexName[startTag+2 : endTag]
+
+		tagReplacer := strings.NewReplacer(
+			"{{"+tagName+"}}", "%s",
+		)
+
+		indexName = tagReplacer.Replace(indexName)
+		tagKeys = append(tagKeys, strings.TrimSpace(tagName))
+
+		startTag = strings.Index(indexName, "{{")
 	}
 
 	return indexName, tagKeys
