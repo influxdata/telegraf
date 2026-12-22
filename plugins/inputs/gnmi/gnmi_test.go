@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -492,82 +493,6 @@ func TestNotification(t *testing.T) {
 					map[string]any{
 						"session_state": "ESTABLISHED",
 					},
-					time.Unix(0, 0),
-				),
-			},
-		},
-		{
-			name: "tag subscription delete removes tag",
-			plugin: &GNMI{
-				Log:      testutil.Logger{},
-				Encoding: "proto",
-				Redial:   config.Duration(1 * time.Second),
-				TagSubscriptions: []common_gnmi.TagSubscription{
-					{
-						Name:             "interface",
-						Origin:           "openconfig",
-						Path:             "/interfaces/interface/state/description",
-						SubscriptionMode: "on_change",
-						Match:            "name",
-					},
-				},
-				Subscriptions: []common_gnmi.Subscription{
-					{
-						Name:             "info",
-						Origin:           "openconfig",
-						Path:             "/interfaces/interface/state/name",
-						SubscriptionMode: "sample",
-					},
-				},
-			},
-			server: &mockServer{
-				subscribeF: func(server gnmi.GNMI_SubscribeServer) error {
-					path := func(leaf string) *gnmi.Path {
-						return &gnmi.Path{Elem: []*gnmi.PathElem{
-							{Name: "interfaces"},
-							{Name: "interface", Key: map[string]string{"name": "eth0"}},
-							{Name: "state"},
-							{Name: leaf},
-						}}
-					}
-					send := func(ts int64, updates []*gnmi.Update, deletes []*gnmi.Path) error {
-						return server.Send(&gnmi.SubscribeResponse{Response: &gnmi.SubscribeResponse_Update{
-							Update: &gnmi.Notification{Timestamp: ts, Prefix: &gnmi.Path{}, Update: updates, Delete: deletes},
-						}})
-					}
-					str := func(leaf, v string) *gnmi.Update {
-						return &gnmi.Update{Path: path(leaf), Val: &gnmi.TypedValue{Value: &gnmi.TypedValue_StringVal{StringVal: v}}}
-					}
-					if err := send(1, []*gnmi.Update{str("description", "A")}, nil); err != nil {
-						return err
-					}
-					if err := send(2, []*gnmi.Update{str("name", "eth0")}, nil); err != nil {
-						return err
-					}
-					if err := send(3, nil, []*gnmi.Path{path("description")}); err != nil {
-						return err
-					}
-					return send(4, []*gnmi.Update{str("name", "eth0")}, nil)
-				},
-			},
-			expected: []telegraf.Metric{
-				metric.New(
-					"info",
-					map[string]string{
-						"source":                "127.0.0.1",
-						"name":                  "eth0",
-						"interface/description": "A",
-					},
-					map[string]any{"name": "eth0"},
-					time.Unix(0, 0),
-				),
-				metric.New(
-					"info",
-					map[string]string{
-						"source": "127.0.0.1",
-						"name":   "eth0",
-					},
-					map[string]any{"name": "eth0"},
 					time.Unix(0, 0),
 				),
 			},
@@ -1152,4 +1077,169 @@ func (*mockServer) Set(context.Context, *gnmi.SetRequest) (*gnmi.SetResponse, er
 
 func (s *mockServer) Subscribe(server gnmi.GNMI_SubscribeServer) error {
 	return s.subscribeF(server)
+}
+
+func TestTagSubscriptionDelete(t *testing.T) {
+	tests := []struct {
+		match       string
+		elements    []string
+		emitDeletes bool
+	}{
+		{match: "name"},
+		{match: "name", emitDeletes: true},
+		{match: "elements", elements: []string{"interface"}},
+		{match: "elements", elements: []string{"interface"}, emitDeletes: true},
+		{match: "unconditional"},
+	}
+
+	for _, tt := range tests {
+		name := tt.match
+		if tt.emitDeletes {
+			name += " with delete metrics"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := func(iface, leaf string) *gnmi.Path {
+				return &gnmi.Path{Elem: []*gnmi.PathElem{
+					{Name: "interfaces"},
+					{Name: "interface", Key: map[string]string{"name": iface}},
+					{Name: "state"},
+					{Name: leaf},
+				}}
+			}
+			str := func(iface, leaf, v string) *gnmi.Update {
+				return &gnmi.Update{
+					Path: path(iface, leaf),
+					Val:  &gnmi.TypedValue{Value: &gnmi.TypedValue_StringVal{StringVal: v}},
+				}
+			}
+			unconditional := tt.match == "unconditional"
+
+			plugin := &GNMI{
+				Log:      testutil.Logger{},
+				Encoding: "proto",
+				Redial:   config.Duration(1 * time.Second),
+				TagSubscriptions: []common_gnmi.TagSubscription{
+					{
+						Name:             "interface",
+						Origin:           "openconfig",
+						Path:             "/interfaces/interface/state/description",
+						SubscriptionMode: "on_change",
+						Match:            tt.match,
+						Elements:         tt.elements,
+					},
+					{
+						Name:             "interface",
+						Origin:           "openconfig",
+						Path:             "/interfaces/interface/state/alias",
+						SubscriptionMode: "on_change",
+						Match:            tt.match,
+						Elements:         tt.elements,
+					},
+				},
+				Subscriptions: []common_gnmi.Subscription{
+					{
+						Name:             "info",
+						Origin:           "openconfig",
+						Path:             "/interfaces/interface/state/name",
+						SubscriptionMode: "sample",
+					},
+				},
+				EmitDeleteMetrics: tt.emitDeletes,
+			}
+
+			server := &mockServer{}
+			server.subscribeF = func(stream gnmi.GNMI_SubscribeServer) error {
+				send := func(updates []*gnmi.Update, deletes []*gnmi.Path) error {
+					return stream.Send(&gnmi.SubscribeResponse{Response: &gnmi.SubscribeResponse_Update{
+						Update: &gnmi.Notification{Timestamp: 1, Prefix: &gnmi.Path{}, Update: updates, Delete: deletes},
+					}})
+				}
+				steps := []struct {
+					updates []*gnmi.Update
+					deletes []*gnmi.Path
+				}{
+					{updates: []*gnmi.Update{str("eth0", "description", "A"), str("eth0", "alias", "X")}},
+					{updates: []*gnmi.Update{str("eth1", "description", "B")}},
+					{updates: []*gnmi.Update{str("eth0", "name", "eth0")}},
+					{deletes: []*gnmi.Path{path("eth0", "description")}},
+					{updates: []*gnmi.Update{str("eth0", "name", "eth0")}},
+					{updates: []*gnmi.Update{str("eth1", "name", "eth1")}},
+					{updates: []*gnmi.Update{str("eth0", "description", "C")}},
+					{updates: []*gnmi.Update{str("eth0", "name", "eth0")}},
+				}
+				for _, step := range steps {
+					if err := send(step.updates, step.deletes); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+
+			expectedTags := func(iface string, extra map[string]string) map[string]string {
+				tags := map[string]string{"source": "127.0.0.1", "name": iface}
+				maps.Copy(tags, extra)
+				return tags
+			}
+			expected := []telegraf.Metric{
+				metric.New("info", expectedTags("eth0", map[string]string{
+					"interface/description": "A",
+					"interface/alias":       "X",
+				}), map[string]any{"name": "eth0"}, time.Unix(0, 0)),
+				// The deleted description is gone, the other tag stays
+				metric.New("info", expectedTags("eth0", map[string]string{
+					"interface/alias": "X",
+				}), map[string]any{"name": "eth0"}, time.Unix(0, 0)),
+				// Another interface is unaffected by the delete
+				metric.New("info", expectedTags("eth1", map[string]string{
+					"interface/description": "B",
+				}), map[string]any{"name": "eth1"}, time.Unix(0, 0)),
+				// Setting the leaf again re-adds the tag
+				metric.New("info", expectedTags("eth0", map[string]string{
+					"interface/description": "C",
+					"interface/alias":       "X",
+				}), map[string]any{"name": "eth0"}, time.Unix(0, 0)),
+			}
+			if unconditional {
+				// The tag is global so the later update of eth1's description
+				// overwrites the one of eth0 and the delete removes that value
+				expected[0].AddTag("interface/description", "B")
+				expected[2].RemoveTag("interface/description")
+				expected[2].AddTag("interface/alias", "X")
+				expected[3].AddTag("interface/description", "C")
+			}
+
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			plugin.Addresses = []string{listener.Addr().String()}
+
+			grpcServer := grpc.NewServer()
+			server.grpcServer = grpcServer
+			gnmi.RegisterGNMIServer(grpcServer, server)
+
+			var acc testutil.Accumulator
+			require.NoError(t, plugin.Init())
+			require.NoError(t, plugin.Start(&acc))
+
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				if err := grpcServer.Serve(listener); err != nil {
+					t.Error(err)
+				}
+			})
+
+			acc.Wait(len(expected))
+			plugin.Stop()
+			grpcServer.Stop()
+			wg.Wait()
+
+			// Ignore the metrics emitted for the deletes
+			var actual []telegraf.Metric
+			for _, m := range acc.GetTelegrafMetrics() {
+				if m.Name() == "info" {
+					actual = append(actual, m)
+				}
+			}
+			testutil.RequireMetricsEqual(t, expected, actual, testutil.IgnoreTime())
+		})
+	}
 }
