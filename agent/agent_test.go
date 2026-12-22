@@ -402,6 +402,124 @@ func TestTestModeStartupErrorRetry(t *testing.T) {
 	}
 }
 
+func TestRunReturnsInputStartErrorWithFullMetricChannel(t *testing.T) {
+	filled := make(chan struct{})
+	flooder := &floodingServiceInput{filled: filled}
+	failing := &failingServiceInput{wait: filled}
+
+	c := config.NewConfig()
+	c.Inputs = append(c.Inputs,
+		models.NewRunningInput(flooder, &models.InputConfig{Name: "flooding_service"}),
+		models.NewRunningInput(failing, &models.InputConfig{Name: "failing_service"}),
+	)
+	a := NewAgent(c)
+
+	result := make(chan error, 1)
+	go func() {
+		result <- a.Run(t.Context())
+	}()
+
+	select {
+	case err := <-result:
+		require.ErrorContains(t, err, "starting input inputs.failing_service: connection refused")
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "agent did not return the input start error")
+	}
+}
+
+func TestRunInputStartErrorWithLeftoverSender(t *testing.T) {
+	leftover := &leftoverSenderServiceInput{
+		release: make(chan struct{}),
+		sent:    make(chan struct{}),
+	}
+
+	c := config.NewConfig()
+	c.Inputs = append(c.Inputs, models.NewRunningInput(leftover, &models.InputConfig{Name: "leftover_service"}))
+	a := NewAgent(c)
+
+	err := a.Run(t.Context())
+	require.ErrorContains(t, err, "starting input inputs.leftover_service: connection refused")
+
+	close(leftover.release)
+	select {
+	case <-leftover.sent:
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "leftover sender did not finish")
+	}
+}
+
+type leftoverSenderServiceInput struct {
+	release chan struct{}
+	sent    chan struct{}
+}
+
+func (*leftoverSenderServiceInput) SampleConfig() string {
+	return ""
+}
+
+func (l *leftoverSenderServiceInput) Start(acc telegraf.Accumulator) error {
+	go func() {
+		<-l.release
+		acc.AddFields("leftover_service", map[string]any{"value": 1}, nil)
+		close(l.sent)
+	}()
+	return errors.New("connection refused")
+}
+
+func (*leftoverSenderServiceInput) Gather(telegraf.Accumulator) error {
+	return nil
+}
+
+func (*leftoverSenderServiceInput) Stop() {}
+
+type floodingServiceInput struct {
+	filled chan struct{}
+	wg     sync.WaitGroup
+}
+
+func (*floodingServiceInput) SampleConfig() string {
+	return ""
+}
+
+func (f *floodingServiceInput) Start(acc telegraf.Accumulator) error {
+	f.wg.Go(func() {
+		for i := range 1000 {
+			if i == 100 {
+				close(f.filled)
+			}
+			acc.AddFields("flooding_service", map[string]any{"value": i}, nil)
+		}
+	})
+	return nil
+}
+
+func (*floodingServiceInput) Gather(telegraf.Accumulator) error {
+	return nil
+}
+
+func (f *floodingServiceInput) Stop() {
+	f.wg.Wait()
+}
+
+type failingServiceInput struct {
+	wait <-chan struct{}
+}
+
+func (*failingServiceInput) SampleConfig() string {
+	return ""
+}
+
+func (f *failingServiceInput) Start(telegraf.Accumulator) error {
+	<-f.wait
+	return errors.New("connection refused")
+}
+
+func (*failingServiceInput) Gather(telegraf.Accumulator) error {
+	return nil
+}
+
+func (*failingServiceInput) Stop() {}
+
 // retryServiceInput is a service input whose Start fails with a retry-able
 // startup error until failedStarts attempts have been made (-1: always fails).
 type retryServiceInput struct {
