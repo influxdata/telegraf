@@ -77,6 +77,38 @@ func (h *Handler) Process(acc telegraf.Accumulator, source string, response *gnm
 	if h.EmitDeleteMetrics {
 		h.handleDeletes(acc, update.Delete, timestamp, tags, prefix)
 	}
+
+	// Remove tags of deleted tag-subscription leafs after the delete metrics
+	// are created so those still carry the last known value
+	h.handleTagDeletes(update.Delete, tags, prefix)
+}
+
+// Remove tags stored for deleted paths belonging to a tag-subscription
+func (h *Handler) handleTagDeletes(deletes []*gnmi.Path, headerTags map[string]string, prefix *pathInfo) {
+	for _, del := range deletes {
+		if del == nil || (len(del.Elem) == 0 && prefix.empty()) {
+			continue
+		}
+
+		fullPath := prefix.append(del)
+		if del.Origin != "" {
+			fullPath.origin = del.Origin
+		}
+
+		tags := make(map[string]string, len(headerTags))
+		maps.Copy(tags, headerTags)
+		maps.Copy(tags, fullPath.tags(h.TagPathPrefix))
+
+		// A delete of a path removes the tags of all tag-subscriptions at
+		// or below that path
+		for _, tagSub := range h.tagSubscriptions {
+			subPath := newInfoFromPathWithoutKeys(tagSub.fullPath)
+			if !fullPath.isSubPathOf(subPath) {
+				continue
+			}
+			h.tagStore.remove(tagSub, subPath, fullPath, tags)
+		}
+	}
 }
 
 func (h *Handler) handleUpdateMetadata(

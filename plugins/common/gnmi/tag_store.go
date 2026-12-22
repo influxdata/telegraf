@@ -124,6 +124,27 @@ func (s *tagStore) insert(subscription *TagSubscription, path *pathInfo, values 
 	return nil
 }
 
+// Remove the tag of the given subscription for the deleted path
+func (s *tagStore) remove(subscription *TagSubscription, subPath, deleted *pathInfo, tags map[string]string) {
+	tagName := subscription.Name
+	if len(subPath.segments) > 0 {
+		tagName += "/" + strings.ReplaceAll(subPath.base(), "-", "_")
+	}
+
+	switch subscription.Match {
+	case "unconditional":
+		delete(s.unconditional, tagName)
+	case "name":
+		if key, found := tags["name"]; found {
+			delete(s.names[key], tagName)
+		}
+	case "elements":
+		if key, match := getElementsKeys(deleted, subscription.Elements); match {
+			delete(s.elements.tags[key], tagName)
+		}
+	}
+}
+
 func (s *tagStore) lookup(path *pathInfo, metricTags map[string]string) map[string]string {
 	// Add all unconditional tags
 	tags := make(map[string]string, len(s.unconditional))
