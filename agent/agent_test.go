@@ -446,8 +446,9 @@ func TestStartInputsFailureWithBlockedInput(t *testing.T) {
 	c := config.NewConfig()
 	a := NewAgent(c)
 
-	// Nothing consumes this channel during startup
-	dst := make(chan telegraf.Metric, 1)
+	// Nothing consumes this channel during startup and it cannot buffer
+	// any metric so the flooding input blocks on its first metric
+	dst := make(chan telegraf.Metric)
 	errCh := make(chan error, 1)
 	go func() {
 		_, err := a.startInputs(dst, []*models.RunningInput{good, bad})
@@ -456,7 +457,9 @@ func TestStartInputsFailureWithBlockedInput(t *testing.T) {
 
 	select {
 	case err := <-errCh:
-		require.ErrorContains(t, err, "starting input")
+		require.ErrorContains(t, err, "starting input inputs.failing")
+		require.ErrorContains(t, err, "failed to start")
+		require.True(t, flooder.stopped.Load(), "started input was not stopped")
 	case <-time.After(10 * time.Second):
 		t.Fatal("startInputs hangs on failing input")
 	}
@@ -464,9 +467,10 @@ func TestStartInputsFailureWithBlockedInput(t *testing.T) {
 
 // floodServiceInput adds metrics from a goroutine and waits for it in Stop.
 type floodServiceInput struct {
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	adds   atomic.Int64
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	adds    atomic.Int64
+	stopped atomic.Bool
 }
 
 func (*floodServiceInput) SampleConfig() string { return "" }
@@ -488,10 +492,11 @@ func (f *floodServiceInput) Start(acc telegraf.Accumulator) error {
 func (f *floodServiceInput) Stop() {
 	f.cancel()
 	f.wg.Wait()
+	f.stopped.Store(true)
 }
 
-// failingServiceInput fails to start once the flooding input is blocked
-// adding a metric to a full channel.
+// failingServiceInput fails to start once the flooding input is adding its
+// first metric, which blocks as nobody consumes the channel.
 type failingServiceInput struct {
 	flood *floodServiceInput
 }
@@ -501,11 +506,9 @@ func (*failingServiceInput) SampleConfig() string { return "" }
 func (*failingServiceInput) Gather(telegraf.Accumulator) error { return nil }
 
 func (f *failingServiceInput) Start(telegraf.Accumulator) error {
-	for f.flood.adds.Load() < 2 {
+	for f.flood.adds.Load() < 1 {
 		time.Sleep(time.Millisecond)
 	}
-	// Give the second metric time to block on the full channel
-	time.Sleep(50 * time.Millisecond)
 	return errors.New("failed to start")
 }
 

@@ -357,21 +357,7 @@ func (*Agent) startInputs(dst chan telegraf.Metric, inputs []*models.RunningInpu
 				continue
 			}
 
-			// Nothing consumes the metric channel yet, so drain it while
-			// stopping the inputs. Otherwise inputs blocked on adding a
-			// metric never return from Stop().
-			done := make(chan struct{})
-			go func() {
-				for {
-					select {
-					case <-dst:
-					case <-done:
-						return
-					}
-				}
-			}()
-			stopRunningInputs(unit.inputs)
-			close(done)
+			stopRunningInputsDraining(unit.inputs, dst)
 
 			return nil, fmt.Errorf("starting input %s: %w", input.LogName(), err)
 		}
@@ -551,6 +537,26 @@ func stopRunningInputs(inputs []*models.RunningInput) {
 	for _, input := range inputs {
 		input.Stop()
 	}
+}
+
+// stopRunningInputsDraining stops all running inputs while discarding the
+// metrics they emit. This is required if the pipeline is not consumed yet,
+// as inputs blocked on adding a metric would otherwise never return from Stop().
+func stopRunningInputsDraining(inputs []*models.RunningInput, src <-chan telegraf.Metric) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-src:
+			case <-done:
+				return
+			}
+		}
+	})
+	stopRunningInputs(inputs)
+	close(done)
+	wg.Wait()
 }
 
 // stopRunningOutputs stops all running outputs.
