@@ -225,8 +225,8 @@ type Config struct {
 
 	// network and address of the syslog server, empty values connect to the
 	// local syslog daemon
-	syslogNetwork string
-	syslogAddress string
+	syslogNetwork string //nolint:unused,nolintlint // Only used on non-Windows platforms
+	syslogAddress string //nolint:unused,nolintlint // Only used on non-Windows platforms
 }
 
 // SetupLogging configures the logging output.
