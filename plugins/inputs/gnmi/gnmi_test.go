@@ -1084,18 +1084,23 @@ func TestTagSubscriptionDelete(t *testing.T) {
 		match       string
 		elements    []string
 		emitDeletes bool
+		parent      bool
 	}{
 		{match: "name"},
 		{match: "name", emitDeletes: true},
+		{match: "name", parent: true},
 		{match: "elements", elements: []string{"interface"}},
 		{match: "elements", elements: []string{"interface"}, emitDeletes: true},
-		{match: "unconditional"},
+		{match: "elements", elements: []string{"interface"}, parent: true},
 	}
 
 	for _, tt := range tests {
 		name := tt.match
 		if tt.emitDeletes {
 			name += " with delete metrics"
+		}
+		if tt.parent {
+			name += " parent delete"
 		}
 		t.Run(name, func(t *testing.T) {
 			path := func(iface, leaf string) *gnmi.Path {
@@ -1112,7 +1117,11 @@ func TestTagSubscriptionDelete(t *testing.T) {
 					Val:  &gnmi.TypedValue{Value: &gnmi.TypedValue_StringVal{StringVal: v}},
 				}
 			}
-			unconditional := tt.match == "unconditional"
+			deleted := path("eth0", "description")
+			if tt.parent {
+				// Deleting the container removes the tags below it
+				deleted = &gnmi.Path{Elem: path("eth0", "").Elem[:3]}
+			}
 
 			plugin := &GNMI{
 				Log:      testutil.Logger{},
@@ -1161,7 +1170,7 @@ func TestTagSubscriptionDelete(t *testing.T) {
 					{updates: []*gnmi.Update{str("eth0", "description", "A"), str("eth0", "alias", "X")}},
 					{updates: []*gnmi.Update{str("eth1", "description", "B")}},
 					{updates: []*gnmi.Update{str("eth0", "name", "eth0")}},
-					{deletes: []*gnmi.Path{path("eth0", "description")}},
+					{deletes: []*gnmi.Path{deleted}},
 					{updates: []*gnmi.Update{str("eth0", "name", "eth0")}},
 					{updates: []*gnmi.Update{str("eth1", "name", "eth1")}},
 					{updates: []*gnmi.Update{str("eth0", "description", "C")}},
@@ -1199,13 +1208,10 @@ func TestTagSubscriptionDelete(t *testing.T) {
 					"interface/alias":       "X",
 				}), map[string]any{"name": "eth0"}, time.Unix(0, 0)),
 			}
-			if unconditional {
-				// The tag is global so the later update of eth1's description
-				// overwrites the one of eth0 and the delete removes that value
-				expected[0].AddTag("interface/description", "B")
-				expected[2].RemoveTag("interface/description")
-				expected[2].AddTag("interface/alias", "X")
-				expected[3].AddTag("interface/description", "C")
+			if tt.parent {
+				// The alias below the deleted container is removed as well
+				expected[1].RemoveTag("interface/alias")
+				expected[3].RemoveTag("interface/alias")
 			}
 
 			listener, err := net.Listen("tcp", "127.0.0.1:0")

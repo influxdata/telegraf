@@ -99,16 +99,14 @@ func (h *Handler) handleTagDeletes(deletes []*gnmi.Path, headerTags map[string]s
 		maps.Copy(tags, headerTags)
 		maps.Copy(tags, fullPath.tags(h.TagPathPrefix))
 
+		// A delete of a path removes the tags of all tag-subscriptions at
+		// or below that path
 		for _, tagSub := range h.tagSubscriptions {
-			if !fullPath.equalsPathNoKeys(tagSub.fullPath) {
+			subPath := newInfoFromPathWithoutKeys(tagSub.fullPath)
+			if !fullPath.isSubPathOf(subPath) {
 				continue
 			}
-			// An empty value removes the tag from the store
-			fields := []updateField{{path: fullPath, value: ""}}
-			if err := h.tagStore.insert(tagSub, fullPath, fields, tags); err != nil {
-				h.log.Errorf("Removing tag failed: %v", err)
-			}
-			break
+			h.tagStore.remove(tagSub, subPath, fullPath, tags)
 		}
 	}
 }
