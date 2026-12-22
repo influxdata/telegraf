@@ -497,6 +497,82 @@ func TestNotification(t *testing.T) {
 			},
 		},
 		{
+			name: "tag subscription delete removes tag",
+			plugin: &GNMI{
+				Log:      testutil.Logger{},
+				Encoding: "proto",
+				Redial:   config.Duration(1 * time.Second),
+				TagSubscriptions: []common_gnmi.TagSubscription{
+					{
+						Name:             "interface",
+						Origin:           "openconfig",
+						Path:             "/interfaces/interface/state/description",
+						SubscriptionMode: "on_change",
+						Match:            "name",
+					},
+				},
+				Subscriptions: []common_gnmi.Subscription{
+					{
+						Name:             "info",
+						Origin:           "openconfig",
+						Path:             "/interfaces/interface/state/name",
+						SubscriptionMode: "sample",
+					},
+				},
+			},
+			server: &mockServer{
+				subscribeF: func(server gnmi.GNMI_SubscribeServer) error {
+					path := func(leaf string) *gnmi.Path {
+						return &gnmi.Path{Elem: []*gnmi.PathElem{
+							{Name: "interfaces"},
+							{Name: "interface", Key: map[string]string{"name": "eth0"}},
+							{Name: "state"},
+							{Name: leaf},
+						}}
+					}
+					send := func(ts int64, updates []*gnmi.Update, deletes []*gnmi.Path) error {
+						return server.Send(&gnmi.SubscribeResponse{Response: &gnmi.SubscribeResponse_Update{
+							Update: &gnmi.Notification{Timestamp: ts, Prefix: &gnmi.Path{}, Update: updates, Delete: deletes},
+						}})
+					}
+					str := func(leaf, v string) *gnmi.Update {
+						return &gnmi.Update{Path: path(leaf), Val: &gnmi.TypedValue{Value: &gnmi.TypedValue_StringVal{StringVal: v}}}
+					}
+					if err := send(1, []*gnmi.Update{str("description", "A")}, nil); err != nil {
+						return err
+					}
+					if err := send(2, []*gnmi.Update{str("name", "eth0")}, nil); err != nil {
+						return err
+					}
+					if err := send(3, nil, []*gnmi.Path{path("description")}); err != nil {
+						return err
+					}
+					return send(4, []*gnmi.Update{str("name", "eth0")}, nil)
+				},
+			},
+			expected: []telegraf.Metric{
+				metric.New(
+					"info",
+					map[string]string{
+						"source":                "127.0.0.1",
+						"name":                  "eth0",
+						"interface/description": "A",
+					},
+					map[string]any{"name": "eth0"},
+					time.Unix(0, 0),
+				),
+				metric.New(
+					"info",
+					map[string]string{
+						"source": "127.0.0.1",
+						"name":   "eth0",
+					},
+					map[string]any{"name": "eth0"},
+					time.Unix(0, 0),
+				),
+			},
+		},
+		{
 			name: "issue #12257 Arista",
 			plugin: &GNMI{
 				Log:      testutil.Logger{},
