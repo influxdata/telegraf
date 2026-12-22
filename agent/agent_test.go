@@ -435,3 +435,81 @@ func (r *retryServiceInput) Gather(acc telegraf.Accumulator) error {
 }
 
 func (*retryServiceInput) Stop() {}
+
+func TestStartInputsFailureWithBlockedInput(t *testing.T) {
+	flooder := &floodServiceInput{}
+	good := models.NewRunningInput(flooder, &models.InputConfig{Name: "flood"})
+	require.NoError(t, good.Init())
+	bad := models.NewRunningInput(&failingServiceInput{flood: flooder}, &models.InputConfig{Name: "failing"})
+	require.NoError(t, bad.Init())
+
+	c := config.NewConfig()
+	a := NewAgent(c)
+
+	// Nothing consumes this channel during startup and it cannot buffer
+	// any metric so the flooding input blocks on its first metric
+	dst := make(chan telegraf.Metric)
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := a.startInputs(dst, []*models.RunningInput{good, bad})
+		errCh <- err
+	}()
+
+	select {
+	case err := <-errCh:
+		require.ErrorContains(t, err, "starting input inputs.failing")
+		require.ErrorContains(t, err, "failed to start")
+		require.True(t, flooder.stopped.Load(), "started input was not stopped")
+	case <-time.After(10 * time.Second):
+		t.Fatal("startInputs hangs on failing input")
+	}
+}
+
+// floodServiceInput adds metrics from a goroutine and waits for it in Stop.
+type floodServiceInput struct {
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	adds    atomic.Int64
+	stopped atomic.Bool
+}
+
+func (*floodServiceInput) SampleConfig() string { return "" }
+
+func (*floodServiceInput) Gather(telegraf.Accumulator) error { return nil }
+
+func (f *floodServiceInput) Start(acc telegraf.Accumulator) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	f.cancel = cancel
+	f.wg.Go(func() {
+		for ctx.Err() == nil {
+			f.adds.Add(1)
+			acc.AddFields("flood", map[string]any{"value": 1}, nil)
+		}
+	})
+	return nil
+}
+
+func (f *floodServiceInput) Stop() {
+	f.cancel()
+	f.wg.Wait()
+	f.stopped.Store(true)
+}
+
+// failingServiceInput fails to start once the flooding input is adding its
+// first metric, which blocks as nobody consumes the channel.
+type failingServiceInput struct {
+	flood *floodServiceInput
+}
+
+func (*failingServiceInput) SampleConfig() string { return "" }
+
+func (*failingServiceInput) Gather(telegraf.Accumulator) error { return nil }
+
+func (f *failingServiceInput) Start(telegraf.Accumulator) error {
+	for f.flood.adds.Load() < 1 {
+		time.Sleep(time.Millisecond)
+	}
+	return errors.New("failed to start")
+}
+
+func (*failingServiceInput) Stop() {}

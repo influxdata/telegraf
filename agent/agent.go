@@ -327,7 +327,7 @@ func (a *Agent) initPersister() error {
 	return nil
 }
 
-func (*Agent) startInputs(dst chan<- telegraf.Metric, inputs []*models.RunningInput) (*inputUnit, error) {
+func (*Agent) startInputs(dst chan telegraf.Metric, inputs []*models.RunningInput) (*inputUnit, error) {
 	log.Printf("D! [agent] Starting service inputs")
 
 	unit := &inputUnit{
@@ -357,7 +357,7 @@ func (*Agent) startInputs(dst chan<- telegraf.Metric, inputs []*models.RunningIn
 				continue
 			}
 
-			stopRunningInputs(unit.inputs)
+			stopRunningInputsDraining(unit.inputs, dst)
 
 			return nil, fmt.Errorf("starting input %s: %w", input.LogName(), err)
 		}
@@ -539,6 +539,26 @@ func stopRunningInputs(inputs []*models.RunningInput) {
 	}
 }
 
+// stopRunningInputsDraining stops all running inputs while discarding the
+// metrics they emit. This is required if the pipeline is not consumed yet,
+// as inputs blocked on adding a metric would otherwise never return from Stop().
+func stopRunningInputsDraining(inputs []*models.RunningInput, src <-chan telegraf.Metric) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-src:
+			case <-done:
+				return
+			}
+		}
+	})
+	stopRunningInputs(inputs)
+	close(done)
+	wg.Wait()
+}
+
 // stopRunningOutputs stops all running outputs.
 func stopRunningOutputs(outputs []*models.RunningOutput) {
 	for _, output := range outputs {
@@ -598,7 +618,7 @@ func (*Agent) gatherOnce(acc telegraf.Accumulator, input *models.RunningInput, t
 }
 
 // startProcessors sets up the processor chain and calls Start on all processors.  If an error occurs any started processors are Stopped.
-func (*Agent) startProcessors(dst chan<- telegraf.Metric, runningProcessors models.RunningProcessors) (chan<- telegraf.Metric, []*processorUnit, error) {
+func (*Agent) startProcessors(dst chan<- telegraf.Metric, runningProcessors models.RunningProcessors) (chan telegraf.Metric, []*processorUnit, error) {
 	var src chan telegraf.Metric
 	units := make([]*processorUnit, 0, len(runningProcessors))
 	// The processor chain is constructed from the output side starting from
@@ -655,7 +675,7 @@ func (*Agent) runProcessors(units []*processorUnit) {
 }
 
 // startAggregators sets up the aggregator unit and returns the source channel.
-func (*Agent) startAggregators(aggC, outputC chan<- telegraf.Metric, aggregators []*models.RunningAggregator) (chan<- telegraf.Metric, *aggregatorUnit) {
+func (*Agent) startAggregators(aggC, outputC chan<- telegraf.Metric, aggregators []*models.RunningAggregator) (chan telegraf.Metric, *aggregatorUnit) {
 	src := make(chan telegraf.Metric, 100)
 	unit := &aggregatorUnit{
 		src:         src,
@@ -772,7 +792,7 @@ func (*Agent) push(ctx context.Context, aggregator *models.RunningAggregator, ac
 func (a *Agent) startOutputs(
 	ctx context.Context,
 	outputs []*models.RunningOutput,
-) (chan<- telegraf.Metric, *outputUnit, error) {
+) (chan telegraf.Metric, *outputUnit, error) {
 	src := make(chan telegraf.Metric, 100)
 	unit := &outputUnit{src: src}
 	for _, output := range outputs {
