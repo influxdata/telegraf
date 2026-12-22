@@ -1233,7 +1233,17 @@ func TestTagSubscriptionDelete(t *testing.T) {
 				}
 			})
 
-			acc.Wait(len(expected))
+			// Delete metrics are accumulated as well, so wait for the "info" metrics only
+			countInfo := func() int {
+				var n int
+				for _, m := range acc.GetTelegrafMetrics() {
+					if m.Name() == "info" {
+						n++
+					}
+				}
+				return n
+			}
+			require.Eventually(t, func() bool { return countInfo() >= len(expected) }, 5*time.Second, 10*time.Millisecond)
 			plugin.Stop()
 			grpcServer.Stop()
 			wg.Wait()
