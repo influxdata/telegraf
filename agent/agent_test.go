@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/models"
 	_ "github.com/influxdata/telegraf/plugins/aggregators/all"
 	_ "github.com/influxdata/telegraf/plugins/inputs/all"
@@ -362,3 +365,73 @@ func TestAggregatorPushDoesNotWaitOutClockAdjustment(t *testing.T) {
 	pushed, windowEnd := pushAfterWindowShift(t, 2*time.Second)
 	require.True(t, pushed.Before(windowEnd), "pushed at %v, waited for the window end %v", pushed, windowEnd)
 }
+
+// TestTestModeStartupErrorRetry checks that --test and --once handle service
+// inputs with startup_error_behavior = "retry" like the running agent: an input
+// that is not connected yet is started again before its Gather is called, and
+// Gather is never called on an input that failed to start.
+func TestTestModeStartupErrorRetry(t *testing.T) {
+	tests := []struct {
+		name          string
+		failedStarts  int
+		expectMetrics int
+	}{
+		{name: "never connects", failedStarts: -1},
+		{name: "connects on second attempt", failedStarts: 1, expectMetrics: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plugin := &retryServiceInput{failedStarts: tt.failedStarts}
+			input := models.NewRunningInput(plugin, &models.InputConfig{
+				Name:                 "retry_service",
+				StartupErrorBehavior: "retry",
+			})
+			require.NoError(t, input.Init())
+
+			c := config.NewConfig()
+			c.Inputs = append(c.Inputs, input)
+			a := NewAgent(c)
+
+			metrics := make(chan telegraf.Metric, 10)
+			require.NoError(t, a.runTest(t.Context(), 0, metrics))
+
+			require.False(t, plugin.gatheredUnstarted.Load(), "Gather called on a plugin that did not start")
+			require.Len(t, metrics, tt.expectMetrics)
+		})
+	}
+}
+
+// retryServiceInput is a service input whose Start fails with a retry-able
+// startup error until failedStarts attempts have been made (-1: always fails).
+type retryServiceInput struct {
+	failedStarts      int
+	attempts          int
+	started           bool
+	gatheredUnstarted atomic.Bool
+}
+
+func (*retryServiceInput) SampleConfig() string {
+	return ""
+}
+
+func (r *retryServiceInput) Start(telegraf.Accumulator) error {
+	r.attempts++
+	if r.failedStarts < 0 || r.attempts <= r.failedStarts {
+		return &internal.StartupError{Err: errors.New("connection refused"), Retry: true}
+	}
+	r.started = true
+	return nil
+}
+
+func (r *retryServiceInput) Gather(acc telegraf.Accumulator) error {
+	if !r.started {
+		// A real plugin dereferences its unset client here and panics.
+		r.gatheredUnstarted.Store(true)
+		return nil
+	}
+	acc.AddFields("retry_service", map[string]any{"value": 1}, nil)
+	return nil
+}
+
+func (*retryServiceInput) Stop() {}

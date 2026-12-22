@@ -29,6 +29,8 @@ import (
 //go:embed sample.conf
 var sampleConfig string
 
+var fieldValueEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 const (
 	defaultEndpoint      = "/loki/api/v1/push"
 	defaultClientTimeout = 5 * time.Second
@@ -40,6 +42,7 @@ type Loki struct {
 	Timeout            config.Duration   `toml:"timeout"`
 	Username           config.Secret     `toml:"username"`
 	Password           config.Secret     `toml:"password"`
+	Token              config.Secret     `toml:"token"`
 	Headers            map[string]string `toml:"http_headers"`
 	ClientID           string            `toml:"client_id"`
 	ClientSecret       string            `toml:"client_secret"`
@@ -137,7 +140,7 @@ func (l *Loki) Write(metrics []telegraf.Metric) error {
 
 		var lineBuilder strings.Builder
 		for _, f := range m.FieldList() {
-			fmt.Fprintf(&lineBuilder, "%s=\"%v\" ", f.Key, f.Value)
+			fmt.Fprintf(&lineBuilder, "%s=\"%s\" ", f.Key, fieldValueEscaper.Replace(fmt.Sprint(f.Value)))
 		}
 		line := lineBuilder.String()
 
@@ -181,6 +184,15 @@ func (l *Loki) writeMetrics(s Streams) error {
 		password.Destroy()
 	}
 
+	if !l.Token.Empty() {
+		token, err := l.Token.Get()
+		if err != nil {
+			return fmt.Errorf("getting token failed: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token.String())
+		token.Destroy()
+	}
+
 	for k, v := range l.Headers {
 		if strings.EqualFold(k, "host") {
 			req.Host = v
@@ -209,13 +221,15 @@ func (l *Loki) writeMetrics(s Streams) error {
 	return nil
 }
 
+var (
+	invalidLabelStart = regexp.MustCompile(`^[^a-zA-Z_]`)
+	invalidLabelChars = regexp.MustCompile(`[^a-zA-Z0-9_]`)
+)
+
 // Verify the label name matches the regex [a-zA-Z_][a-zA-Z0-9_]*
 func sanitizeLabelName(name string) string {
-	re := regexp.MustCompile(`^[^a-zA-Z_]`)
-	result := re.ReplaceAllString(name, "_")
-
-	re = regexp.MustCompile(`[^a-zA-Z0-9_]`)
-	return re.ReplaceAllString(result, "_")
+	result := invalidLabelStart.ReplaceAllString(name, "_")
+	return invalidLabelChars.ReplaceAllString(result, "_")
 }
 
 func init() {

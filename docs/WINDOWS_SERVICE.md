@@ -9,7 +9,9 @@ the general steps to set it up.
 3. Place the telegraf.exe and the telegraf.conf config file into the directory,
    either `C:\Program Files\Telegraf` or the custom directory of your choice.
    If you install in a different location simply specify the `--config`
-   parameter with the desired location.
+   parameter with the desired location. Without any `--config` or
+   `--config-directory` parameter, the service uses the default locations
+   described in the [Config Directory](#config-directory) section.
 4. To install the service into the Windows Service Manager, run the command
    as administrator. Make sure to wrap parameters containing spaces in double
    quotes:
@@ -44,14 +46,31 @@ during startup.
 
 ## Config Directory
 
-You can also specify a `--config-directory` for the service to use:
+If the service is installed without any `--config` or `--config-directory`
+option, Telegraf loads the file `C:\Program Files\Telegraf\telegraf.conf`
+and all `.conf` files in the directory `C:\Program Files\Telegraf\telegraf.d`
+when the service starts. Missing entries are skipped. If the
+`TELEGRAF_CONFIG_PATH` environment variable is set for the service, the given
+file or URL is used instead. See the
+[configuration documentation](CONFIGURATION.md#configuration-loading) for
+details.
 
-1. Create a directory for config snippets: `C:\Program Files\Telegraf\telegraf.d`
-2. Include the `--config-directory` option when registering the service:
+To use a custom configuration directory instead:
+
+1. Create a directory for config snippets, e.g.
+   `C:\Program Files\Telegraf\custom.d`
+2. Include the `--config-directory` option when registering the service, along
+   with the `--config` option if a main configuration file should also be
+   loaded:
 
    ```shell
-   > "C:\Program Files\Telegraf\telegraf.exe" --config C:\"Program Files"\Telegraf\telegraf.conf --config-directory C:\"Program Files"\Telegraf\telegraf.d service install
+   > "C:\Program Files\Telegraf\telegraf.exe" --config C:\"Program Files"\Telegraf\telegraf.conf --config-directory C:\"Program Files"\Telegraf\custom.d service install
    ```
+
+> [!NOTE]
+> Services installed with earlier versions without any configuration option
+> keep using only `C:\Program Files\Telegraf\telegraf.conf`. Reinstall the
+> service to use the default locations.
 
 ## Other supported operations
 

@@ -43,6 +43,20 @@ func TestSetIfUsed(t *testing.T) {
 			expected: map[string]any{"pcie_link_width_current": int64(16)},
 		},
 		{
+			name:     "decimal int value is truncated not dropped",
+			datatype: "int",
+			key:      "temperature_gpu",
+			value:    "30.72 C",
+			expected: map[string]any{"temperature_gpu": int64(30)},
+		},
+		{
+			name:     "negative decimal int value is truncated not dropped",
+			datatype: "int",
+			key:      "temperature_max_tlimit_threshold",
+			value:    "-5.5 C",
+			expected: map[string]any{"temperature_max_tlimit_threshold": int64(-5)},
+		},
+		{
 			name:     "float",
 			datatype: "float",
 			key:      "power_draw",
@@ -89,6 +103,27 @@ func TestSetIfUsed(t *testing.T) {
 			datatype: "int",
 			key:      "fan_speed",
 			value:    "Unknown Error",
+			expected: map[string]any{},
+		},
+		{
+			name:     "NaN int value is skipped",
+			datatype: "int",
+			key:      "temperature_gpu",
+			value:    "NaN C",
+			expected: map[string]any{},
+		},
+		{
+			name:     "infinite int value is skipped",
+			datatype: "int",
+			key:      "temperature_gpu",
+			value:    "-Inf C",
+			expected: map[string]any{},
+		},
+		{
+			name:     "int value outside int64 range is skipped",
+			datatype: "int",
+			key:      "temperature_gpu",
+			value:    "1e30 C",
 			expected: map[string]any{},
 		},
 		{

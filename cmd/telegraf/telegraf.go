@@ -5,21 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/coreos/go-systemd/v22/daemon"
 	"github.com/fatih/color"
-	"github.com/influxdata/tail/watch"
-	"gopkg.in/tomb.v1"
+	"github.com/urfave/cli/v2"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/agent"
+	"github.com/influxdata/telegraf/cmd/telegraf/commands"
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/logger"
@@ -65,12 +65,10 @@ type WindowFlags struct {
 }
 
 type App interface {
-	Init(<-chan error, Filters, GlobalFlags, WindowFlags)
+	Init(<-chan error, commands.Filters, GlobalFlags, WindowFlags)
 	Run() error
 
-	// Secret store commands
-	ListSecretStores() ([]string, error)
-	GetSecretStore(string) (telegraf.SecretStore, error)
+	commands.SecretStores
 }
 
 type Telegraf struct {
@@ -78,8 +76,8 @@ type Telegraf struct {
 
 	inputFilters       []string
 	outputFilters      []string
-	configFiles        []string
 	secretstoreFilters []string
+	configsToWatch     []string
 
 	cfg *config.Config
 
@@ -87,11 +85,11 @@ type Telegraf struct {
 	WindowFlags
 }
 
-func (t *Telegraf) Init(pprofErr <-chan error, f Filters, g GlobalFlags, w WindowFlags) {
+func (t *Telegraf) Init(pprofErr <-chan error, f commands.Filters, g GlobalFlags, w WindowFlags) {
 	t.pprofErr = pprofErr
-	t.inputFilters = f.input
-	t.outputFilters = f.output
-	t.secretstoreFilters = f.secretstore
+	t.inputFilters = f.Input
+	t.outputFilters = f.Output
+	t.secretstoreFilters = f.Secretstore
 	t.GlobalFlags = g
 	t.WindowFlags = w
 
@@ -110,6 +108,26 @@ func (t *Telegraf) Init(pprofErr <-chan error, f Filters, g GlobalFlags, w Windo
 	config.OldEnvVarReplacement = g.oldEnvBehavior
 	config.NonStrictEnvVarHandling = g.nonStrictEnvVars
 	config.PrintPluginConfigSource = g.printPluginConfigSource
+}
+
+// InitSecretStores applies the CLI configuration and filters before a secrets command loads its stores.
+func (t *Telegraf) InitSecretStores(ctx *cli.Context) {
+	filters := commands.Filters{
+		Section:     []string{"inputs", "outputs", "processors", "aggregators"},
+		Input:       []string{"-"},
+		Output:      []string{"-"},
+		Processor:   []string{"-"},
+		Aggregator:  []string{"-"},
+		Secretstore: commands.ProcessFilterFlags(ctx).Secretstore,
+	}
+	flags := GlobalFlags{
+		config:     ctx.StringSlice("config"),
+		configDir:  ctx.StringSlice("config-directory"),
+		plugindDir: ctx.String("plugin-directory"),
+		password:   ctx.String("password"),
+		debug:      ctx.Bool("debug"),
+	}
+	t.Init(nil, filters, flags, WindowFlags{})
 }
 
 func (t *Telegraf) ListSecretStores() ([]string, error) {
@@ -149,39 +167,15 @@ func (t *Telegraf) reloadLoop() error {
 		ctx, cancel := context.WithCancel(context.Background())
 
 		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, os.Interrupt, syscall.SIGHUP,
-			syscall.SIGTERM, syscall.SIGINT)
-		if t.watchConfig != "" {
-			for _, fConfig := range t.configFiles {
-				if isURL(fConfig) {
-					continue
-				}
+		signal.Notify(signals, os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+		w := newConfigWatcher(&watcherConfig{
+			mode:             t.watchConfig,
+			pollInterval:     t.watchInterval,
+			debounceInterval: t.watchDebounceInterval,
+			remoteInterval:   t.configURLWatchInterval,
+		}, t.configsToWatch, signals)
+		w.start(ctx)
 
-				if _, err := os.Stat(fConfig); err != nil {
-					log.Printf("W! Cannot watch config %s: %s", fConfig, err)
-				} else {
-					go t.watchLocalConfig(ctx, signals, fConfig)
-				}
-			}
-			for _, fConfigDirectory := range t.configDir {
-				if _, err := os.Stat(fConfigDirectory); err != nil {
-					log.Printf("W! Cannot watch config directory %s: %s", fConfigDirectory, err)
-				} else {
-					go t.watchLocalConfig(ctx, signals, fConfigDirectory)
-				}
-			}
-		}
-		if t.configURLWatchInterval > 0 {
-			remoteConfigs := make([]string, 0)
-			for _, fConfig := range t.configFiles {
-				if isURL(fConfig) {
-					remoteConfigs = append(remoteConfigs, fConfig)
-				}
-			}
-			if len(remoteConfigs) > 0 {
-				go t.watchRemoteConfigs(ctx, signals, t.configURLWatchInterval, remoteConfigs)
-			}
-		}
 		go func() {
 			select {
 			case sig := <-signals:
@@ -190,8 +184,11 @@ func (t *Telegraf) reloadLoop() error {
 					// May need to update the list of known config files
 					// if a delete or create occurred. That way on the reload
 					// we ensure we watch the correct files.
-					if err := t.getConfigFiles(); err != nil {
+					_, towatch, err := t.getConfigFiles()
+					if err != nil {
 						log.Println("E! Error loading config files: ", err)
+					} else {
+						t.configsToWatch = towatch
 					}
 					<-reload
 					reload <- true
@@ -215,182 +212,6 @@ func (t *Telegraf) reloadLoop() error {
 	return nil
 }
 
-func (t *Telegraf) watchLocalConfig(ctx context.Context, signals chan os.Signal, fConfig string) {
-	var mytomb tomb.Tomb
-	var watcher watch.FileWatcher
-	if t.watchConfig == "poll" {
-		if t.watchInterval > 0 {
-			watcher = watch.NewPollingFileWatcherWithDuration(fConfig, t.watchInterval)
-		} else {
-			watcher = watch.NewPollingFileWatcher(fConfig)
-		}
-	} else {
-		watcher = watch.NewInotifyFileWatcher(fConfig)
-	}
-	changes, err := watcher.ChangeEvents(&mytomb, 0)
-	if err != nil {
-		log.Printf("E! Error watching config file/directory %q: %s\n", fConfig, err)
-		return
-	}
-	log.Printf("I! Config watcher started for %s\n", fConfig)
-
-	// Setup debounce timer
-	var reloadTimer *time.Timer
-	var reloadPending bool
-
-	if t.watchDebounceInterval > 0 {
-		reloadTimer = time.NewTimer(t.watchDebounceInterval)
-		if !reloadTimer.Stop() {
-			<-reloadTimer.C // Drain if already fired
-		}
-	}
-
-	// Update resetTimer function:
-	resetTimer := func(reason string) {
-		log.Printf("%s", reason)
-
-		if t.watchDebounceInterval == 0 {
-			// No debouncing - trigger immediately
-			select {
-			case signals <- syscall.SIGHUP:
-			case <-ctx.Done():
-				return
-			}
-			return
-		}
-
-		if !reloadPending {
-			reloadPending = true
-		}
-
-		// Properly drain and reset timer
-		if !reloadTimer.Stop() {
-			select {
-			case <-reloadTimer.C:
-			default:
-			}
-		}
-		reloadTimer.Reset(t.watchDebounceInterval)
-	}
-
-	for {
-		select {
-		case <-ctx.Done():
-			if reloadTimer != nil {
-				reloadTimer.Stop()
-			}
-			mytomb.Done()
-			return
-
-		case <-changes.Modified:
-			resetTimer(fmt.Sprintf("I! Config file/directory %q modified\n", fConfig))
-
-		case <-changes.Deleted:
-			// Use select with timeout instead of blocking wait
-			timer := time.NewTimer(time.Second)
-			select {
-			case <-timer.C:
-				// Proceed with file existence check
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			}
-
-			var reason string
-			if _, err := os.Stat(fConfig); err == nil {
-				reason = fmt.Sprintf("I! Config file/directory %q overwritten\n", fConfig)
-			} else {
-				reason = fmt.Sprintf("W! Config file/directory %q deleted\n", fConfig)
-			}
-			resetTimer(reason)
-
-		case <-changes.Truncated:
-			resetTimer(fmt.Sprintf("I! Config file/directory %q truncated\n", fConfig))
-
-		case <-changes.Created:
-			resetTimer(fmt.Sprintf("I! Config directory %q has new file(s)\n", fConfig))
-
-		case <-func() <-chan time.Time {
-			if reloadTimer != nil {
-				return reloadTimer.C
-			}
-			// Return a channel that never fires when debouncing is disabled
-			return make(<-chan time.Time)
-		}():
-			if reloadPending {
-				log.Printf("I! Debounce period elapsed, triggering config reload for %q\n", fConfig)
-				select {
-				case signals <- syscall.SIGHUP:
-				case <-ctx.Done():
-					return
-				}
-				reloadPending = false
-			}
-
-		case <-mytomb.Dying():
-			if reloadTimer != nil {
-				reloadTimer.Stop()
-			}
-			log.Printf("I! Config watcher %q ended\n", fConfig)
-			return
-		}
-	}
-}
-
-func (*Telegraf) watchRemoteConfigs(ctx context.Context, signals chan os.Signal, interval time.Duration, remoteConfigs []string) {
-	configs := strings.Join(remoteConfigs, ", ")
-	log.Printf("I! Remote config watcher started for: %s\n", configs)
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	lastModified := make(map[string]string, len(remoteConfigs))
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-signals:
-			return
-		case <-ticker.C:
-			for _, configURL := range remoteConfigs {
-				req, err := http.NewRequest("HEAD", configURL, nil)
-				if err != nil {
-					log.Printf("W! Creating request for fetching config from %q failed: %v\n", configURL, err)
-					continue
-				}
-
-				if v, exists := os.LookupEnv("TELEGRAF_CONTROLLER_TOKEN"); exists {
-					req.Header.Add("Authorization", "Bearer "+v)
-				} else if v, exists := os.LookupEnv("INFLUX_TOKEN"); exists {
-					req.Header.Add("Authorization", "Token "+v)
-				}
-				req.Header.Set("User-Agent", internal.ProductToken())
-
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					log.Printf("W! Fetching config from %q failed: %v\n", configURL, err)
-					continue
-				}
-				resp.Body.Close()
-
-				modified := resp.Header.Get("Last-Modified")
-				if modified == "" {
-					log.Printf("E! Last-Modified header not found, stopping the watcher for %s\n", configURL)
-					delete(lastModified, configURL)
-				}
-
-				if lastModified[configURL] == "" {
-					lastModified[configURL] = modified
-				} else if lastModified[configURL] != modified {
-					log.Printf("I! Remote config modified: %s\n", configURL)
-					signals <- syscall.SIGHUP
-					return
-				}
-			}
-		}
-	}
-}
-
 func (t *Telegraf) loadConfiguration() (*config.Config, error) {
 	// Make sure secrets are cleared
 	config.ResetSecrets()
@@ -404,38 +225,97 @@ func (t *Telegraf) loadConfiguration() (*config.Config, error) {
 	c.SecretStoreFilters = t.secretstoreFilters
 	c.TestMode = !t.once && (t.test || t.testWait != 0)
 
-	if err := t.getConfigFiles(); err != nil {
+	configurations, towatch, err := t.getConfigFiles()
+	if err != nil {
 		return c, err
 	}
-	if err := c.LoadAll(t.configFiles...); err != nil {
+	t.configsToWatch = towatch
+
+	if err := c.LoadAll(configurations...); err != nil {
 		return c, err
 	}
 	return c, nil
 }
 
-func (t *Telegraf) getConfigFiles() error {
-	var configFiles []string
+func (t *Telegraf) getConfigFiles() (files, watches []string, err error) {
+	// If no configuration files are specified use the default locations
+	var configurations []string
+	var directories []string
 
-	configFiles = append(configFiles, t.config...)
-	for _, fConfigDirectory := range t.configDir {
-		files, err := config.WalkDirectory(fConfigDirectory)
-		if err != nil {
-			return fmt.Errorf("reading config directory failed: %w", err)
+	var defaultLocations []string
+	defaults := len(t.config) == 0 && len(t.configDir) == 0
+	if defaults {
+		defaultLocations = make([]string, 0, 4)
+		defaultLocations = append(defaultLocations, "$TELEGRAF_CONFIG_PATH")
+		if defaultConfigHomeLocation != "" {
+			defaultLocations = append(defaultLocations, defaultConfigHomeLocation)
 		}
-		configFiles = append(configFiles, files...)
+		defaultLocations = append(defaultLocations, defaultConfigFileLocation, defaultConfigDirLocation)
+
+		// Check the default config locations in order:
+		//  1. $TELEGRAF_CONFIG_PATH
+		//  2. home directory location
+		//  3. system-wide locations
+		for _, path := range []string{os.Getenv("TELEGRAF_CONFIG_PATH"), os.ExpandEnv(defaultConfigHomeLocation)} {
+			if path == "" {
+				continue
+			}
+			if isURL(path) {
+				configurations = append(configurations, path)
+				break
+			}
+			if _, err := os.Stat(path); err == nil {
+				configurations = append(configurations, path)
+				break
+			}
+		}
+
+		// At this point we should return the default locations for system-wide
+		// configurations. Ignore non-existing entries.
+		if len(configurations) == 0 {
+			fn := os.ExpandEnv(defaultConfigFileLocation)
+			if _, err := os.Stat(fn); err == nil {
+				configurations = append(configurations, fn)
+			}
+
+			// Silently ignore a non-existing default directory
+			dir := os.ExpandEnv(defaultConfigDirLocation)
+			if _, err := os.Stat(dir); err == nil {
+				directories = append(directories, dir)
+			}
+		}
+	} else {
+		configurations = slices.Clone(t.config)
+		directories = slices.Clone(t.configDir)
 	}
 
-	// load default config paths if none are found
-	if len(configFiles) == 0 {
-		defaultFiles, err := config.GetDefaultConfigPath()
+	// Walk all given directories and collect all available configuration files
+	for _, dir := range directories {
+		files, err := config.WalkDirectory(dir)
 		if err != nil {
-			return fmt.Errorf("unable to load default config paths: %w", err)
+			// Only print a warning if the directory is coming from defaults
+			if !defaults {
+				return nil, nil, fmt.Errorf("reading config directory failed: %w", err)
+			}
+			log.Printf("W! Unable to read default config directory %q: %v", dir, err)
 		}
-		configFiles = append(configFiles, defaultFiles...)
+		configurations = append(configurations, files...)
 	}
 
-	t.configFiles = configFiles
-	return nil
+	if len(configurations) == 0 {
+		var err error
+		if !defaults {
+			err = fmt.Errorf("no configuration files found in %q", strings.Join(append(t.config, t.configDir...), ","))
+		} else {
+			err = fmt.Errorf("no configuration files found in default locations %q", strings.Join(defaultLocations, ","))
+		}
+		return nil, nil, err
+	}
+
+	// Watch the directories for new files but also all files individually as
+	// the polling watcher only notices changes to the directory entries but
+	// not to the content of files within the directory.
+	return configurations, slices.Concat(configurations, directories), nil
 }
 
 func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {

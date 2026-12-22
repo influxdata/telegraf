@@ -166,8 +166,8 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
 
 Plugin Configuration utilizes [preset metric items references][2]
 
-- `discovery_region` must be a valid Aliyun
-  [Region](https://www.alibabacloud.com/help/doc-detail/40654.htm) value
+- `regions` must be valid Aliyun
+  [Region](https://www.alibabacloud.com/help/doc-detail/40654.htm) values
 - `period` must be a valid duration value
 - `project` must be a preset project value
 - `names` must be preset metric names

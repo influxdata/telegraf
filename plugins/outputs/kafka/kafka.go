@@ -3,6 +3,7 @@ package kafka
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ var zeroTime = time.Unix(0, 0)
 
 type Kafka struct {
 	Brokers           []string          `toml:"brokers"`
+	LocalAddress      string            `toml:"local_address"`
 	Topic             string            `toml:"topic"`
 	TopicTag          string            `toml:"topic_tag"`
 	ExcludeTopicTag   bool              `toml:"exclude_topic_tag"`
@@ -39,13 +41,14 @@ type Kafka struct {
 	ProducerTimestamp string            `toml:"producer_timestamp"`
 	MetricNameHeader  string            `toml:"metric_name_header" deprecated:"1.39.0;1.45.0;please use 'headers' instead"`
 	Headers           map[string]string `toml:"headers"`
+	DeliveryTimeout   config.Duration   `toml:"delivery_timeout"`
 	Log               telegraf.Logger   `toml:"-"`
 	common_proxy.Socks5ProxyConfig
 	kafka.WriteConfig
 
 	saramaConfig *sarama.Config
 	producerFunc func(addrs []string, config *sarama.Config) (sarama.SyncProducer, error)
-	producer     sarama.SyncProducer
+	producer     sarama.SyncProducerContext
 	headerTmpl   map[string]*template.Template
 
 	serializer telegraf.Serializer
@@ -90,6 +93,10 @@ func (k *Kafka) Init() error {
 		return err
 	}
 
+	if k.LocalAddress != "" && k.Socks5ProxyEnabled {
+		return errors.New("local_address cannot be used with socks5_enabled")
+	}
+
 	if k.Socks5ProxyEnabled {
 		cfg.Net.Proxy.Enable = true
 
@@ -100,6 +107,10 @@ func (k *Kafka) Init() error {
 		cfg.Net.Proxy.Dialer = dialer
 	}
 	k.saramaConfig = cfg
+
+	if k.DeliveryTimeout < 0 {
+		return errors.New("delivery_timeout must not be negative")
+	}
 
 	switch k.ProducerTimestamp {
 	case "":
@@ -123,11 +134,17 @@ func (k *Kafka) Init() error {
 }
 
 func (k *Kafka) Connect() error {
-	producer, err := k.producerFunc(k.Brokers, k.saramaConfig)
-	if err != nil {
+	if k.LocalAddress != "" {
+		localAddr, err := internal.ResolveLocalTCPAddress(k.LocalAddress)
+		if err != nil {
+			return &internal.StartupError{Err: err, Retry: true}
+		}
+		k.saramaConfig.Net.LocalAddr = localAddr
+	}
+
+	if err := k.createProducer(); err != nil {
 		return &internal.StartupError{Err: err, Retry: true}
 	}
-	k.producer = producer
 	return nil
 }
 
@@ -139,20 +156,29 @@ func (k *Kafka) Close() error {
 }
 
 func (k *Kafka) Write(metrics []telegraf.Metric) error {
+	var writeErr internal.PartialWriteError
 	msgs := make([]*sarama.ProducerMessage, 0, len(metrics))
-	for _, metric := range metrics {
+	for i, metric := range metrics {
 		metric, topic := k.getTopicName(metric)
 
 		buf, err := k.serializer.Serialize(metric)
 		if err != nil {
 			k.Log.Debugf("Could not serialize metric: %v", err)
+			// Reject only this metric, including when sending the remaining
+			// messages fails, so it cannot keep re-entering the buffer.
+			writeErr.Err = internal.ErrSerialization
+			writeErr.MetricsReject = append(writeErr.MetricsReject, i)
+			writeErr.MetricsRejectErrors = append(writeErr.MetricsRejectErrors, err)
 			continue
 		}
 
+		// PartialWriteError uses batch indices, not positions in msgs: a
+		// serialization failure can leave gaps between submitted messages.
 		m := &sarama.ProducerMessage{
-			Topic:   topic,
-			Value:   sarama.ByteEncoder(buf),
-			Headers: make([]sarama.RecordHeader, 0, len(k.headerTmpl)),
+			Topic:    topic,
+			Value:    sarama.ByteEncoder(buf),
+			Headers:  make([]sarama.RecordHeader, 0, len(k.headerTmpl)),
+			Metadata: i,
 		}
 
 		// Set the message headers
@@ -186,29 +212,105 @@ func (k *Kafka) Write(metrics []telegraf.Metric) error {
 		msgs = append(msgs, m)
 	}
 
-	if err := k.producer.SendMessages(msgs); err != nil {
-		// We could have many errors, return only the first encountered.
-		var errs sarama.ProducerErrors
-		if errors.As(err, &errs) && len(errs) > 0 {
-			// Just return the first error encountered
-			firstErr := errs[0]
-			if errors.Is(firstErr.Err, sarama.ErrMessageSizeTooLarge) {
-				k.Log.Error("Message too large, consider increasing `max_message_bytes`; dropping batch")
-				return nil
-			}
-			if errors.Is(firstErr.Err, sarama.ErrInvalidTimestamp) {
-				k.Log.Error(
-					"The timestamp of the message is out of acceptable range, consider increasing broker `message.timestamp.difference.max.ms`; " +
-						"dropping batch",
-				)
-				return nil
-			}
-			return firstErr
+	if len(msgs) == 0 {
+		if writeErr.Err != nil {
+			return &writeErr
 		}
-		return err
+		return nil
 	}
 
+	if k.producer == nil {
+		if err := k.createProducer(); err != nil {
+			return fmt.Errorf("creating producer failed: %w", err)
+		}
+	}
+
+	ctx := context.Background()
+	if k.DeliveryTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(k.DeliveryTimeout))
+		defer cancel()
+	}
+
+	err := k.producer.SendMessagesContext(ctx, msgs)
+	if err == nil && writeErr.Err == nil {
+		return nil
+	}
+
+	// Messages without a result stay buffered and go out on a new producer
+	if errors.Is(err, context.DeadlineExceeded) {
+		k.Log.Errorf("Delivery timed out after %s, replacing producer", time.Duration(k.DeliveryTimeout))
+		k.abandonProducer()
+	}
+
+	// Sarama reports only failed messages. Acknowledge the others so that
+	// one unavailable topic does not cause successful deliveries to be retried.
+	var failures map[*sarama.ProducerMessage]error
+	if err != nil {
+		writeErr.Err = err
+		var errs sarama.ProducerErrors
+		if !errors.As(err, &errs) || len(errs) == 0 {
+			// Without per-message results no delivery can be acknowledged.
+			return &writeErr
+		}
+		writeErr.Err = errs[0]
+		failures = make(map[*sarama.ProducerMessage]error, len(errs))
+		for _, failure := range errs {
+			failures[failure.Msg] = failure.Err
+		}
+	}
+
+	for _, msg := range msgs {
+		index := msg.Metadata.(int)
+		failure, failed := failures[msg]
+		if !failed {
+			writeErr.MetricsAccept = append(writeErr.MetricsAccept, index)
+			continue
+		}
+		var configErr sarama.ConfigurationError
+		switch {
+		case errors.As(failure, &configErr):
+			// Per-message configuration errors are permanent: Sarama rejects
+			// oversized messages and headers unsupported by the broker version.
+			k.Log.Errorf("Invalid message configuration: %v; dropping metric", configErr)
+		case errors.Is(failure, sarama.ErrMessageSizeTooLarge):
+			k.Log.Error("Message too large, consider increasing `max_message_bytes`; dropping metric")
+		case errors.Is(failure, sarama.ErrInvalidTimestamp):
+			k.Log.Error("Message timestamp out of range, check broker `message.timestamp.difference.max.ms`; dropping metric")
+		default:
+			// Indices absent from both lists stay buffered for the next flush.
+			continue
+		}
+		writeErr.MetricsReject = append(writeErr.MetricsReject, index)
+		writeErr.MetricsRejectErrors = append(writeErr.MetricsRejectErrors, failure)
+	}
+	return &writeErr
+}
+
+func (k *Kafka) createProducer() error {
+	producer, err := k.producerFunc(k.Brokers, k.saramaConfig)
+	if err != nil {
+		return err
+	}
+	p, ok := producer.(sarama.SyncProducerContext)
+	if !ok {
+		return errors.Join(errors.New("producer doesn't support delivery timeouts"), producer.Close())
+	}
+	k.producer = p
 	return nil
+}
+
+// abandonProducer drops a producer with a stuck delivery so the next write
+// creates a new one. Close waits for the stuck delivery, which might never
+// finish, so it runs in the background
+func (k *Kafka) abandonProducer() {
+	producer := k.producer
+	k.producer = nil
+	go func() {
+		if err := producer.Close(); err != nil {
+			k.Log.Errorf("Closing abandoned producer failed: %v", err)
+		}
+	}()
 }
 
 func (k *Kafka) getTopicName(metric telegraf.Metric) (telegraf.Metric, string) {
@@ -274,6 +376,7 @@ func init() {
 			NetReadTimeout:  config.Duration(30 * time.Second),
 			NetWriteTimeout: config.Duration(30 * time.Second),
 			ProducerTimeout: config.Duration(10 * time.Second),
+			DeliveryTimeout: config.Duration(5 * time.Minute),
 			producerFunc:    sarama.NewSyncProducer,
 		}
 	})

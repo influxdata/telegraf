@@ -3,6 +3,7 @@ package loki
 import (
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -405,6 +406,49 @@ func TestBasicAuth(t *testing.T) {
 	}
 }
 
+func TestBearerToken(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	defer ts.Close()
+
+	u, err := url.Parse("http://" + ts.Listener.Addr().String())
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		token    string
+		expected string
+	}{
+		{
+			name: "no token",
+		},
+		{
+			name:     "with token",
+			token:    "abc",
+			expected: "Bearer abc",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if auth := r.Header.Get("Authorization"); auth != tt.expected {
+					w.WriteHeader(http.StatusInternalServerError)
+					t.Errorf("Not equal, expected: %q, actual: %q", tt.expected, auth)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+
+			plugin := &Loki{
+				Domain: u.String(),
+				Token:  config.NewSecret([]byte(tt.token)),
+			}
+			require.NoError(t, plugin.Connect())
+			require.NoError(t, plugin.Write([]telegraf.Metric{getMetric()}))
+		})
+	}
+}
+
 type TestHandlerFunc func(t *testing.T, w http.ResponseWriter, r *http.Request)
 
 func TestOAuthClientCredentialsGrant(t *testing.T) {
@@ -630,6 +674,69 @@ func TestSanitizeLabelName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.expected, sanitizeLabelName(tt.input))
+		})
+	}
+}
+
+func TestWriteEscapesFieldValues(t *testing.T) {
+	tests := []struct {
+		name     string
+		value    string
+		expected string
+	}{
+		{
+			name:     "quotes",
+			value:    `he said "hi"`,
+			expected: `message="he said \"hi\"" `,
+		},
+		{
+			name:     "backslashes",
+			value:    `C:\temp`,
+			expected: `message="C:\\temp" `,
+		},
+		{
+			name:     "newlines remain unchanged",
+			value:    "line1\nline2",
+			expected: "message=\"line1\nline2\" ",
+		},
+		{
+			name:     "control characters remain unchanged",
+			value:    "\x1b[31merror\x1b[0m",
+			expected: "message=\"\x1b[31merror\x1b[0m\" ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			type writeResult struct {
+				line string
+				err  error
+			}
+			results := make(chan writeResult, 1)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req Request
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					results <- writeResult{err: err}
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if len(req.Streams) != 1 || len(req.Streams[0].Logs) != 1 {
+					results <- writeResult{err: fmt.Errorf("unexpected Loki request: %+v", req)}
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				results <- writeResult{line: req.Streams[0].Logs[0][1]}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer ts.Close()
+
+			plugin := &Loki{Domain: ts.URL}
+			require.NoError(t, plugin.Connect())
+			m := metric.New("logs", nil, map[string]any{"message": tt.value}, time.Unix(0, 0))
+			require.NoError(t, plugin.Write([]telegraf.Metric{m}))
+			result := <-results
+			require.NoError(t, result.err)
+			require.Equal(t, tt.expected, result.line)
 		})
 	}
 }

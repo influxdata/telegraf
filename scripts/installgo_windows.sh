@@ -2,7 +2,7 @@
 
 set -eux
 
-GO_VERSION="1.27.3"
+GO_VERSION="1.27.5"
 
 setup_go () {
     choco upgrade golang -d --allow-downgrade --version=${GO_VERSION}

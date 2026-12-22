@@ -105,6 +105,11 @@ and `bearer_token_string` option. See the
   ## Default is 60 seconds.
   # pod_scrape_interval = 60
 
+  ## Maximum number of targets scraped at the same time, 0 means no limit.
+  ## Limiting reduces peak memory at the cost of longer collections, see the
+  ## "Limiting parallel scrapes" section in the README for details.
+  # max_parallel_scrapes = 0
+
   ## Content length limit
   ## When set, telegraf will drop responses with length larger than the configured value.
   ## Default is "0KB" which means unlimited.
@@ -379,6 +384,27 @@ More information on the format of http service discovery is found in the
 [prometheus documentation][http_sd].
 
 [http_sd]: https://prometheus.io/docs/prometheus/latest/http_sd
+
+### Limiting parallel scrapes
+
+By default, all targets are scraped in parallel. The responses of all targets
+are then held and parsed at the same time, so peak memory grows with the total
+size of all targets. Setting `max_parallel_scrapes` limits the number of
+scrapes in flight and thereby the peak memory, at the cost of collection time:
+
+* A collection takes about `targets / max_parallel_scrapes` scrape durations,
+  and up to that many times `timeout` when targets do not respond.
+* If a collection does not finish within the interval, the next collection is
+  skipped.
+* Targets are queued in a fixed (sorted) order, so each target keeps its
+  position within a collection and its scrape interval stays regular.
+* Metrics without a timestamp in the exposition are stamped when their scrape
+  finishes, so with a limit the timestamps of different targets are spread
+  over the collection.
+
+The limit does not reduce the memory needed for a single large target. If the
+output cannot keep up with the scraped metrics, they accumulate in the output
+buffer regardless of this setting.
 
 ### Bearer Token
 

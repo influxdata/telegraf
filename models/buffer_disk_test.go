@@ -1,6 +1,7 @@
 package models
 
 import (
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -18,7 +19,7 @@ import (
 // https://github.com/influxdata/telegraf/issues/16696
 func TestDiskBufferTruncate(t *testing.T) {
 	// Create a disk buffer
-	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", t.TempDir(), true)
+	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", t.TempDir(), true)
 	require.NoError(t, err)
 	defer buf.Close()
 	diskBuf, ok := buf.(*DiskBuffer)
@@ -76,7 +77,7 @@ func TestDiskBufferTruncate(t *testing.T) {
 // https://github.com/influxdata/telegraf/issues/16981
 func TestDiskBufferEmptyReuse(t *testing.T) {
 	// Create a disk buffer
-	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", t.TempDir(), true)
+	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", t.TempDir(), true)
 	require.NoError(t, err)
 	defer buf.Close()
 	diskBuf, ok := buf.(*DiskBuffer)
@@ -126,7 +127,7 @@ func TestDiskBufferEmptyClose(t *testing.T) {
 	tmpdir := t.TempDir()
 
 	// Create a disk buffer
-	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", tmpdir, true)
+	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", tmpdir, true)
 	require.NoError(t, err)
 	defer buf.Close()
 	diskBuf, ok := buf.(*DiskBuffer)
@@ -154,7 +155,7 @@ func TestDiskBufferEmptyClose(t *testing.T) {
 	require.NoError(t, diskBuf.Close())
 
 	// Reopen the buffer with the parameters above to see the same buffer
-	reopened, err := NewBuffer("test", "id123", "", 0, "disk_write_through", tmpdir, true)
+	reopened, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", tmpdir, true)
 	require.NoError(t, err)
 	defer reopened.Close()
 	_, ok = reopened.(*DiskBuffer)
@@ -177,13 +178,60 @@ func TestDiskBufferEmptyClose(t *testing.T) {
 	reopened.EndTransaction(tx)
 }
 
+func TestDiskBufferEmptyCloseRemovesDirectory(t *testing.T) {
+	tmpdir := t.TempDir()
+
+	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", tmpdir, true)
+	require.NoError(t, err)
+	require.DirExists(t, filepath.Join(tmpdir, "id123"))
+
+	// Write and remove a metric so the buffer is empty again
+	buf.Add(metric.New("test", map[string]string{}, map[string]any{"value": 1}, time.Now()))
+	tx := buf.BeginTransaction(5)
+	tx.AcceptAll()
+	buf.EndTransaction(tx)
+	require.Zero(t, buf.Len())
+
+	// Closing the empty buffer should remove its directory
+	require.NoError(t, buf.Close())
+	require.NoDirExists(t, filepath.Join(tmpdir, "id123"))
+
+	entries, err := os.ReadDir(tmpdir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestDiskBufferNonEmptyCloseKeepsMetrics(t *testing.T) {
+	tmpdir := t.TempDir()
+
+	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", tmpdir, true)
+	require.NoError(t, err)
+
+	m := metric.New("test", map[string]string{}, map[string]any{"value": 1}, time.Now())
+	buf.Add(m)
+
+	// Closing a buffer that still holds metrics must keep its directory
+	require.NoError(t, buf.Close())
+	require.DirExists(t, filepath.Join(tmpdir, "id123"))
+
+	// The metric should still be there after reopening the buffer
+	reopened, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", tmpdir, true)
+	require.NoError(t, err)
+	defer reopened.Close()
+
+	tx := reopened.BeginTransaction(5)
+	testutil.RequireMetricsEqual(t, []telegraf.Metric{m}, tx.Batch)
+	tx.AcceptAll()
+	reopened.EndTransaction(tx)
+}
+
 func TestDiskBufferRetainsTrackingInformation(t *testing.T) {
 	m := metric.New("cpu", map[string]string{}, map[string]any{"value": 42.0}, time.Unix(0, 0))
 
 	var delivered int
 	mm, _ := metric.WithTracking(m, func(telegraf.DeliveryInfo) { delivered++ })
 
-	buf, err := NewBuffer("test", "123", "", 0, "disk_write_through", t.TempDir(), true)
+	buf, err := NewBuffer("test", "123", "", 0, "disk_write_through", "", t.TempDir(), true)
 	require.NoError(t, err)
 	buf.Stats().MetricsAdded.Set(0)
 	buf.Stats().MetricsWritten.Set(0)
@@ -241,7 +289,7 @@ func TestDiskBufferTrackingDroppedFromOldWal(t *testing.T) {
 	walfile.Close()
 
 	// Create a buffer
-	buf, err := NewBuffer("123", "123", "", 0, "disk_write_through", path, true)
+	buf, err := NewBuffer("123", "123", "", 0, "disk_write_through", "", path, true)
 	require.NoError(t, err)
 	buf.Stats().MetricsAdded.Set(0)
 	buf.Stats().MetricsWritten.Set(0)
@@ -292,7 +340,7 @@ func TestDiskBufferTrackingOnOutputOutage(t *testing.T) {
 	}
 
 	// Create a disk buffer
-	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", t.TempDir(), true)
+	buf, err := NewBuffer("test", "id123", "", 0, "disk_write_through", "", t.TempDir(), true)
 	require.NoError(t, err)
 	defer buf.Close()
 	diskBuf, ok := buf.(*DiskBuffer)

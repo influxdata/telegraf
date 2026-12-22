@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD013 MD024 -->
 # Changelog
 
-## Unreleased
+## v1.41.0 [2026-12-14]
 
 ### Important Changes
 
@@ -28,6 +28,17 @@
   previously collapsed onto one series and now split per GPU, so queries and
   dashboards grouping these metrics should account for the new tag. The extra
   cardinality is bounded by the number of GPUs.
+- PR [#20267](https://github.com/influxdata/telegraf/pull/20267) stops the
+  optional `hostname`, `node_name` and `targetRef` kind tags of one
+  `inputs.kube_inventory` endpoint leaking onto the next endpoint of the same
+  EndpointSlice, and the `port` field leaking onto a port without a number.
+  Affected `kubernetes_endpoint` series lose the tags they wrongly carried, so
+  please check queries and dashboards grouping on them.
+- PR [#20310](https://github.com/influxdata/telegraf/pull/20310) makes
+  `inputs.amd_rocm_smi` report the full `card_series`, `card_model` and
+  `card_vendor` strings instead of their first word, for example
+  `Advanced Micro Devices, Inc. [AMD/ATI]` instead of `Advanced`. Please check
+  queries, dashboards and processors matching on these fields.
 - PR [#19558](https://github.com/influxdata/telegraf/pull/19558) changes the
   filenames written by `outputs.parquet` from
   `<measurement>-<YYYY-MM-DD>-<unix-seconds>.parquet` to
@@ -63,6 +74,334 @@
   If you set `default_service_state`, it now also applies to metrics with
   numeric fields but without thresholds, which used to get `SERVICE_OK`.
   Please check alerts relying on these states.
+- PR [#19853](https://github.com/influxdata/telegraf/pull/19853) makes
+  `use_sudo` invoke doas(1) instead of sudo on OpenBSD. A configuration
+  that relies on sudoers will fail until a doas.conf(5) rule permits the
+  same command. `inputs.nsd` and `inputs.unbound` run as `_nsd` and
+  `_unbound`.
+- PR [#20144](https://github.com/influxdata/telegraf/pull/20144) fixes tags
+  leaking between the `inputs.mongodb` stats measurements.
+  `mongodb_shard_stats` no longer carries `collection` and `db_name` tags, and
+  `mongodb_top_stats` no longer carries `db_name` and now has the server
+  address as `hostname` instead of a shard host. Please check queries and
+  dashboards using these tags.
+- PR [#20127](https://github.com/influxdata/telegraf/pull/20127) makes
+  `outputs.stackdriver` send metrics matched by `metric_histogram` as a
+  distribution even when they are not typed as histogram. Such metrics used to
+  be sent as one cumulative series per field, e.g. `<name>_sum/histogram` and
+  `<name>_count/histogram`, and are now sent as a single `<name>/histogram`
+  distribution, so the per-field series stop receiving data. A matching metric
+  without `sum` and `count` fields is now dropped with an error. Metrics
+  already typed as histogram are not affected. Please check dashboards and
+  alerts using the per-field series.
+- PR [#20314](https://github.com/influxdata/telegraf/pull/20314) changes how
+  Telegraf finds its configuration files. The default locations are now only
+  used if neither `--config` nor `--config-directory` is given. The previous
+  fallback to these locations if the given configuration directories contained
+  no `*.conf` files is removed and Telegraf will now fail with an error.
+- PR [#20271](https://github.com/influxdata/telegraf/pull/20271) removes the
+  default configuration locations from the systemd, SysV init and Windows
+  service parameters to allow fully custom configuration locations. As a
+  result, `TELEGRAF_CONFIG_PATH` now takes effect and overrides the default
+  locations if no configuration is specified explicitly.
+  Systemd and SysV init users passing `-config` or `-config-directory` via
+  `TELEGRAF_OPTS` in `/etc/default/telegraf` must add
+  `-config /etc/telegraf/telegraf.conf` and
+  `-config-directory /etc/telegraf/telegraf.d` if those files should still be
+  loaded.
+  Windows services installed with `telegraf service install` without explicit
+  configuration options now use the default locations, which additionally
+  include `C:\Program Files\Telegraf\telegraf.d`. Specify your configuration(s)
+  explicitly during installation to restore the previous behavior. Existing
+  service installations are not affected.
+- PR [#19291](https://github.com/influxdata/telegraf/pull/19291) makes the
+  `inputs.vsphere` plugin discover VMs that are not powered on, including
+  templates. Their configured properties (`vm_property_include`) are now
+  reported in the `vsphere_vm` measurement, and properties are emitted once per
+  object and collection, also when no performance data is available.
+
+### Breaking Changes
+
+- [#19959](https://github.com/influxdata/telegraf/pull/19959) `agent` Skip processors after aggregators by default
+- [#20314](https://github.com/influxdata/telegraf/pull/20314) `agent` Use default config locations only if no config flags given
+- [#20271](https://github.com/influxdata/telegraf/pull/20271) `service` Remove explicit mention of default locations
+- [#19774](https://github.com/influxdata/telegraf/pull/19774) `common.socket` Bind the configured vsock context ID
+- [#19856](https://github.com/influxdata/telegraf/pull/19856) `common.starlark` Allow persisting complex types
+- [#19853](https://github.com/influxdata/telegraf/pull/19853) `inputs` Use doas for use_sudo on OpenBSD
+- [#20310](https://github.com/influxdata/telegraf/pull/20310) `inputs.amd_rocm_smi` Keep multi-word string fields whole
+- [#19952](https://github.com/influxdata/telegraf/pull/19952) `inputs.cisco_telemetry_mdt` Emit all events of an NX-OS EVENT-LIST message
+- [#20267](https://github.com/influxdata/telegraf/pull/20267) `inputs.kube_inventory` Stop endpoint tags leaking between endpoints
+- [#20144](https://github.com/influxdata/telegraf/pull/20144) `inputs.mongodb` Stop tags leaking between stats measurements
+- [#19503](https://github.com/influxdata/telegraf/pull/19503) `inputs.nftables` Avoid dumping set contents using nft --terse
+- [#19923](https://github.com/influxdata/telegraf/pull/19923) `inputs.nvidia_smi` Tag nvidia_smi_process with the GPU uuid to avoid series collisions
+- [#19918](https://github.com/influxdata/telegraf/pull/19918) `inputs.riemann_listener` Limit the message size announced by the client
+- [#19868](https://github.com/influxdata/telegraf/pull/19868) `outputs.groundwork` Use default_service_state when no status is given
+- [#19558](https://github.com/influxdata/telegraf/pull/19558) `outputs.parquet` Use unique filenames to avoid filename collisions
+- [#19854](https://github.com/influxdata/telegraf/pull/19854) `outputs.prometheus_client` Bind the configured vsock context ID
+- [#19949](https://github.com/influxdata/telegraf/pull/19949) `outputs.sql` Enable batch transactions by default
+- [#20127](https://github.com/influxdata/telegraf/pull/20127) `outputs.stackdriver` Apply metric_histogram to untyped metrics
+
+### New Plugins
+
+- [#19753](https://github.com/influxdata/telegraf/pull/19753) `inputs.kafka` Add plugin
+- [#20005](https://github.com/influxdata/telegraf/pull/20005) `inputs.powercap` Add plugin
+- [#19776](https://github.com/influxdata/telegraf/pull/19776) `inputs.upower` Add plugin
+
+### Features
+
+- [#20259](https://github.com/influxdata/telegraf/pull/20259) `agent` Add buffer strategy to keep the oldest metrics
+- [#20033](https://github.com/influxdata/telegraf/pull/20033) `agent` Continue flushing for outputs rejecting metrics
+- [#20260](https://github.com/influxdata/telegraf/pull/20260) `common.tls` Extend mTLS client filtering
+- [#19577](https://github.com/influxdata/telegraf/pull/19577) `inputs.http_response` Add SOCKS5 proxy support
+- [#20085](https://github.com/influxdata/telegraf/pull/20085) `inputs.jenkins` Allow adding build display name and description as tags
+- [#20183](https://github.com/influxdata/telegraf/pull/20183) `inputs.kinesis_consumer` Allow adding the partition key as a tag
+- [#20032](https://github.com/influxdata/telegraf/pull/20032) `inputs.kube_inventory` Allow tagging pod metrics with their workload
+- [#19696](https://github.com/influxdata/telegraf/pull/19696) `inputs.kube_inventory` Collect metrics for native sidecar containers
+- [#19565](https://github.com/influxdata/telegraf/pull/19565) `inputs.libvirt` Add energy monitor metrics
+- [#20253](https://github.com/influxdata/telegraf/pull/20253) `inputs.modbus` Add BCD data types
+- [#20195](https://github.com/influxdata/telegraf/pull/20195) `inputs.modbus` Add decade-exponent 32-bit types
+- [#20137](https://github.com/influxdata/telegraf/pull/20137) `inputs.mqtt_consumer` Add support for content encoding
+- [#20084](https://github.com/influxdata/telegraf/pull/20084) `inputs.mqtt_consumer` Allow omitting retained messages
+- [#20258](https://github.com/influxdata/telegraf/pull/20258) `inputs.opentelemetry` Add HTTP transportation support
+- [#20194](https://github.com/influxdata/telegraf/pull/20194) `inputs.opentelemetry` Allow adding client certificate attributes as tags
+- [#20143](https://github.com/influxdata/telegraf/pull/20143) `inputs.prometheus` Add option to limit parallel scrapes
+- [#19787](https://github.com/influxdata/telegraf/pull/19787) `inputs.puppetagent` Add custom resource support (#16138)
+- [#19574](https://github.com/influxdata/telegraf/pull/19574) `inputs.redfish` Migrate to gofish library
+- [#19684](https://github.com/influxdata/telegraf/pull/19684) `inputs.sensors` Add OpenBSD hw.sensors backend
+- [#20028](https://github.com/influxdata/telegraf/pull/20028) `inputs.snmp_trap` Support receiving SNMPv3 informs
+- [#20065](https://github.com/influxdata/telegraf/pull/20065) `inputs.systemd_units` Implement startup error behavior handling
+- [#19161](https://github.com/influxdata/telegraf/pull/19161) `inputs.vsphere` Allow adding custom properties as fields
+- [#19291](https://github.com/influxdata/telegraf/pull/19291) `inputs.vsphere` Collect data for not poweredOn VMs
+- [#20076](https://github.com/influxdata/telegraf/pull/20076) `inputs.zfs` Add kstats available in ZFS 2.3
+- [#20035](https://github.com/influxdata/telegraf/pull/20035) `outputs.elasticsearch` Add local_address option
+- [#20276](https://github.com/influxdata/telegraf/pull/20276) `outputs.elasticsearch` Support Elasticsearch v8
+- [#19870](https://github.com/influxdata/telegraf/pull/19870) `outputs.groundwork` Add host alias tag and make service tag configurable
+- [#20034](https://github.com/influxdata/telegraf/pull/20034) `outputs.kafka` Add local_address option
+- [#19964](https://github.com/influxdata/telegraf/pull/19964) `outputs.kafka` Handle partial writes without retrying delivered metrics
+- [#20190](https://github.com/influxdata/telegraf/pull/20190) `outputs.loki` Add token option for bearer authentication
+- [#20255](https://github.com/influxdata/telegraf/pull/20255) `outputs.mongodb` Allow unordered batch inserts
+- [#20037](https://github.com/influxdata/telegraf/pull/20037) `outputs.newrelic` Add local_address option
+- [#19953](https://github.com/influxdata/telegraf/pull/19953) `outputs.opentelemetry` Add option to drop metrics older than a limit
+- [#20149](https://github.com/influxdata/telegraf/pull/20149) `outputs.parquet` Allow storing the metric time as a Parquet timestamp
+- [#20086](https://github.com/influxdata/telegraf/pull/20086) `outputs.postgresql` Allow setting schema from a tag
+- [#20254](https://github.com/influxdata/telegraf/pull/20254) `processors.execd` Add buffer_size option for stderr
+- [#20307](https://github.com/influxdata/telegraf/pull/20307) `processors.regex` Add value switches
+- [#20420](https://github.com/influxdata/telegraf/pull/20420) `secretstores.oauth2` Add proxy support for token requests
+- [#20211](https://github.com/influxdata/telegraf/pull/20211) `tools` Generate Telegraf CLI reference from application
+
+### Bugfixes
+
+- [#20406](https://github.com/influxdata/telegraf/pull/20406) `agent` Keep watching remote configs on error responses
+- [#20329](https://github.com/influxdata/telegraf/pull/20329) `agent` Use model in test mode to account for service input startup errors
+- [#20319](https://github.com/influxdata/telegraf/pull/20319) `config` Reject identical outputs sharing a disk buffer
+- [#20249](https://github.com/influxdata/telegraf/pull/20249) `common.shim` Accept output lines longer than 64 KiB
+- [#20247](https://github.com/influxdata/telegraf/pull/20247) `inputs.amqp_consumer` Report the real error on failed reconnects
+- [#20338](https://github.com/influxdata/telegraf/pull/20338) `inputs.cloudwatch_metric_streams` Limit the body size for every request
+- [#20404](https://github.com/influxdata/telegraf/pull/20404) `inputs.directory_monitor` Keep the source file when moving it fails
+- [#20327](https://github.com/influxdata/telegraf/pull/20327) `inputs.execd` Keep reading stderr after line exceeding the buffer size
+- [#20262](https://github.com/influxdata/telegraf/pull/20262) `inputs.http_response` Report timeout when response body read times out
+- [#20372](https://github.com/influxdata/telegraf/pull/20372) `inputs.huebridge` Report battery_state field
+- [#20393](https://github.com/influxdata/telegraf/pull/20393) `inputs.influxdb_v2_listener` Limit the decompressed body size
+- [#20273](https://github.com/influxdata/telegraf/pull/20273) `inputs.ipmi_sensor` Create the cache with an SDR dump for every sensor
+- [#20388](https://github.com/influxdata/telegraf/pull/20388) `inputs.jolokia2_proxy` Send configured origin header
+- [#20391](https://github.com/influxdata/telegraf/pull/20391) `inputs.kube_inventory` Apply the response_timeout minimum before creating the client
+- [#20154](https://github.com/influxdata/telegraf/pull/20154) `inputs.mqtt_consumer` Check retained flag before taking a slot
+- [#20384](https://github.com/influxdata/telegraf/pull/20384) `inputs.neptune_apex` Honor configured response timeout
+- [#20402](https://github.com/influxdata/telegraf/pull/20402) `inputs.netflow` Decode float64 fields sent with reduced-size encoding
+- [#20415](https://github.com/influxdata/telegraf/pull/20415) `inputs.netflow` Decode integer fields sent with reduced-size encoding
+- [#20269](https://github.com/influxdata/telegraf/pull/20269) `inputs.netflow` Mask sampling mode bits in NetFlow v5 sampling_interval
+- [#20280](https://github.com/influxdata/telegraf/pull/20280) `inputs.nvidia_smi` Skip NaN and infinite integer values
+- [#20090](https://github.com/influxdata/telegraf/pull/20090) `inputs.postgresql_extensible` Skip version-gated queries when the database version is unknown
+- [#20142](https://github.com/influxdata/telegraf/pull/20142) `inputs.prometheus` Avoid building each metric twice
+- [#20038](https://github.com/influxdata/telegraf/pull/20038) `inputs.puppetagent` Ignore built-in resources in include_resources
+- [#20382](https://github.com/influxdata/telegraf/pull/20382) `inputs.ravendb` Use collection stats databases for collections request
+- [#20376](https://github.com/influxdata/telegraf/pull/20376) `inputs.snmp` Close cached agent connections on stop
+- [#20218](https://github.com/influxdata/telegraf/pull/20218) `inputs.supervisor` Avoid panic for URLs without a port
+- [#20139](https://github.com/influxdata/telegraf/pull/20139) `outputs.arc` Reduce memory usage when encoding sparse batches
+- [#20344](https://github.com/influxdata/telegraf/pull/20344) `outputs.azure_monitor` Accept metrics only after they are sent
+- [#20332](https://github.com/influxdata/telegraf/pull/20332) `outputs.loki` Escape quotes and backslashes in field values
+- [#20246](https://github.com/influxdata/telegraf/pull/20246) `outputs.mqtt` Stop hanging in Connect when a v5 broker is down
+- [#20216](https://github.com/influxdata/telegraf/pull/20216) `outputs.newrelic` Keep default transport settings
+- [#20134](https://github.com/influxdata/telegraf/pull/20134) `outputs.newrelic` Validate config in Init
+- [#20281](https://github.com/influxdata/telegraf/pull/20281) `outputs.opentelemetry` Reject unknown service address schemes
+- [#20152](https://github.com/influxdata/telegraf/pull/20152) `outputs.parquet` Publish a file only once its footer is written
+- [#20345](https://github.com/influxdata/telegraf/pull/20345) `outputs.postgresql` Reject metrics skipped due to missing columns
+- [#20312](https://github.com/influxdata/telegraf/pull/20312) `outputs.prometheus_client` Destroy secret header values after use
+- [#20343](https://github.com/influxdata/telegraf/pull/20343) `outputs` Respect ignore behavior for non-retryable startup errors
+- [#20272](https://github.com/influxdata/telegraf/pull/20272) `parsers.avro` Recognize the single-object encoding marker
+- [#20212](https://github.com/influxdata/telegraf/pull/20212) `parsers.nagios` Accept lines longer than 64 KiB
+- [#20279](https://github.com/influxdata/telegraf/pull/20279) `parsers.prometheus` Avoid writing past the end of the input
+- [#20378](https://github.com/influxdata/telegraf/pull/20378) `processors.regex` Process all tags matching a conversion key
+- [#20270](https://github.com/influxdata/telegraf/pull/20270) `serializers.csv` Return a copy of the serialized data
+- [#20275](https://github.com/influxdata/telegraf/pull/20275) `serializers.prometheus` Apply type mappings to histograms and summaries
+
+### Dependency Updates
+
+- [#20291](https://github.com/influxdata/telegraf/pull/20291) `deps` Bump cloud.google.com/go/auth from 0.24.4 to 0.24.5
+- [#20231](https://github.com/influxdata/telegraf/pull/20231) `deps` Bump cloud.google.com/go/bigquery from 1.86.2 to 1.86.3
+- [#20299](https://github.com/influxdata/telegraf/pull/20299) `deps` Bump cloud.google.com/go/bigquery from 1.86.3 to 1.86.4
+- [#20226](https://github.com/influxdata/telegraf/pull/20226) `deps` Bump cloud.google.com/go/pubsub/v2 from 2.8.1 to 2.9.0
+- [#20236](https://github.com/influxdata/telegraf/pull/20236) `deps` Bump cloud.google.com/go/storage from 1.70.0 to 1.71.0
+- [#20301](https://github.com/influxdata/telegraf/pull/20301) `deps` Bump cloud.google.com/go/storage from 1.71.0 to 1.71.1
+- [#20285](https://github.com/influxdata/telegraf/pull/20285) `deps` Bump github.com/Azure/azure-kusto-go/azkustodata from 1.2.3 to 1.2.4
+- [#20288](https://github.com/influxdata/telegraf/pull/20288) `deps` Bump github.com/Azure/azure-kusto-go/azkustoingest from 1.2.3 to 1.2.4
+- [#20357](https://github.com/influxdata/telegraf/pull/20357) `deps` Bump github.com/ClickHouse/clickhouse-go/v2 from 2.51.0 to 2.52.0
+- [#20293](https://github.com/influxdata/telegraf/pull/20293) `deps` Bump github.com/IBM/nzgo/v12 from 12.0.13 to 12.0.14
+- [#20300](https://github.com/influxdata/telegraf/pull/20300) `deps` Bump github.com/SAP/go-hdb from 1.22.1 to 1.23.1
+- [#20356](https://github.com/influxdata/telegraf/pull/20356) `deps` Bump github.com/SAP/go-hdb from 1.23.1 to 1.23.2
+- [#20223](https://github.com/influxdata/telegraf/pull/20223) `deps` Bump github.com/apache/arrow-go/v18 from 18.8.0 to 18.9.0
+- [#20353](https://github.com/influxdata/telegraf/pull/20353) `deps` Bump github.com/aws/smithy-go from 1.28.11 to 1.28.13
+- [#20363](https://github.com/influxdata/telegraf/pull/20363) `deps` Bump github.com/coreos/go-systemd/v22 from 22.7.0 to 22.8.0
+- [#20358](https://github.com/influxdata/telegraf/pull/20358) `deps` Bump github.com/eclipse/paho.golang from 0.23.0 to 0.24.0
+- [#20297](https://github.com/influxdata/telegraf/pull/20297) `deps` Bump github.com/eclipse/paho.mqtt.golang from 1.5.1 to 1.5.2
+- [#20238](https://github.com/influxdata/telegraf/pull/20238) `deps` Bump github.com/elastic/go-elasticsearch/v9 from 9.5.2 to 9.5.3
+- [#20235](https://github.com/influxdata/telegraf/pull/20235) `deps` Bump github.com/emiago/sipgo from 1.7.2 to 1.7.4
+- [#20239](https://github.com/influxdata/telegraf/pull/20239) `deps` Bump github.com/go-sql-driver/mysql from 1.10.1 to 1.10.2
+- [#20302](https://github.com/influxdata/telegraf/pull/20302) `deps` Bump github.com/go-sql-driver/mysql from 1.10.2 to 1.11.0
+- [#20361](https://github.com/influxdata/telegraf/pull/20361) `deps` Bump github.com/golang-jwt/jwt/v5 from 5.3.1 to 5.4.0
+- [#20229](https://github.com/influxdata/telegraf/pull/20229) `deps` Bump github.com/gopacket/gopacket from 1.7.7 to 1.8.0
+- [#20292](https://github.com/influxdata/telegraf/pull/20292) `deps` Bump github.com/gopacket/gopacket from 1.8.0 to 1.8.1
+- [#20217](https://github.com/influxdata/telegraf/pull/20217) `deps` Bump github.com/gopcua/opcua from 0.9.1 to 0.9.3
+- [#20298](https://github.com/influxdata/telegraf/pull/20298) `deps` Bump github.com/gopcua/opcua from 0.9.3 to 0.9.4
+- [#20305](https://github.com/influxdata/telegraf/pull/20305) `deps` Bump github.com/hashicorp/consul/api from 1.35.0 to 1.35.1
+- [#20240](https://github.com/influxdata/telegraf/pull/20240) `deps` Bump github.com/jedib0t/go-pretty/v6 from 6.9.1 to 6.9.2
+- [#20283](https://github.com/influxdata/telegraf/pull/20283) `deps` Bump github.com/jedib0t/go-pretty/v6 from 6.9.2 to 6.9.3
+- [#20364](https://github.com/influxdata/telegraf/pull/20364) `deps` Bump github.com/jedib0t/go-pretty/v6 from 6.9.3 to 6.9.4
+- [#20232](https://github.com/influxdata/telegraf/pull/20232) `deps` Bump github.com/klauspost/compress from 1.20.4 to 1.20.5
+- [#20289](https://github.com/influxdata/telegraf/pull/20289) `deps` Bump github.com/lxc/incus/v7 from 7.6.0 to 7.7.0
+- [#20225](https://github.com/influxdata/telegraf/pull/20225) `deps` Bump github.com/microsoft/go-mssqldb from 1.11.2 to 1.12.0
+- [#20365](https://github.com/influxdata/telegraf/pull/20365) `deps` Bump github.com/miekg/dns from 1.1.73 to 1.1.74
+- [#20228](https://github.com/influxdata/telegraf/pull/20228) `deps` Bump github.com/nats-io/nats.go from 1.55.0 to 1.56.0
+- [#20355](https://github.com/influxdata/telegraf/pull/20355) `deps` Bump github.com/pavlo-v-chernykh/keystore-go/v4 from 4.5.0 to 4.6.0
+- [#20230](https://github.com/influxdata/telegraf/pull/20230) `deps` Bump github.com/pion/dtls/v3 from 3.1.15 to 3.1.16
+- [#20222](https://github.com/influxdata/telegraf/pull/20222) `deps` Bump github.com/prometheus/common from 0.73.1 to 0.74.0
+- [#20219](https://github.com/influxdata/telegraf/pull/20219) `deps` Bump github.com/rabbitmq/amqp091-go from 1.16.0 to 1.17.0
+- [#20354](https://github.com/influxdata/telegraf/pull/20354) `deps` Bump github.com/redis/go-redis/v9 from 9.23.0 to 9.24.1
+- [#20359](https://github.com/influxdata/telegraf/pull/20359) `deps` Bump github.com/shirou/gopsutil/v4 from 4.26.10 to 4.26.11
+- [#20221](https://github.com/influxdata/telegraf/pull/20221) `deps` Bump github.com/snowflakedb/gosnowflake/v2 from 2.3.0 to 2.4.0
+- [#20350](https://github.com/influxdata/telegraf/pull/20350) `deps` Bump github.com/srebhan/protobufquery from 1.0.4 to 1.0.6
+- [#20287](https://github.com/influxdata/telegraf/pull/20287) `deps` Bump github.com/stmcginnis/gofish from 0.23.0 to 0.28.0
+- [#20362](https://github.com/influxdata/telegraf/pull/20362) `deps` Bump github.com/tdrn-org/go-nsdp from 0.5.3 to 0.5.4
+- [#20220](https://github.com/influxdata/telegraf/pull/20220) `deps` Bump github.com/tdrn-org/go-tr064 from 0.4.0 to 0.4.1
+- [#20234](https://github.com/influxdata/telegraf/pull/20234) `deps` Bump github.com/tidwall/gjson from 1.20.3 to 1.20.5
+- [#20303](https://github.com/influxdata/telegraf/pull/20303) `deps` Bump github.com/tidwall/gjson from 1.20.5 to 1.20.7
+- [#20349](https://github.com/influxdata/telegraf/pull/20349) `deps` Bump github.com/tidwall/gjson from 1.20.7 to 1.21.2
+- [#20352](https://github.com/influxdata/telegraf/pull/20352) `deps` Bump github.com/vertica/vertica-sql-go from 1.3.9 to 1.4.0
+- [#20348](https://github.com/influxdata/telegraf/pull/20348) `deps` Bump go.opentelemetry.io/collector/pdata from 1.71.0 to 1.72.0
+- [#20296](https://github.com/influxdata/telegraf/pull/20296) `deps` Bump go.step.sm/crypto from 0.92.0 to 0.92.1
+- [#20227](https://github.com/influxdata/telegraf/pull/20227) `deps` Bump golang.org/x/tools from 0.52.0 to 0.53.0
+- [#20237](https://github.com/influxdata/telegraf/pull/20237) `deps` Bump google.golang.org/api from 0.315.0 to 0.316.0
+- [#20284](https://github.com/influxdata/telegraf/pull/20284) `deps` Bump google.golang.org/api from 0.316.0 to 0.317.0
+- [#20295](https://github.com/influxdata/telegraf/pull/20295) `deps` Bump k8s.io/client-go from 0.37.2 to 0.37.3
+- [#20290](https://github.com/influxdata/telegraf/pull/20290) `deps` Bump modernc.org/sqlite from 1.62.0 to 1.63.0
+- [#20360](https://github.com/influxdata/telegraf/pull/20360) `deps` Bump modernc.org/sqlite from 1.63.0 to 1.64.0
+- [#20351](https://github.com/influxdata/telegraf/pull/20351) `deps` Bump the aws-sdk-go-v2 group across 1 directory with 11 updates
+- [#20286](https://github.com/influxdata/telegraf/pull/20286) `deps` Bump the aws-sdk-go-v2 group with 11 updates
+- [#20224](https://github.com/influxdata/telegraf/pull/20224) `deps` Bump the aws-sdk-go-v2 group with 6 updates
+
+## v1.40.4 [2026-11-23]
+
+### Bugfixes
+
+- [#20074](https://github.com/influxdata/telegraf/pull/20074) `disk-buffer` Delete directory for empty buffers on close
+- [#20208](https://github.com/influxdata/telegraf/pull/20208) `internal` Use UTC as default for timestamp_tz
+- [#20202](https://github.com/influxdata/telegraf/pull/20202) `common.http` Apply timeout to OAuth2 token requests
+- [#20088](https://github.com/influxdata/telegraf/pull/20088) `common.opcua` Handle LocalizedText node values
+- [#20130](https://github.com/influxdata/telegraf/pull/20130) `common.socket` Receive only the joined multicast group on Linux
+- [#20126](https://github.com/influxdata/telegraf/pull/20126) `inputs.docker` Close the client on an unsupported API version
+- [#20122](https://github.com/influxdata/telegraf/pull/20122) `inputs.ethtool` Close namespace handles and guard nil results
+- [#20193](https://github.com/influxdata/telegraf/pull/20193) `inputs.huebridge` Check existence of optional sensor values
+- [#20125](https://github.com/influxdata/telegraf/pull/20125) `inputs.ipmi_sensor` Pass cache file option before the command
+- [#20083](https://github.com/influxdata/telegraf/pull/20083) `inputs.nvidia_smi` Handle newer version reporting some integer fields as decimal
+- [#20096](https://github.com/influxdata/telegraf/pull/20096) `inputs.supervisor` Handle process exit codes above 127
+- [#20124](https://github.com/influxdata/telegraf/pull/20124) `inputs.turbostat` Ignore dash values in fields
+- [#20214](https://github.com/influxdata/telegraf/pull/20214) `inputs.upsd` Stop gather from hanging on a stale UPS
+- [#20184](https://github.com/influxdata/telegraf/pull/20184) `inputs.zookeeper` Report errors while reading the mntr response
+- [#20025](https://github.com/influxdata/telegraf/pull/20025) `inputs.zookeeper` Skip unrecognized mntr lines
+- [#20185](https://github.com/influxdata/telegraf/pull/20185) `outputs.azure_monitor` Keep rejected metrics on a failed batch
+- [#19735](https://github.com/influxdata/telegraf/pull/19735) `outputs.kafka` Add delivery timeout
+- [#19972](https://github.com/influxdata/telegraf/pull/19972) `outputs.postgresql` Reload the table cache after a rolled back write
+- [#20092](https://github.com/influxdata/telegraf/pull/20092) `outputs.postgresql` Report metrics dropped on permanent write errors
+- [#20066](https://github.com/influxdata/telegraf/pull/20066) `outputs.sql` Report committed metrics on a failed write
+- [#20071](https://github.com/influxdata/telegraf/pull/20071) `outputs.stackdriver` Do not mutate metrics in sendBatch
+- [#20133](https://github.com/influxdata/telegraf/pull/20133) `parsers.avro` Reject short buffers instead of panicking
+- [#20123](https://github.com/influxdata/telegraf/pull/20123) `parsers.prometheus` Accept text metrics without a final newline
+- [#20206](https://github.com/influxdata/telegraf/pull/20206) `parsers.prometheus` Skip incomplete summaries and histograms instead of panicking
+- [#20210](https://github.com/influxdata/telegraf/pull/20210) `processors.converter` Do not panic on non-string base64_ieee_float32 fields
+
+### Dependency Updates
+
+- [#20051](https://github.com/influxdata/telegraf/pull/20051) `deps` Bump cloud.google.com/go/auth from 0.24.1 to 0.24.2
+- [#20100](https://github.com/influxdata/telegraf/pull/20100) `deps` Bump cloud.google.com/go/auth from 0.24.2 to 0.24.3
+- [#20177](https://github.com/influxdata/telegraf/pull/20177) `deps` Bump cloud.google.com/go/auth from 0.24.3 to 0.24.4
+- [#20044](https://github.com/influxdata/telegraf/pull/20044) `deps` Bump cloud.google.com/go/bigquery from 1.86.0 to 1.86.1
+- [#20115](https://github.com/influxdata/telegraf/pull/20115) `deps` Bump cloud.google.com/go/bigquery from 1.86.1 to 1.86.2
+- [#20041](https://github.com/influxdata/telegraf/pull/20041) `deps` Bump cloud.google.com/go/monitoring from 1.32.0 to 1.32.1
+- [#20120](https://github.com/influxdata/telegraf/pull/20120) `deps` Bump cloud.google.com/go/pubsub/v2 from 2.8.0 to 2.8.1
+- [#20098](https://github.com/influxdata/telegraf/pull/20098) `deps` Bump github.com/Azure/azure-kusto-go/azkustodata from 1.2.2 to 1.2.3
+- [#20101](https://github.com/influxdata/telegraf/pull/20101) `deps` Bump github.com/Azure/azure-kusto-go/azkustoingest from 1.2.2 to 1.2.3
+- [#20105](https://github.com/influxdata/telegraf/pull/20105) `deps` Bump github.com/Azure/azure-sdk-for-go/sdk/azcore from 1.23.3 to 1.24.0
+- [#20107](https://github.com/influxdata/telegraf/pull/20107) `deps` Bump github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/monitor/armmonitor from 0.13.0 to 0.14.0
+- [#20058](https://github.com/influxdata/telegraf/pull/20058) `deps` Bump github.com/ClickHouse/clickhouse-go/v2 from 2.49.0 to 2.50.0
+- [#20169](https://github.com/influxdata/telegraf/pull/20169) `deps` Bump github.com/ClickHouse/clickhouse-go/v2 from 2.50.0 to 2.51.0
+- [#20197](https://github.com/influxdata/telegraf/pull/20197) `deps` Bump github.com/IBM/sarama from 1.61.1 to 1.62.0
+- [#20054](https://github.com/influxdata/telegraf/pull/20054) `deps` Bump github.com/SAP/go-hdb from 1.19.3 to 1.20.2
+- [#20116](https://github.com/influxdata/telegraf/pull/20116) `deps` Bump github.com/SAP/go-hdb from 1.20.2 to 1.21.0
+- [#20166](https://github.com/influxdata/telegraf/pull/20166) `deps` Bump github.com/SAP/go-hdb from 1.21.0 to 1.22.1
+- [#20046](https://github.com/influxdata/telegraf/pull/20046) `deps` Bump github.com/emiago/sipgo from 1.6.0 to 1.7.0
+- [#20114](https://github.com/influxdata/telegraf/pull/20114) `deps` Bump github.com/emiago/sipgo from 1.7.0 to 1.7.2
+- [#20057](https://github.com/influxdata/telegraf/pull/20057) `deps` Bump github.com/gobwas/glob from 1.0.0 to 1.1.0
+- [#20062](https://github.com/influxdata/telegraf/pull/20062) `deps` Bump github.com/godbus/dbus/v5 from 5.2.2 to 5.2.4
+- [#20186](https://github.com/influxdata/telegraf/pull/20186) `deps` Bump github.com/google/go-github from 32.1.0 to 93.0.0
+- [#20108](https://github.com/influxdata/telegraf/pull/20108) `deps` Bump github.com/gopacket/gopacket from 1.7.4 to 1.7.7
+- [#20178](https://github.com/influxdata/telegraf/pull/20178) `deps` Bump github.com/gophercloud/gophercloud/v2 from 2.15.0 to 2.16.0
+- [#20103](https://github.com/influxdata/telegraf/pull/20103) `deps` Bump github.com/jackc/pgx/v5 from 5.11.0 to 5.12.0
+- [#20165](https://github.com/influxdata/telegraf/pull/20165) `deps` Bump github.com/jackc/pgx/v5 from 5.12.0 to 5.13.0
+- [#20099](https://github.com/influxdata/telegraf/pull/20099) `deps` Bump github.com/jaypipes/ghw from 0.26.0 to 0.27.0
+- [#20168](https://github.com/influxdata/telegraf/pull/20168) `deps` Bump github.com/jedib0t/go-pretty/v6 from 6.8.3 to 6.9.1
+- [#20159](https://github.com/influxdata/telegraf/pull/20159) `deps` Bump github.com/klauspost/compress from 1.20.3 to 1.20.4
+- [#20045](https://github.com/influxdata/telegraf/pull/20045) `deps` Bump github.com/lxc/incus/v7 from 7.5.1 to 7.6.0
+- [#20109](https://github.com/influxdata/telegraf/pull/20109) `deps` Bump github.com/mdlayher/vsock from 1.3.0 to 1.4.0
+- [#20163](https://github.com/influxdata/telegraf/pull/20163) `deps` Bump github.com/moby/moby/client from 0.6.2 to 0.6.3
+- [#20061](https://github.com/influxdata/telegraf/pull/20061) `deps` Bump github.com/multiplay/go-ts3 from 1.2.0 to 1.3.0
+- [#20059](https://github.com/influxdata/telegraf/pull/20059) `deps` Bump github.com/nats-io/nats-server/v2 from 2.15.1 to 2.15.2
+- [#20180](https://github.com/influxdata/telegraf/pull/20180) `deps` Bump github.com/nats-io/nats-server/v2 from 2.15.2 to 2.15.3
+- [#20056](https://github.com/influxdata/telegraf/pull/20056) `deps` Bump github.com/prometheus/common from 0.73.0 to 0.73.1
+- [#20121](https://github.com/influxdata/telegraf/pull/20121) `deps` Bump github.com/prometheus/prometheus from 0.315.1 to 0.316.0
+- [#20161](https://github.com/influxdata/telegraf/pull/20161) `deps` Bump github.com/rclone/rclone from 1.75.2 to 1.76.0
+- [#20113](https://github.com/influxdata/telegraf/pull/20113) `deps` Bump github.com/seancfoley/ipaddress-go from 1.8.4 to 1.8.5
+- [#20055](https://github.com/influxdata/telegraf/pull/20055) `deps` Bump github.com/shirou/gopsutil/v4 from 4.26.9 to 4.26.10
+- [#20160](https://github.com/influxdata/telegraf/pull/20160) `deps` Bump github.com/srebhan/cborquery from 1.0.4 to 1.0.5
+- [#20049](https://github.com/influxdata/telegraf/pull/20049) `deps` Bump github.com/tdrn-org/go-hue from 1.2.3 to 1.2.4
+- [#20170](https://github.com/influxdata/telegraf/pull/20170) `deps` Bump github.com/testcontainers/testcontainers-go/modules/azure from 0.44.0 to 0.45.0
+- [#20119](https://github.com/influxdata/telegraf/pull/20119) `deps` Bump github.com/testcontainers/testcontainers-go/modules/kafka from 0.44.0 to 0.45.0
+- [#20112](https://github.com/influxdata/telegraf/pull/20112) `deps` Bump github.com/tidwall/gjson from 1.20.0 to 1.20.1
+- [#20172](https://github.com/influxdata/telegraf/pull/20172) `deps` Bump github.com/tidwall/gjson from 1.20.1 to 1.20.3
+- [#20048](https://github.com/influxdata/telegraf/pull/20048) `deps` Bump github.com/vmware/govmomi from 0.56.1 to 0.56.2
+- [#20052](https://github.com/influxdata/telegraf/pull/20052) `deps` Bump github.com/yuin/goldmark from 1.8.6 to 1.8.7
+- [#20047](https://github.com/influxdata/telegraf/pull/20047) `deps` Bump go.opentelemetry.io/collector/pdata from 1.69.0 to 1.70.0
+- [#20171](https://github.com/influxdata/telegraf/pull/20171) `deps` Bump go.opentelemetry.io/collector/pdata from 1.70.0 to 1.71.0
+- [#20043](https://github.com/influxdata/telegraf/pull/20043) `deps` Bump go.step.sm/crypto from 0.91.0 to 0.91.1
+- [#20106](https://github.com/influxdata/telegraf/pull/20106) `deps` Bump go.step.sm/crypto from 0.91.1 to 0.92.0
+- [#20050](https://github.com/influxdata/telegraf/pull/20050) `deps` Bump go.yaml.in/yaml/v3 from 3.0.5 to 3.0.6
+- [#20164](https://github.com/influxdata/telegraf/pull/20164) `deps` Bump golang.org/x/crypto from 0.58.0 to 0.59.0
+- [#20176](https://github.com/influxdata/telegraf/pull/20176) `deps` Bump golang.org/x/mod from 0.42.0 to 0.43.0
+- [#20060](https://github.com/influxdata/telegraf/pull/20060) `deps` Bump golang.org/x/net from 0.61.0 to 0.62.0
+- [#20111](https://github.com/influxdata/telegraf/pull/20111) `deps` Bump golang.org/x/oauth2 from 0.37.0 to 0.38.0
+- [#20117](https://github.com/influxdata/telegraf/pull/20117) `deps` Bump golang.org/x/sync from 0.24.0 to 0.25.0
+- [#20118](https://github.com/influxdata/telegraf/pull/20118) `deps` Bump golang.org/x/sys from 0.49.0 to 0.50.0
+- [#20162](https://github.com/influxdata/telegraf/pull/20162) `deps` Bump golang.org/x/term from 0.47.0 to 0.48.0
+- [#20179](https://github.com/influxdata/telegraf/pull/20179) `deps` Bump golang.org/x/text from 0.43.0 to 0.44.0
+- [#20104](https://github.com/influxdata/telegraf/pull/20104) `deps` Bump google.golang.org/api from 0.308.0 to 0.311.0
+- [#20174](https://github.com/influxdata/telegraf/pull/20174) `deps` Bump google.golang.org/api from 0.311.0 to 0.315.0
+- [#20040](https://github.com/influxdata/telegraf/pull/20040) `deps` Bump k8s.io/client-go from 0.37.1 to 0.37.2
+- [#20110](https://github.com/influxdata/telegraf/pull/20110) `deps` Bump modernc.org/sqlite from 1.61.0 to 1.61.1
+- [#20175](https://github.com/influxdata/telegraf/pull/20175) `deps` Bump modernc.org/sqlite from 1.61.1 to 1.62.0
+- [#20157](https://github.com/influxdata/telegraf/pull/20157) `deps` Bump srebhan/label-milestone-action from 1.2.1 to 1.2.2
+- [#20158](https://github.com/influxdata/telegraf/pull/20158) `deps` Bump the aws-sdk-go-v2 group with 11 updates
+- [#20097](https://github.com/influxdata/telegraf/pull/20097) `deps` Bump the aws-sdk-go-v2 group with 11 updates
+- [#20039](https://github.com/influxdata/telegraf/pull/20039) `deps` Bump the aws-sdk-go-v2 group with 11 updates
+
 ## v1.40.3 [2026-11-02]
 
 ### Bugfixes
@@ -296,6 +635,14 @@
   a duration (e.g. `182h+39m+24.879s`). The value was previously reported in
   seconds and is now reported in hours. Please check your queries and
   dashboards for the mentioned field.
+- PR [#19549](https://github.com/influxdata/telegraf/pull/19549) updates Go to
+  v1.27.0 which now also honors the `SSL_CERT_FILE` and `SSL_CERT_DIR`
+  environment variables on Windows and macOS. If set, Telegraf loads the
+  certificates from the given locations and verifies with Go's own verifier
+  instead of the platform certificate store. If you see errors like
+  `tls: failed to verify certificate: x509: certificate signed by unknown authority`,
+  please correct or unset those variables, or set
+  `GODEBUG=x509sslcertoverrideplatform=0` to restore the previous behavior.
 - Removal of deprecated plugins:
   - [#19123](https://github.com/influxdata/telegraf/pull/19123) `outputs.amon` Remove deprecated plugin
   - [#19124](https://github.com/influxdata/telegraf/pull/19124) `inputs.sflow` Remove deprecated plugin

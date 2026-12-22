@@ -291,6 +291,7 @@ func (p *PrometheusClient) headerHandler(next http.Handler) http.Handler {
 			value, err := secret.Get()
 			if err == nil {
 				w.Header().Set(key, value.String())
+				value.Destroy()
 			}
 		}
 		next.ServeHTTP(w, r)

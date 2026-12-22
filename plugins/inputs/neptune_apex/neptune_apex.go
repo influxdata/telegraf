@@ -64,6 +64,13 @@ func (*NeptuneApex) SampleConfig() string {
 	return sampleConfig
 }
 
+func (n *NeptuneApex) Init() error {
+	n.httpClient = &http.Client{
+		Timeout: time.Duration(n.ResponseTimeout),
+	}
+	return nil
+}
+
 func (n *NeptuneApex) Gather(acc telegraf.Accumulator) error {
 	var wg sync.WaitGroup
 	for _, server := range n.Servers {
@@ -263,9 +270,7 @@ func (n *NeptuneApex) sendRequest(server string) ([]byte, error) {
 func init() {
 	inputs.Add("neptune_apex", func() telegraf.Input {
 		return &NeptuneApex{
-			httpClient: &http.Client{
-				Timeout: 5 * time.Second,
-			},
+			ResponseTimeout: config.Duration(5 * time.Second),
 		}
 	})
 }

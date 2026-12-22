@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/plugins/common/proxy"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -65,6 +66,22 @@ func TestInitFail(t *testing.T) {
 			name:     "AzureAD without tenant",
 			plugin:   &OAuth2{Service: "AzureAD"},
 			expected: "'tenant_id' required for AzureAD",
+		},
+		{
+			name: "invalid proxy URL",
+			plugin: &OAuth2{
+				Service:   "custom",
+				Endpoint:  "http://localhost:8080/token",
+				HTTPProxy: proxy.HTTPProxy{HTTPProxyURL: "://bad"},
+				TokenConfigs: []tokenConfig{
+					{
+						Key:          "test",
+						ClientID:     config.NewSecret([]byte("id")),
+						ClientSecret: config.NewSecret([]byte("secret")),
+					},
+				},
+			},
+			expected: "creating proxy failed",
 		},
 		{
 			name: "token without key",
@@ -198,6 +215,50 @@ func TestGet(t *testing.T) {
 	token, err := plugin.Get("test")
 	require.NoError(t, err)
 	require.Equal(t, expected, string(token))
+}
+
+func TestGetProxy(t *testing.T) {
+	expected := "MTQ0NjJkZmQ5OTM2NDE1ZTZjNGZmZjI3"
+	requested := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case requested <- r.URL.String():
+			default:
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			creds := "client_id=someone&client_secret=s3cr3t&grant_type=client_credentials"
+			if !strings.Contains(string(body), creds) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"access_token":"%s","scope":"read write","token_type":"bearer","expires_in":299}`, expected)
+		}))
+	defer server.Close()
+
+	plugin := &OAuth2{
+		Service:   "custom",
+		Endpoint:  "http://telegraf.invalid/token",
+		HTTPProxy: proxy.HTTPProxy{HTTPProxyURL: server.URL},
+		TokenConfigs: []tokenConfig{
+			{
+				Key:          "test",
+				ClientID:     config.NewSecret([]byte("someone")),
+				ClientSecret: config.NewSecret([]byte("s3cr3t")),
+			},
+		},
+	}
+	require.NoError(t, plugin.Init())
+
+	token, err := plugin.Get("test")
+	require.NoError(t, err)
+	require.Equal(t, expected, string(token))
+	require.Equal(t, "http://telegraf.invalid/token", <-requested)
 }
 
 func TestGetMultipleTimes(t *testing.T) {

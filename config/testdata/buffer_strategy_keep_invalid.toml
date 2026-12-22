@@ -1,0 +1,5 @@
+[agent]
+  buffer_strategy_keep = "unknown"
+
+[[outputs.serializer_test_new]]
+  data_format = "json"
