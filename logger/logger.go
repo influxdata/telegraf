@@ -222,6 +222,11 @@ type Config struct {
 
 	// internal  log-level
 	logLevel telegraf.LogLevel
+
+	// network and address of the syslog server, empty values connect to the
+	// local syslog daemon
+	syslogNetwork string //nolint:unused,nolintlint // Only used on non-Windows platforms
+	syslogAddress string //nolint:unused,nolintlint // Only used on non-Windows platforms
 }
 
 // SetupLogging configures the logging output.
