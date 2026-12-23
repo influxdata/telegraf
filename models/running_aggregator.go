@@ -83,6 +83,10 @@ type AggregatorConfig struct {
 	Grace        time.Duration
 	LogLevel     string
 
+	// KeepUnaggregated passes on metrics outside the aggregation window even
+	// if DropOriginal is set
+	KeepUnaggregated bool
+
 	NameOverride      string
 	MeasurementPrefix string
 	MeasurementSuffix string
@@ -170,7 +174,7 @@ func (r *RunningAggregator) Add(m telegraf.Metric) bool {
 		r.log.Debugf("Metric is outside aggregation window; discarding. %s: m: %s e: %s g: %s",
 			m.Time(), r.periodStart, r.periodEnd, r.Config.Grace)
 		r.MetricsDropped.Incr(1)
-		return r.Config.DropOriginal
+		return r.Config.DropOriginal && !r.Config.KeepUnaggregated
 	}
 
 	r.Aggregator.Add(m)

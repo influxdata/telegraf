@@ -384,6 +384,11 @@ The agent table configures Telegraf and the defaults used across all plugins.
   before the aggregators. Set this to `false` to always run processors on the
   aggregator output too.
 
+- **aggregator_unaggregated_drop**:
+  By default, aggregators with `drop_original = true` also drop metrics that
+  they do not aggregate because the timestamp is before or after the aggregation
+  window. Set this to `false` to pass those metrics on unchanged.
+
 - **buffer_strategy**:
   The type of buffer to use for telegraf output plugins. Supported modes are
   `memory`, the default and original buffer type, and `disk`, an experimental
@@ -648,7 +653,9 @@ Parameters that can be used with any aggregator plugin:
   and it's acceptable to roll them up into next aggregation period.
   The default grace duration is set to 0 s.
 - **drop_original**: If true, the original metric will be dropped by the
-  aggregator and will not get sent to the output plugins.
+  aggregator and will not get sent to the output plugins. This includes metrics
+  outside the aggregation window unless `aggregator_unaggregated_drop` is set to
+  `false` in the agent configuration.
 - **name_override**: Override the base name of the measurement.  (Default is
   the name of the input).
 - **name_prefix**: Specifies a prefix to attach to the measurement name.

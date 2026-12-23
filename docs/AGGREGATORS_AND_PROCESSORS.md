@@ -90,6 +90,8 @@ See the [aggregators][] for a full list of aggregator plugins available.
 
 **Note:** Aggregator plugins only aggregate metrics within their periods
 (i.e. `now() - period`). Data with a timestamp earlier than `now() - period`
-cannot be included.
+cannot be included. With `drop_original` set those metrics are dropped as well.
+Set `aggregator_unaggregated_drop` to `false` in the agent configuration to pass
+them on instead.
 
 [aggregators]: https://github.com/influxdata/telegraf/tree/master/plugins/aggregators
