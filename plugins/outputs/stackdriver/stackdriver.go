@@ -9,8 +9,8 @@ import (
 	"hash/fnv"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -166,21 +166,22 @@ func (s *Stackdriver) Connect() error {
 	return nil
 }
 
-// Sorted returns a copy of the metrics in time ascending order.  A copy is
-// made to avoid modifying the input metric slice since doing so is not
-// allowed.
-func sorted(metrics []telegraf.Metric) []telegraf.Metric {
-	batch := slices.Clone(metrics)
-	slices.Reverse(batch)
-	sort.Slice(batch, func(i, j int) bool {
-		return batch[i].Time().Before(batch[j].Time())
-	})
-	return batch
+// A metric may contribute several series, possibly in different requests.
+type batchMetric struct {
+	telegraf.Metric
+	index   int
+	pending int
+	err     error
 }
 
-type timeSeriesBuckets map[uint64][]*monitoringpb.TimeSeries
+type batchSeries struct {
+	series *monitoringpb.TimeSeries
+	input  *batchMetric
+}
 
-func (tsb timeSeriesBuckets) Add(m telegraf.Metric, f []*telegraf.Field, ts *monitoringpb.TimeSeries) {
+type timeSeriesBuckets map[uint64][]batchSeries
+
+func (tsb timeSeriesBuckets) Add(m *batchMetric, f []*telegraf.Field, ts *monitoringpb.TimeSeries) {
 	h := fnv.New64a()
 	h.Write([]byte(m.Name()))
 	h.Write([]byte{'\n'})
@@ -196,46 +197,63 @@ func (tsb timeSeriesBuckets) Add(m telegraf.Metric, f []*telegraf.Field, ts *mon
 	}
 	k := h.Sum64()
 
-	s := tsb[k]
-	s = append(s, ts)
-	tsb[k] = s
+	m.pending++
+	tsb[k] = append(tsb[k], batchSeries{series: ts, input: m})
 }
 
 func (s *Stackdriver) Write(metrics []telegraf.Metric) error {
-	metricBatch := make(map[int64][]telegraf.Metric)
+	groups := make(map[int64][]batchMetric)
 	timestamps := make([]int64, 0, len(metrics))
-	for _, metric := range sorted(metrics) {
-		timestamp := metric.Time().UnixNano()
-		if existingSlice, ok := metricBatch[timestamp]; ok {
-			metricBatch[timestamp] = append(existingSlice, metric)
-		} else {
-			metricBatch[timestamp] = []telegraf.Metric{metric}
+	// Preserve the reverse input order within each timestamp without
+	// rearranging the agent's slice or losing the original batch indices.
+	for i, m := range slices.Backward(metrics) {
+		timestamp := m.Time().UnixNano()
+		if _, ok := groups[timestamp]; !ok {
 			timestamps = append(timestamps, timestamp)
 		}
+		groups[timestamp] = append(groups[timestamp], batchMetric{Metric: m, index: i})
 	}
-
-	// sort the timestamps we collected
 	slices.Sort(timestamps)
 
 	s.Log.Debugf("received %d metrics", len(metrics))
-	s.Log.Debugf("split into %d groups by timestamp", len(metricBatch))
+	s.Log.Debugf("split into %d groups by timestamp", len(groups))
+	result := &internal.PartialWriteError{MetricsAccept: make([]int, 0, len(metrics))}
 	for _, timestamp := range timestamps {
-		if err := s.sendBatch(metricBatch[timestamp]); err != nil {
-			return err
+		group := groups[timestamp]
+		err := s.sendBatch(group, result)
+		for _, m := range group {
+			switch {
+			case m.pending > 0:
+				// The buffer retries metrics omitted from both lists.
+				continue
+			case m.err != nil:
+				result.MetricsReject = append(result.MetricsReject, m.index)
+				result.MetricsRejectErrors = append(result.MetricsRejectErrors, m.err)
+			default:
+				result.MetricsAccept = append(result.MetricsAccept, m.index)
+			}
+		}
+		if err != nil {
+			if len(result.MetricsAccept) == 0 && len(result.MetricsReject) == 0 {
+				return err
+			}
+			result.Err = err
+			return result
 		}
 	}
-
+	if result.Err != nil {
+		return result
+	}
 	return nil
 }
 
-// sendBatch writes one timestamp group in chunks of at most 200 time series.
-// Permanently rejected chunks are dropped so the following chunks are still
-// sent; a retryable failure is returned so Telegraf replays the batch.
-func (s *Stackdriver) sendBatch(batch []telegraf.Metric) error {
+// sendBatch records permanent failures and continues sending the remaining
+// chunks. A retryable error leaves unfinished inputs pending.
+func (s *Stackdriver) sendBatch(batch []batchMetric, result *internal.PartialWriteError) error {
 	ctx := context.Background()
-
 	buckets := make(timeSeriesBuckets)
-	for _, m := range batch {
+	for i := range batch {
+		m := &batch[i]
 		// Set metric types based on user-provided filter
 		metricType := m.Type()
 		if s.filterCounter != nil && s.filterCounter.Match(m.Name()) {
@@ -267,7 +285,7 @@ func (s *Stackdriver) sendBatch(batch []telegraf.Metric) error {
 		if metricType == telegraf.Histogram {
 			value, err := buildHistogram(m)
 			if err != nil {
-				s.Log.Errorf("Unable to build distribution from metric %s: %s", m, err)
+				s.Log.Errorf("Unable to build distribution from metric %s: %s", m.Metric, err)
 				continue
 			}
 
@@ -391,10 +409,12 @@ func (s *Stackdriver) sendBatch(batch []telegraf.Metric) error {
 	for len(buckets) != 0 {
 		// can send up to 200 time series to stackdriver
 		timeSeries := make([]*monitoringpb.TimeSeries, 0, 200)
+		inputs := make([]*batchMetric, 0, cap(timeSeries))
 		for i := 0; i < len(keys) && len(timeSeries) < cap(timeSeries); i++ {
 			k := keys[i]
 			s := buckets[k]
-			timeSeries = append(timeSeries, s[0])
+			timeSeries = append(timeSeries, s[0].series)
+			inputs = append(inputs, s[0].input)
 			if len(s) == 1 {
 				delete(buckets, k)
 				keys = append(keys[:i], keys[i+1:]...)
@@ -414,18 +434,18 @@ func (s *Stackdriver) sendBatch(batch []telegraf.Metric) error {
 
 		// Create the time series in Stackdriver.
 		if err := s.client.CreateTimeSeries(ctx, timeSeriesRequest); err != nil {
-			// status.Code also handles non-gRPC errors, unlike status.FromError
-			if isRetryable(status.Code(err)) {
-				s.Log.Errorf("Unable to write to Stackdriver: %s", err)
-				return err
+			var retry bool
+			retry, result.Err = recordSeriesError(inputs, err)
+			if retry {
+				s.Log.Errorf("Unable to write to Stackdriver: %s", result.Err)
+				return result.Err
 			}
-
-			// Nothing will replay a permanent rejection, so drop this chunk and
-			// continue; the remaining chunks are separate requests.
-			s.Log.Warnf("Unable to write to Stackdriver - dropping metrics: %s", err)
+			s.Log.Warnf("Unable to write to Stackdriver: %s", result.Err)
+		}
+		for _, m := range inputs {
+			m.pending--
 		}
 	}
-
 	return nil
 }
 
@@ -722,6 +742,86 @@ func (s *Stackdriver) Close() error {
 
 func newStackdriver() *Stackdriver {
 	return &Stackdriver{}
+}
+
+var (
+	seriesIndex = regexp.MustCompile(`(?:^|[:;\n])\s*timeSeries\[([0-9]+)\](?:\s*\(|:)`)
+	// Without counts, only trust a single explicit per-series diagnostic.
+	singleSeriesError = regexp.MustCompile(`^One or more TimeSeries could not be written:\s*timeSeries\[[0-9]+\]\s*\(metric\.type=[^)]+\):\s*\S`)
+)
+
+// Each series in a request contains one point. Summary errors are grouped
+// by status, with no mapping to the indices in the diagnostic. If any may
+// be retried, keep the failed subset pending rather than rejecting it.
+func recordSeriesError(inputs []*batchMetric, err error) (bool, error) {
+	st := status.Convert(err)
+	retry := isRetryable(st.Code())
+	var summary *monitoringpb.CreateTimeSeriesSummary
+	for _, detail := range st.Details() {
+		if s, ok := detail.(*monitoringpb.CreateTimeSeriesSummary); ok {
+			summary = s
+			for _, failure := range s.Errors {
+				if failure.GetStatus() != nil && isRetryable(status.FromProto(failure.Status).Code()) {
+					retry = true
+				}
+			}
+			break
+		}
+	}
+
+	// A permanent failure of one point or one fan-out metric is unambiguous.
+	if !retry && !slices.ContainsFunc(inputs, func(m *batchMetric) bool { return m != inputs[0] }) {
+		inputs[0].err = err
+		return false, err
+	}
+
+	message := st.Message()
+	failed := 1
+	switch {
+	case summary == nil:
+		if retry {
+			return true, err
+		}
+		text := strings.TrimSpace(message)
+		if !singleSeriesError.MatchString(text) || strings.Count(text, "timeSeries[") != 1 ||
+			strings.HasSuffix(text, "...") || strings.HasSuffix(text, "…") || strings.Contains(strings.ToLower(text), "truncated") {
+			return false, fmt.Errorf("no matching point summary for %d series: %w", len(inputs), err)
+		}
+	case int(summary.TotalPointCount) != len(inputs), summary.SuccessPointCount < 0, summary.SuccessPointCount >= summary.TotalPointCount:
+		return retry, fmt.Errorf("inconsistent point summary for %d series: %w", len(inputs), err)
+	case summary.SuccessPointCount == 0:
+		if !retry {
+			for _, m := range inputs {
+				m.err = err
+			}
+		}
+		return retry, err
+	default:
+		failed = len(inputs) - int(summary.SuccessPointCount)
+	}
+
+	// The API may truncate the list. Only use a complete set of indices.
+	indices := make(map[int]bool, failed)
+	for _, match := range seriesIndex.FindAllStringSubmatch(message, -1) {
+		i, parseErr := strconv.Atoi(match[1])
+		if parseErr != nil || i >= len(inputs) {
+			indices = nil
+			break
+		}
+		indices[i] = true
+	}
+	if len(indices) != failed {
+		return retry, fmt.Errorf("unidentified failed points (%d of %d): %w", failed, len(inputs), err)
+	}
+	for i, m := range inputs {
+		if retry && !indices[i] {
+			// The caller stops on retry. Credit completed series before it exits.
+			m.pending--
+		} else if !retry && indices[i] {
+			m.err = err
+		}
+	}
+	return retry, err
 }
 
 // isRetryable reports whether replaying a CreateTimeSeries call can plausibly
