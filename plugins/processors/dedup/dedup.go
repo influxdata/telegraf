@@ -75,6 +75,10 @@ func (d *Dedup) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 
 				m.AddField(f.Key, f.Value)
 				added = true
+			} else {
+				// A field without a previous value cannot be a repetition
+				changed = true
+				break
 			}
 		}
 		// If any field value has changed then refresh the cache

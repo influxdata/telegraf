@@ -240,6 +240,51 @@ func TestMetrics(t *testing.T) {
 			},
 		},
 		{
+			name: "pass metric with new field",
+			input: []telegraf.Metric{
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"value": 1},
+					now.Add(-1*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"value": 1, "other": 2},
+					now,
+				),
+			},
+			expected: []telegraf.Metric{
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"value": 1},
+					now.Add(-1*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"value": 1, "other": 2},
+					now,
+				),
+			},
+			cacheContent: []telegraf.Metric{
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"value": 1},
+					now.Add(-1*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"value": 1, "other": 2},
+					now,
+				),
+			},
+		},
+		{
 			name: "same timestamp",
 			input: []telegraf.Metric{
 				metric.New("metric",
