@@ -214,6 +214,75 @@ func TestRunningAggregatorAddDropOriginal(t *testing.T) {
 	require.False(t, ra.Add(m2))
 }
 
+func TestRunningAggregatorAddDropOriginalOutsideWindow(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name             string
+		timestamp        time.Time
+		keepUnaggregated bool
+		dropped          bool
+		sum              int64
+	}{
+		{
+			name:      "before window is dropped by default",
+			timestamp: now.Add(-time.Hour),
+			dropped:   true,
+		},
+		{
+			name:      "after window is dropped by default",
+			timestamp: now.Add(time.Hour),
+			dropped:   true,
+		},
+		{
+			name:             "before window is kept",
+			timestamp:        now.Add(-time.Hour),
+			keepUnaggregated: true,
+		},
+		{
+			name:             "after window is kept",
+			timestamp:        now.Add(time.Hour),
+			keepUnaggregated: true,
+		},
+		{
+			name:             "inside window is aggregated and dropped",
+			timestamp:        now.Add(time.Second),
+			keepUnaggregated: true,
+			dropped:          true,
+			sum:              101,
+		},
+		{
+			name:             "inside grace period is aggregated and dropped",
+			timestamp:        now.Add(-time.Second),
+			keepUnaggregated: true,
+			dropped:          true,
+			sum:              101,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &mockAggregator{}
+			ra := NewRunningAggregator(a, &AggregatorConfig{
+				Name:             "TestRunningAggregator",
+				DropOriginal:     true,
+				KeepUnaggregated: tt.keepUnaggregated,
+				Period:           10 * time.Second,
+				Grace:            5 * time.Second,
+			})
+			require.NoError(t, ra.Config.Filter.Compile())
+			ra.UpdateWindow(now, now.Add(ra.Config.Period))
+
+			m := metric.New("RITest",
+				map[string]string{},
+				map[string]any{"value": int64(101)},
+				tt.timestamp,
+			)
+			require.Equal(t, tt.dropped, ra.Add(m))
+			require.Equal(t, tt.sum, a.sum)
+		})
+	}
+}
+
 func TestRunningAggregatorAddDoesNotModifyMetric(t *testing.T) {
 	ra := NewRunningAggregator(&mockAggregator{}, &AggregatorConfig{
 		Name: "TestRunningAggregator",

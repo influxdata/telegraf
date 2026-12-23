@@ -1529,6 +1529,27 @@ func TestConfig_SkipProcessorsBeforeOmitsProcessors(t *testing.T) {
 	require.Empty(t, c.Processors)
 }
 
+func TestConfig_AggregatorUnaggregatedDrop(t *testing.T) {
+	// Without the setting metrics outside the window are dropped as before
+	c := config.NewConfig()
+	require.NoError(t, c.LoadAll(
+		filepath.Join("testdata", "aggregator_unaggregated_drop", "aggregator.toml"),
+	))
+	require.Len(t, c.Aggregators, 1)
+	require.True(t, c.Aggregators[0].Config.DropOriginal)
+	require.False(t, c.Aggregators[0].Config.KeepUnaggregated)
+
+	// The setting must apply even if the agent section is loaded last
+	c = config.NewConfig()
+	require.NoError(t, c.LoadAll(
+		filepath.Join("testdata", "aggregator_unaggregated_drop", "aggregator.toml"),
+		filepath.Join("testdata", "aggregator_unaggregated_drop", "agent.toml"),
+	))
+	require.Len(t, c.Aggregators, 1)
+	require.True(t, c.Aggregators[0].Config.DropOriginal)
+	require.True(t, c.Aggregators[0].Config.KeepUnaggregated)
+}
+
 func TestConfig_SkipProcessorsBeforeWithoutAggregatorsKeepsProcessors(t *testing.T) {
 	c := config.NewConfig()
 	c.Agent.SkipProcessorsBeforeAggregators = true

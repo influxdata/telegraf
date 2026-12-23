@@ -142,6 +142,7 @@ func NewConfig() *Config {
 			RoundInterval:              true,
 			FlushInterval:              Duration(10 * time.Second),
 			LogfileRotationMaxArchives: 5,
+			AggregatorUnaggregatedDrop: true,
 		},
 
 		Tags:               make(map[string]string),
@@ -299,6 +300,12 @@ type AgentConfig struct {
 	// By default, processors are run a first time before aggregators. Changing
 	// this setting to true will skip the first run of processors.
 	SkipProcessorsBeforeAggregators bool `toml:"skip_processors_before_aggregators"`
+
+	// Flag to drop metrics outside the aggregation window
+	// By default, aggregators with 'drop_original' set also drop metrics that
+	// are not aggregated because their timestamp is outside the aggregation
+	// window. Changing this setting to false will pass those metrics on.
+	AggregatorUnaggregatedDrop bool `toml:"aggregator_unaggregated_drop"`
 
 	// Number of attempts to obtain a remote configuration via a URL during
 	// startup. Set to -1 for unlimited attempts.
@@ -524,6 +531,11 @@ func (c *Config) LoadAll(configFiles ...string) error {
 
 	if c.Agent.SkipProcessorsBeforeAggregators && c.Agent.SkipProcessorsAfterAggregators != nil && *c.Agent.SkipProcessorsAfterAggregators {
 		return errors.New("cannot set both skip_processors_before_aggregators and skip_processors_after_aggregators as true")
+	}
+
+	// The agent section might be in a file loaded after the aggregators
+	for _, aggregator := range c.Aggregators {
+		aggregator.Config.KeepUnaggregated = !c.Agent.AggregatorUnaggregatedDrop
 	}
 
 	// Sort the processors according to their `order` setting while
