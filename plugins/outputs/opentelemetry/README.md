@@ -90,6 +90,13 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   ## Additional gRPC request metadata / HTTP headers
   # [outputs.opentelemetry.headers]
   # key1 = "value1"
+
+  ## Override the type of untyped, gauge and counter metrics by Telegraf
+  ## measurement name. Patterns apply to all fields before OTLP conversion.
+  ## A gauge match takes precedence over a counter match.
+  # [outputs.opentelemetry.metric_types]
+  #   counter = ["requests_*"]
+  #   gauge = ["requests_active"]
 ```
 
 ## Supported dialects
@@ -111,6 +118,20 @@ There, you can find the required setting to interact with the server.
 
 More information in the
 [Getting Started page](https://coralogix.com/docs/guide-first-steps-coralogix/).
+
+### Metric type overrides
+
+Use `metric_types` to select a type for measurements whose input plugin
+does not report the intended type. Match the measurement name before the
+converter appends any field suffix. For example, the configuration above
+exports the `value` field of `requests_total` as a monotonic OTLP sum named
+`requests_total_value`. Both patterns match `requests_active`, so the gauge
+rule takes precedence.
+
+Unmatched measurements and explicitly typed histograms and summaries keep
+their original types. Use a counter only for measurements whose numeric
+fields all represent counters. The converter handles metrics tagged with
+`metric_type=timing` separately and ignores type overrides for those metrics.
 
 ### Schema
 

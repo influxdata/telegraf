@@ -89,6 +89,87 @@ func TestOpenTelemetry(t *testing.T) {
 	require.JSONEq(t, string(expectJSON), string(gotJSON))
 }
 
+func TestMetricTypeOverrides(t *testing.T) {
+	server := newMockOtelService(t)
+	t.Cleanup(server.Cleanup)
+
+	cfg := config.NewConfig()
+	require.NoError(t, cfg.LoadConfigData([]byte(`
+[[outputs.opentelemetry]]
+  [outputs.opentelemetry.headers]
+    test = "header1"
+  [outputs.opentelemetry.metric_types]
+    counter = ["requests_*", "traffic"]
+    gauge = ["requests_active", "queue_depth", "connections"]
+`), config.EmptySourcePath))
+	require.Len(t, cfg.Outputs, 1)
+	require.NoError(t, cfg.Outputs[0].Init())
+	plugin := cfg.Outputs[0].Output.(*OpenTelemetry)
+	plugin.ServiceAddress = server.Address()
+	require.NoError(t, plugin.Connect())
+	t.Cleanup(func() { require.NoError(t, plugin.Close()) })
+
+	ts := time.Unix(123, 0)
+	fields := map[string]any{"value": 42.0}
+	input := []telegraf.Metric{
+		metric.New("requests_total", nil, fields, ts),
+		metric.New("requests_active", nil, fields, ts, telegraf.Counter),
+		metric.New("queue_depth", nil, fields, ts, telegraf.Counter),
+		metric.New("cache_hits", nil, fields, ts, telegraf.Counter),
+		metric.New("temperature", nil, fields, ts),
+		metric.New("traffic", nil, map[string]any{"rx": 7.0, "tx": 8.0}, ts, telegraf.Gauge),
+		metric.New("requests_completed", nil, map[string]any{"gauge": 7.0, "start_time": "1970-01-01T00:01:00Z"}, ts),
+		metric.New("connections", nil, map[string]any{"counter": 8.0}, ts, telegraf.Counter),
+		metric.New("requests_size", nil, map[string]any{"count": 1.0, "sum": 2.0, "0.5": 2.0}, ts, telegraf.Summary),
+		metric.New("requests_duration", nil, map[string]any{"count": 1.0, "sum": 2.0, "+Inf": 1.0}, ts, telegraf.Histogram),
+	}
+	require.NoError(t, plugin.Write(input))
+	require.Equal(t, telegraf.Untyped, input[0].Type())
+	require.Equal(t, telegraf.Counter, input[1].Type())
+
+	received := server.GotMetrics()
+	require.Equal(t, len(input)+1, received.MetricCount()) // traffic has two fields
+	metrics := received.ResourceMetrics().At(0).ScopeMetrics().At(0).Metrics()
+	types := make(map[string]pmetric.MetricType)
+	for i := 0; i < metrics.Len(); i++ {
+		m := metrics.At(i)
+		types[m.Name()] = m.Type()
+		switch m.Name() {
+		case "requests_completed":
+			require.Equal(t, pmetric.MetricTypeSum, m.Type())
+			require.Equal(t, pcommon.NewTimestampFromTime(time.Unix(60, 0)), m.Sum().DataPoints().At(0).StartTimestamp())
+		case "requests_total_value":
+			require.Equal(t, pmetric.MetricTypeSum, m.Type())
+			require.True(t, m.Sum().IsMonotonic())
+			require.InDelta(t, 42.0, m.Sum().DataPoints().At(0).DoubleValue(), 1e-9)
+		}
+	}
+	require.Equal(t, map[string]pmetric.MetricType{
+		"requests_total_value":  pmetric.MetricTypeSum,
+		"requests_active_value": pmetric.MetricTypeGauge,
+		"queue_depth_value":     pmetric.MetricTypeGauge,
+		"cache_hits_value":      pmetric.MetricTypeSum,
+		"temperature_value":     pmetric.MetricTypeGauge,
+		"traffic_rx":            pmetric.MetricTypeSum,
+		"traffic_tx":            pmetric.MetricTypeSum,
+		"requests_completed":    pmetric.MetricTypeSum,
+		"connections":           pmetric.MetricTypeGauge,
+		"requests_size":         pmetric.MetricTypeSummary,
+		"requests_duration":     pmetric.MetricTypeHistogram,
+	}, types)
+}
+
+func TestInvalidMetricTypePattern(t *testing.T) {
+	cfg := config.NewConfig()
+	require.NoError(t, cfg.LoadConfigData([]byte(`
+[[outputs.opentelemetry]]
+  [outputs.opentelemetry.metric_types]
+    counter = ["["]
+`), config.EmptySourcePath))
+	require.Len(t, cfg.Outputs, 1)
+	require.ErrorContains(t, cfg.Outputs[0].Init(), "counter")
+}
+
 func TestOpenTelemetryHTTPProtobuf(t *testing.T) {
 	expect := pmetric.NewMetrics()
 	{
