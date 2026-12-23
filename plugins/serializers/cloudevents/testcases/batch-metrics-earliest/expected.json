@@ -1,0 +1,42 @@
+[
+    {
+        "specversion": "1.0",
+        "id": "845f6aca-e52a-11ed-9976-d8bbc1a4a0c6",
+        "source": "telegraf",
+        "type": "com.influxdata.telegraf.metrics",
+        "datacontenttype": "application/json",
+        "time": "2023-04-27T16:30:51Z",
+        "data": [
+            {
+                "fields": {
+                    "usage_idle": 99
+                },
+                "name": "cpu",
+                "tags": {
+                    "host": "Hugin"
+                },
+                "timestamp": 1682613052000000000
+            },
+            {
+                "fields": {
+                    "usage_idle": 100
+                },
+                "name": "cpu",
+                "tags": {
+                    "host": "Hugin"
+                },
+                "timestamp": 1682613051000000000
+            },
+            {
+                "fields": {
+                    "usage_idle": 98
+                },
+                "name": "cpu",
+                "tags": {
+                    "host": "Hugin"
+                },
+                "timestamp": 1682613053000000000
+            }
+        ]
+    }
+]

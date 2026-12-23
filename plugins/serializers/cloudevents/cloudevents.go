@@ -106,7 +106,7 @@ func (s *Serializer) batchMetrics(metrics []telegraf.Metric) ([]byte, error) {
 			"fields":    m.Fields(),
 			"timestamp": ts.UnixNano(),
 		})
-		if ts.Before(earliest) {
+		if earliest.IsZero() || ts.Before(earliest) {
 			earliest = ts
 		}
 		if ts.After(latest) {
