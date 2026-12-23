@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/metric"
 	"github.com/influxdata/telegraf/testutil"
 )
@@ -631,7 +633,7 @@ func TestWriteBatchable(t *testing.T) {
 	}
 }
 
-func TestWriteIgnoreError(t *testing.T) {
+func TestWriteRejectsInvalidArgument(t *testing.T) {
 	// Start the test-server
 	server := &mockServer{err: errors.New("invalid argument")}
 	srv, client := startServer(t, server)
@@ -647,8 +649,12 @@ func TestWriteIgnoreError(t *testing.T) {
 	require.NoError(t, plugin.Init())
 	require.NoError(t, plugin.Connect())
 
-	// Write a metric, the resulting error should be ignored
-	require.NoError(t, plugin.Write(testutil.MockMetrics()))
+	// A permanent failure must remove the input from the buffer without crediting a write.
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(testutil.MockMetrics()), &partial)
+	require.Empty(t, partial.MetricsAccept)
+	require.Equal(t, []int{0}, partial.MetricsReject)
+	require.ErrorContains(t, partial, "invalid argument")
 }
 
 func TestWritePassthroughErrors(t *testing.T) {
@@ -692,18 +698,23 @@ func TestWriteDropsFailedPrecondition(t *testing.T) {
 	require.NoError(t, plugin.Init())
 	require.NoError(t, plugin.Connect())
 
-	require.NoError(t, plugin.Write(testutil.MockMetrics()))
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(testutil.MockMetrics()), &partial)
+	require.Empty(t, partial.MetricsAccept)
+	require.Equal(t, []int{0}, partial.MetricsReject)
+	require.Len(t, partial.MetricsRejectErrors, 1)
+	require.ErrorContains(t, partial.MetricsRejectErrors[0], "sampling period")
 	require.Len(t, server.reqs, 1)
 }
 
 func TestWriteSendsRemainingChunksAfterPermanentFailure(t *testing.T) {
 	// Previously the first chunk failing with InvalidArgument returned nil, so
 	// the later chunks were never sent and Telegraf still cleared the batch.
-	server := &mockServer{
-		errForCall: map[int]error{
-			1: status.New(codes.InvalidArgument, "bad point in first chunk").Err(),
-		},
-	}
+	failure, err := status.New(codes.InvalidArgument, "bad points in first chunk").WithDetails(
+		&monitoringpb.CreateTimeSeriesSummary{TotalPointCount: 200},
+	)
+	require.NoError(t, err)
+	server := &mockServer{errForCall: map[int]error{1: failure.Err()}}
 	srv, client := startServer(t, server)
 	defer srv.GracefulStop()
 
@@ -730,8 +741,11 @@ func TestWriteSendsRemainingChunksAfterPermanentFailure(t *testing.T) {
 		))
 	}
 
-	// The failure is permanent, so the batch must not be handed back to Telegraf
-	require.NoError(t, plugin.Write(input))
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(input), &partial)
+	require.Len(t, partial.MetricsReject, 200)
+	require.Len(t, partial.MetricsRejectErrors, 200)
+	require.Len(t, partial.MetricsAccept, 50)
 
 	reqs := server.reqs
 	require.Len(t, reqs, 2, "the chunk following the failed one must still be sent")
@@ -741,6 +755,23 @@ func TestWriteSendsRemainingChunksAfterPermanentFailure(t *testing.T) {
 	second, ok := reqs[1].(*monitoringpb.CreateTimeSeriesRequest)
 	require.Truef(t, ok, "Invalid request type %T for request 1", reqs[1])
 	require.Len(t, second.TimeSeries, 50)
+
+	// Chunk order depends on the bucket keys, not on the input order.
+	for _, chunk := range []struct {
+		series  []*monitoringpb.TimeSeries
+		indices []int
+	}{{first.TimeSeries, partial.MetricsReject}, {second.TimeSeries, partial.MetricsAccept}} {
+		names := make([]string, 0, len(chunk.indices))
+		for _, index := range chunk.indices {
+			m := input[index]
+			names = append(names, plugin.generateMetricName(m, m.Type(), "value"))
+		}
+		actual := make([]string, 0, len(chunk.series))
+		for _, ts := range chunk.series {
+			actual = append(actual, ts.Metric.Type)
+		}
+		require.ElementsMatch(t, names, actual)
+	}
 }
 
 func TestWriteSendsRemainingTimestampGroupsAfterPermanentFailure(t *testing.T) {
@@ -784,7 +815,12 @@ func TestWriteSendsRemainingTimestampGroupsAfterPermanentFailure(t *testing.T) {
 		),
 	}
 
-	require.NoError(t, plugin.Write(input))
+	input[0], input[1] = input[1], input[0]
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(input), &partial)
+	require.Equal(t, []int{1}, partial.MetricsReject)
+	require.Equal(t, []int{0}, partial.MetricsAccept)
+	require.Equal(t, "second", input[0].Name())
 	require.Len(t, server.reqs, 2, "the timestamp group following the failed one must still be sent")
 }
 
@@ -821,15 +857,23 @@ func TestWriteRetryableOnLaterChunkPropagates(t *testing.T) {
 		))
 	}
 
-	require.ErrorContains(t, plugin.Write(input), "backend down")
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(input), &partial)
+	require.ErrorContains(t, partial, "backend down")
+	require.Len(t, partial.MetricsAccept, 200)
+	require.Empty(t, partial.MetricsReject)
 	require.Len(t, server.reqs, 2, "the earlier chunk must still have been sent")
 }
 
 func TestWritePermanentThenRetryableReturnsError(t *testing.T) {
 	// A retryable failure after a permanent one must still be returned.
+	failure, err := status.New(codes.InvalidArgument, "bad point in first chunk").WithDetails(
+		&monitoringpb.CreateTimeSeriesSummary{TotalPointCount: 200},
+	)
+	require.NoError(t, err)
 	server := &mockServer{
 		errForCall: map[int]error{
-			1: status.New(codes.InvalidArgument, "bad point in first chunk").Err(),
+			1: failure.Err(),
 			2: status.New(codes.Unavailable, "backend down").Err(),
 		},
 	}
@@ -859,8 +903,160 @@ func TestWritePermanentThenRetryableReturnsError(t *testing.T) {
 		))
 	}
 
-	require.ErrorContains(t, plugin.Write(input), "backend down")
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(input), &partial)
+	require.ErrorContains(t, partial, "backend down")
+	require.Len(t, partial.MetricsReject, 200)
+	require.Empty(t, partial.MetricsAccept)
+	require.ErrorContains(t, partial.MetricsRejectErrors[0], "bad point in first chunk")
 	require.Len(t, server.reqs, 2)
+}
+
+func TestWritePartialRejection(t *testing.T) {
+	const message = "One or more TimeSeries could not be written: timeSeries[1] (metric.type=\"invalid\"): bad point"
+	quota := &monitoringpb.CreateTimeSeriesSummary_Error{Status: status.New(codes.ResourceExhausted, "quota").Proto(), PointCount: 1}
+	invalid := &monitoringpb.CreateTimeSeriesSummary_Error{Status: status.New(codes.InvalidArgument, "bad point").Proto(), PointCount: 1}
+	for _, tt := range []struct {
+		name    string
+		code    codes.Code
+		message string
+		summary *monitoringpb.CreateTimeSeriesSummary
+		reject  []int
+		retry   []int
+	}{
+		{
+			name: "indexed permanent failure", code: codes.InvalidArgument, message: message,
+			summary: &monitoringpb.CreateTimeSeriesSummary{TotalPointCount: 3, SuccessPointCount: 2},
+			reject:  []int{1},
+		},
+		{
+			name: "indexed permanent failure without summary", code: codes.FailedPrecondition, message: message,
+			reject: []int{1},
+		},
+		{
+			name: "ambiguous text without summary", code: codes.FailedPrecondition, message: message + "; timeSeries[2]...",
+		},
+		{
+			name: "truncated message without summary", code: codes.FailedPrecondition, message: message + "...",
+		},
+		{
+			name: "retryable request", code: codes.ResourceExhausted, message: message,
+			summary: &monitoringpb.CreateTimeSeriesSummary{TotalPointCount: 3, SuccessPointCount: 2},
+			retry:   []int{1},
+		},
+		{
+			name: "retryable point", code: codes.InvalidArgument, message: message,
+			summary: &monitoringpb.CreateTimeSeriesSummary{
+				TotalPointCount: 3, SuccessPointCount: 2, Errors: []*monitoringpb.CreateTimeSeriesSummary_Error{quota},
+			},
+			retry: []int{1},
+		},
+		{
+			name: "mixed statuses", code: codes.InvalidArgument, message: message + "; timeSeries[0]: quota",
+			summary: &monitoringpb.CreateTimeSeriesSummary{
+				TotalPointCount: 3, SuccessPointCount: 1, Errors: []*monitoringpb.CreateTimeSeriesSummary_Error{invalid, quota},
+			},
+			retry: []int{0, 1},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			failure := status.New(tt.code, tt.message)
+			if tt.summary != nil {
+				var err error
+				failure, err = failure.WithDetails(tt.summary)
+				require.NoError(t, err)
+			}
+			server := &mockServer{errForCall: map[int]error{1: failure.Err()}}
+			srv, client := startServer(t, server)
+			defer srv.GracefulStop()
+			plugin := &Stackdriver{Project: "projects/[PROJECT]", Namespace: "test", Log: testutil.Logger{}, client: client}
+			require.NoError(t, plugin.Init())
+			require.NoError(t, plugin.Connect())
+
+			input := []telegraf.Metric{testutil.TestMetric(1, "one"), testutil.TestMetric(2, "two"), testutil.TestMetric(3, "three")}
+			var partial *internal.PartialWriteError
+			require.ErrorAs(t, plugin.Write(input), &partial)
+			require.Len(t, server.reqs, 1)
+			req := server.reqs[0].(*monitoringpb.CreateTimeSeriesRequest)
+			require.Len(t, req.TimeSeries, len(input))
+			require.Len(t, partial.MetricsAccept, len(input)-len(tt.reject)-len(tt.retry))
+			require.Len(t, partial.MetricsReject, len(tt.reject))
+			require.Len(t, partial.MetricsRejectErrors, len(tt.reject))
+
+			// Compare the original input indices with the actual wire order.
+			for i, ts := range req.TimeSeries {
+				index := slices.IndexFunc(input, func(m telegraf.Metric) bool {
+					return ts.Metric.Type == plugin.generateMetricName(m, m.Type(), "value")
+				})
+				require.NotEqual(t, -1, index)
+				rejected := slices.Contains(tt.reject, i)
+				require.Equal(t, rejected, slices.Contains(partial.MetricsReject, index))
+				require.Equal(t, !rejected && !slices.Contains(tt.retry, i), slices.Contains(partial.MetricsAccept, index))
+			}
+		})
+	}
+}
+
+func TestWritePartialSummaryWithoutCompleteIndices(t *testing.T) {
+	for _, msg := range []string{"one bad point", "timeSeries[2]: out of range", "timeSeries[0]: bad; timeSeries[1]: bad"} {
+		t.Run(msg, func(t *testing.T) {
+			failure, err := status.New(codes.InvalidArgument, msg).WithDetails(
+				&monitoringpb.CreateTimeSeriesSummary{TotalPointCount: 2, SuccessPointCount: 1},
+			)
+			require.NoError(t, err)
+			server := &mockServer{errForCall: map[int]error{1: failure.Err()}}
+			srv, client := startServer(t, server)
+			defer srv.GracefulStop()
+			plugin := &Stackdriver{Project: "projects/[PROJECT]", Namespace: "test", Log: testutil.Logger{}, client: client}
+			require.NoError(t, plugin.Init())
+			require.NoError(t, plugin.Connect())
+			var partial *internal.PartialWriteError
+			require.ErrorAs(t, plugin.Write([]telegraf.Metric{testutil.TestMetric(1, "one"), testutil.TestMetric(2, "two")}), &partial)
+			require.ElementsMatch(t, []int{0, 1}, partial.MetricsAccept)
+			require.Empty(t, partial.MetricsReject)
+			require.Empty(t, partial.MetricsRejectErrors)
+			require.ErrorContains(t, partial, "unidentified failed points (1 of 2)")
+		})
+	}
+}
+
+func TestWriteRejectsMetricOnceForMultipleSeries(t *testing.T) {
+	server := &mockServer{errForCall: map[int]error{1: status.Error(codes.InvalidArgument, "invalid fields")}}
+	srv, client := startServer(t, server)
+	defer srv.GracefulStop()
+	plugin := &Stackdriver{Project: "projects/[PROJECT]", Namespace: "test", Log: testutil.Logger{}, client: client}
+	require.NoError(t, plugin.Init())
+	require.NoError(t, plugin.Connect())
+	input := []telegraf.Metric{metric.New("data", nil, map[string]any{"a": 1, "b": 2}, time.Unix(1, 0))}
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(input), &partial)
+	require.Len(t, server.reqs, 1)
+	require.Len(t, server.reqs[0].(*monitoringpb.CreateTimeSeriesRequest).TimeSeries, 2)
+	require.Equal(t, []int{0}, partial.MetricsReject)
+	require.Len(t, partial.MetricsRejectErrors, 1)
+	require.Empty(t, partial.MetricsAccept)
+}
+
+func TestWriteRetryWithUnfinishedMetric(t *testing.T) {
+	server := &mockServer{errForCall: map[int]error{2: status.Error(codes.Unavailable, "backend down")}}
+	srv, client := startServer(t, server)
+	defer srv.GracefulStop()
+	plugin := &Stackdriver{Project: "projects/[PROJECT]", Namespace: "test", MetricNameFormat: "official", Log: testutil.Logger{}, client: client}
+	require.NoError(t, plugin.Init())
+	require.NoError(t, plugin.Connect())
+
+	// An untyped field produces both the unknown series and its counter
+	// duplicate. Only the former is in the first request.
+	input := []telegraf.Metric{
+		metric.New("later", nil, map[string]any{"value": 3}, time.Unix(2, 0), telegraf.Gauge),
+		metric.New("untyped", nil, map[string]any{"value": 1}, time.Unix(1, 0)),
+		metric.New("gauge", nil, map[string]any{"value": 2}, time.Unix(1, 0), telegraf.Gauge),
+	}
+	var partial *internal.PartialWriteError
+	require.ErrorAs(t, plugin.Write(input), &partial)
+	require.Len(t, server.reqs, 2)
+	require.Equal(t, []int{2}, partial.MetricsAccept)
+	require.Empty(t, partial.MetricsReject)
 }
 
 func TestWriteReplayDoesNotMutateMetrics(t *testing.T) {
@@ -1003,10 +1199,14 @@ func TestWriteErrorClassification(t *testing.T) {
 			require.NoError(t, plugin.Connect())
 
 			err := plugin.Write(testutil.MockMetrics())
+			var partial *internal.PartialWriteError
+			require.ErrorContains(t, err, "desc = rejected")
 			if tt.retryable {
-				require.ErrorContains(t, err, "desc = rejected")
+				require.NotErrorAs(t, err, &partial)
 			} else {
-				require.NoError(t, err, "a permanent rejection must be dropped, not retried")
+				require.ErrorAs(t, err, &partial)
+				require.Equal(t, []int{0}, partial.MetricsReject)
+				require.Empty(t, partial.MetricsAccept)
 			}
 			require.Len(t, server.reqs, 1)
 		})

@@ -102,6 +102,27 @@ to use them.
   #   location = "eu-north0"
 ```
 
+## Write errors
+
+The output counts an input metric as rejected once when Cloud Monitoring
+permanently rejects one or more of its time series. The agent retries unfinished
+metrics, including those with fields that were never sent. A retry operates on
+the whole metric, so some of its fields might already have been written.
+
+For a partial write, the output checks the series indices in the error against
+Cloud Monitoring's point counts. Without a summary, the output recognizes a
+single explicit permanent failure in the `timeSeries[n] (metric.type=...)`
+diagnostic. If the request or a point error is retryable, the agent retries
+the identified failed inputs. This can include permanent failures when the
+summary groups different errors without linking each status to a series.
+
+If the output cannot identify the failed inputs, it reports a write error.
+For a retryable error it leaves the request pending, which can replay successful
+points. For a permanent error it preserves the existing acknowledgments to
+avoid rejecting successful deliveries. In that case `metrics_written` can
+still include unidentified failures. Monitor `write_errors` and the output
+logs as well.
+
 ## Restrictions
 
 Stackdriver does not support string values in custom metrics, any string fields
