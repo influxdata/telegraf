@@ -24,6 +24,7 @@ import (
 	"github.com/influxdata/telegraf/plugins/common/proxy"
 	"github.com/influxdata/telegraf/plugins/common/tls"
 	"github.com/influxdata/telegraf/plugins/outputs"
+	"github.com/influxdata/telegraf/plugins/serializers/prometheus"
 )
 
 var userAgent = internal.ProductToken()
@@ -36,13 +37,14 @@ type OpenTelemetry struct {
 	EncodingType   string `toml:"encoding_type"`
 
 	tls.ClientConfig
-	Timeout       config.Duration   `toml:"timeout"`
-	Compression   string            `toml:"compression"`
-	Token         config.Secret     `toml:"token"`
-	Headers       map[string]string `toml:"headers"`
-	Attributes    map[string]string `toml:"attributes"`
-	Coralogix     *CoralogixConfig  `toml:"coralogix"`
-	MetricsExpiry config.Duration   `toml:"metrics_expiry"`
+	Timeout       config.Duration        `toml:"timeout"`
+	Compression   string                 `toml:"compression"`
+	Token         config.Secret          `toml:"token"`
+	Headers       map[string]string      `toml:"headers"`
+	Attributes    map[string]string      `toml:"attributes"`
+	Coralogix     *CoralogixConfig       `toml:"coralogix"`
+	MetricsExpiry config.Duration        `toml:"metrics_expiry"`
+	TypeMappings  prometheus.MetricTypes `toml:"metric_types"`
 	proxy.HTTPProxy
 	proxy.TCPProxy
 	Log telegraf.Logger `toml:"-"`
@@ -77,6 +79,10 @@ type CoralogixConfig struct {
 
 func (*OpenTelemetry) SampleConfig() string {
 	return sampleConfig
+}
+
+func (o *OpenTelemetry) Init() error {
+	return o.TypeMappings.Init()
 }
 
 func (o *OpenTelemetry) Connect() error {
@@ -211,8 +217,15 @@ func (o *OpenTelemetry) Write(metrics []telegraf.Metric) error {
 func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) error {
 	batch := o.metricsConverter.NewBatch()
 	for _, metric := range metrics {
+		// Keep structured metrics intact even if a wildcard matches their name.
+		metricType := metric.Type()
+		switch metricType {
+		case telegraf.Untyped, telegraf.Gauge, telegraf.Counter:
+			metricType = o.TypeMappings.DetermineType(metric.Name(), metric)
+		}
+
 		var vType common.InfluxMetricValueType
-		switch metric.Type() {
+		switch metricType {
 		case telegraf.Gauge:
 			vType = common.InfluxMetricValueTypeGauge
 		case telegraf.Untyped:
@@ -227,7 +240,11 @@ func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) error {
 			o.Log.Warnf("Unrecognized metric type %v", metric.Type())
 			continue
 		}
-		err := batch.AddPoint(metric.Name(), metric.Tags(), metric.Fields(), metric.Time(), vType)
+		tags, fields := metric.Tags(), metric.Fields()
+		if metricType != metric.Type() && metric.Name() != common.MeasurementPrometheus && tags["metric_type"] != "timing" {
+			fields = remapScalarField(fields, metricType)
+		}
+		err := batch.AddPoint(metric.Name(), tags, fields, metric.Time(), vType)
 		if err != nil {
 			o.Log.Warnf("Failed to add point: %v", err)
 			continue
@@ -267,6 +284,30 @@ func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) error {
 	}
 	_, err := o.otlpMetricClient.Export(ctx, md)
 	return err
+}
+
+// A Prometheus v1 scalar uses a type-specific field key. Leaving the old
+// key in place would append it to the exported metric name as a suffix.
+func remapScalarField(fields map[string]any, target telegraf.ValueType) map[string]any {
+	start, hasStart := fields[common.AttributeStartTimeStatsd]
+	if len(fields) != 1 && !(len(fields) == 2 && hasStart) {
+		return fields
+	}
+
+	from, to := common.MetricGaugeFieldKey, common.MetricCounterFieldKey
+	if target == telegraf.Gauge {
+		from, to = to, from
+	}
+	value, ok := fields[from]
+	if !ok {
+		return fields
+	}
+
+	mapped := map[string]any{to: value}
+	if hasStart {
+		mapped[common.AttributeStartTimeStatsd] = start
+	}
+	return mapped
 }
 
 const (
