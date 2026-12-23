@@ -106,6 +106,26 @@ func TestHistogram(t *testing.T) {
 	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(2)}, tags{bucketRightTag: bucketPosInf})
 }
 
+// TestHistogramFieldTypes tests that all numeric field types are counted
+func TestHistogramFieldTypes(t *testing.T) {
+	cfg := []bucketConfig{{Metric: "m", Fields: []string{"value"}, Buckets: []float64{1.0, 10.0}}}
+
+	for _, value := range []any{float64(5), int64(5), uint64(5)} {
+		t.Run(fmt.Sprintf("%T", value), func(t *testing.T) {
+			histogram := newTestHistogram(cfg, false, true, false)
+			histogram.Add(metric.New("m", tags{}, fields{"value": value}, time.Now()))
+
+			acc := &testutil.Accumulator{}
+			histogram.Push(acc)
+
+			require.Len(t, acc.Metrics, 3)
+			assertContainsTaggedField(t, acc, "m", fields{"value_bucket": int64(0)}, tags{bucketRightTag: "1"})
+			assertContainsTaggedField(t, acc, "m", fields{"value_bucket": int64(1)}, tags{bucketRightTag: "10"})
+			assertContainsTaggedField(t, acc, "m", fields{"value_bucket": int64(1)}, tags{bucketRightTag: bucketPosInf})
+		})
+	}
+}
+
 // TestHistogram tests metrics for one period, for one field and push only on histogram update
 func TestHistogramPushOnUpdate(t *testing.T) {
 	cfg := []bucketConfig{
