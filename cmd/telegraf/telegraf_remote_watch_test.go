@@ -59,7 +59,7 @@ func (s *remoteConfigServer) heads() int {
 	return s.headsCount
 }
 
-func TestWatchRemoteConfigs(t *testing.T) {
+func TestConfigWatcherRemoteBaseline(t *testing.T) {
 	tests := []struct {
 		name string
 		// modified is the revision served when the config is loaded
@@ -108,7 +108,8 @@ func TestWatchRemoteConfigs(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				(&Telegraf{}).watchRemoteConfigs(ctx, signals, 10*time.Millisecond, []string{ts.URL})
+				w := newConfigWatcher(&watcherConfig{remoteInterval: 10 * time.Millisecond}, []string{ts.URL}, signals)
+				w.watchRemote(ctx, w.remotes)
 			}()
 
 			if tt.reload {

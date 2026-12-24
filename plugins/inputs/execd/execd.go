@@ -152,10 +152,33 @@ func (e *Execd) cmdReadOutStream(out io.Reader) {
 }
 
 func (e *Execd) cmdReadErr(out io.Reader) {
-	scanner := bufio.NewScanner(out)
+	reader := bufio.NewReaderSize(out, int(e.BufferSize))
 
-	for scanner.Scan() {
-		msg := scanner.Text()
+	var skip bool
+	for {
+		line, prefix, err := reader.ReadLine()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				e.acc.AddError(fmt.Errorf("error reading stderr: %w", err))
+			}
+			return
+		}
+
+		// The last read filled the buffer without a newline and was too long
+		// so we should skip processing the current read as it is the remainder
+		// of the last output
+		if skip || len(line) == 0 {
+			skip = prefix
+			continue
+		}
+		skip = prefix
+
+		// Cleanup the message suffix and append a truncation suffix
+		// if the message was truncated
+		msg := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+		if prefix {
+			msg += " [...]"
+		}
 		switch {
 		case strings.HasPrefix(msg, "E! "):
 			e.Log.Error(msg[3:])
@@ -170,10 +193,6 @@ func (e *Execd) cmdReadErr(out io.Reader) {
 		default:
 			e.Log.Errorf("stderr: %q", msg)
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		e.acc.AddError(fmt.Errorf("error reading stderr: %w", err))
 	}
 }
 

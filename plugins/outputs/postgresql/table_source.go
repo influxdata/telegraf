@@ -53,7 +53,8 @@ type TableSource struct {
 	postgresql   *Postgresql
 	schema       string
 	metrics      []telegraf.Metric
-	batchIndices []int // Indices in the original input batch, not in metrics.
+	batchIndices []int        // Indices in the original input batch, not in metrics.
+	skipped      map[int]bool // Indices in the original input batch of metrics that cannot be emitted.
 	cursor       int
 	cursorValues []any
 	cursorError  error
@@ -117,6 +118,7 @@ func NewTableSource(postgresql *Postgresql, schema, name string) *TableSource {
 		postgresql:  postgresql,
 		schema:      schema,
 		cursor:      -1,
+		skipped:     make(map[int]bool),
 		tagSets:     make(map[int64][]*telegraf.Tag),
 		tagHashSalt: int64(h.Sum64()),
 	}
@@ -282,6 +284,7 @@ func (tsrc *TableSource) Next() bool {
 		if tsrc.cursorValues != nil || tsrc.cursorError != nil {
 			return true
 		}
+		tsrc.skipped[tsrc.batchIndices[tsrc.cursor]] = true
 	}
 }
 

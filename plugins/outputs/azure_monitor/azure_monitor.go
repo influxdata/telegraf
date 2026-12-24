@@ -339,7 +339,6 @@ func (a *AzureMonitor) Write(metrics []telegraf.Metric) error {
 			writeErr.Err = err
 			continue
 		}
-		batchIndices = append(batchIndices, m.index)
 
 		// Azure Monitor's maximum request body size of 4MB. Send batches that
 		// exceed this size via separate write requests.
@@ -355,6 +354,7 @@ func (a *AzureMonitor) Write(metrics []telegraf.Metric) error {
 			batchIndices = make([]int, 0, len(azmetrics))
 			buffer.Reset()
 		}
+		batchIndices = append(batchIndices, m.index)
 		if _, err := buffer.Write(buf); err != nil {
 			return fmt.Errorf("writing to buffer failed: %w", err)
 		}

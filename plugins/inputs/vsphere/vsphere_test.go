@@ -244,7 +244,11 @@ func TestMaxQuery(t *testing.T) {
 func testLookupVM(ctx context.Context, t *testing.T, f *finder, path string, expected int, expectedName string) {
 	poweredOn := types.VirtualMachinePowerState("poweredOn")
 	var vm []mo.VirtualMachine
-	err := f.find(ctx, "VirtualMachine", path, &vm)
+	ri := resourceInfo{
+		resMType: "VirtualMachine",
+	}
+
+	err := f.find(ctx, ri, path, &vm)
 	require.NoError(t, err)
 	require.Len(t, vm, expected)
 	if expectedName != "" {
@@ -273,31 +277,43 @@ func TestFinder(t *testing.T) {
 	f := finder{c}
 
 	var dc []mo.Datacenter
-	err = f.find(t.Context(), "Datacenter", "/DC0", &dc)
+	ri := resourceInfo{
+		resMType: "Datacenter",
+	}
+	err = f.find(t.Context(), ri, "/DC0", &dc)
 	require.NoError(t, err)
 	require.Len(t, dc, 1)
 	require.Equal(t, "DC0", dc[0].Name)
 
 	var host []mo.HostSystem
-	err = f.find(t.Context(), "HostSystem", "/DC0/host/DC0_H0/DC0_H0", &host)
+	ri = resourceInfo{
+		resMType: "HostSystem",
+	}
+	err = f.find(t.Context(), ri, "/DC0/host/DC0_H0/DC0_H0", &host)
 	require.NoError(t, err)
 	require.Len(t, host, 1)
 	require.Equal(t, "DC0_H0", host[0].Name)
 
 	host = make([]mo.HostSystem, 0)
-	err = f.find(t.Context(), "HostSystem", "/DC0/host/DC0_C0/DC0_C0_H0", &host)
+	err = f.find(t.Context(), ri, "/DC0/host/DC0_C0/DC0_C0_H0", &host)
 	require.NoError(t, err)
 	require.Len(t, host, 1)
 	require.Equal(t, "DC0_C0_H0", host[0].Name)
 
 	resourcepool := make([]mo.ResourcePool, 0)
-	err = f.find(t.Context(), "ResourcePool", "/DC0/host/DC0_C0/Resources/DC0_C0_RP0", &resourcepool)
+	ri = resourceInfo{
+		resMType: "ResourcePool",
+	}
+	err = f.find(t.Context(), ri, "/DC0/host/DC0_C0/Resources/DC0_C0_RP0", &resourcepool)
 	require.NoError(t, err)
 	require.Len(t, host, 1)
 	require.Equal(t, "DC0_C0_H0", host[0].Name)
 
 	host = make([]mo.HostSystem, 0)
-	err = f.find(t.Context(), "HostSystem", "/DC0/host/DC0_C0/*", &host)
+	ri = resourceInfo{
+		resMType: "HostSystem",
+	}
+	err = f.find(t.Context(), ri, "/DC0/host/DC0_C0/*", &host)
 	require.NoError(t, err)
 	require.Len(t, host, 3)
 
@@ -316,7 +332,10 @@ func TestFinder(t *testing.T) {
 	testLookupVM(t.Context(), t, &f, "/*/host/**/*DC*/*/*DC*", 4, "")
 
 	vm = make([]mo.VirtualMachine, 0)
-	err = f.findAll(t.Context(), "VirtualMachine", []string{"/DC0/vm/DC0_H0*", "/DC0/vm/DC0_C0*"}, nil, &vm)
+	ri = resourceInfo{
+		resMType: "VirtualMachine",
+	}
+	err = f.findAll(t.Context(), ri, []string{"/DC0/vm/DC0_H0*", "/DC0/vm/DC0_C0*"}, nil, &vm)
 	require.NoError(t, err)
 	require.Len(t, vm, 4)
 
@@ -388,13 +407,19 @@ func TestFolders(t *testing.T) {
 	f := finder{c}
 
 	var folder []mo.Folder
-	err = f.find(t.Context(), "Folder", "/F0", &folder)
+	ri := resourceInfo{
+		resMType: "Folder",
+	}
+	err = f.find(t.Context(), ri, "/F0", &folder)
 	require.NoError(t, err)
 	require.Len(t, folder, 1)
 	require.Equal(t, "F0", folder[0].Name)
 
 	var dc []mo.Datacenter
-	err = f.find(t.Context(), "Datacenter", "/F0/DC1", &dc)
+	ri = resourceInfo{
+		resMType: "Datacenter",
+	}
+	err = f.find(t.Context(), ri, "/F0/DC1", &dc)
 	require.NoError(t, err)
 	require.Len(t, dc, 1)
 	require.Equal(t, "DC1", dc[0].Name)
@@ -416,7 +441,10 @@ func TestVsanCmmds(t *testing.T) {
 
 	f := finder{c}
 	var clusters []mo.ClusterComputeResource
-	err = f.findAll(t.Context(), "ClusterComputeResource", []string{"/**"}, nil, &clusters)
+	ri := resourceInfo{
+		resMType: "ClusterComputeResource",
+	}
+	err = f.findAll(t.Context(), ri, []string{"/**"}, nil, &clusters)
 	require.NoError(t, err)
 
 	clusterObj := object.NewClusterComputeResource(c.client.Client, clusters[0].Reference())
@@ -512,6 +540,9 @@ func testCollection(t *testing.T, excludeClusters bool) {
 	client, err := v.endpoints[0].clientFactory.getClient(t.Context())
 	require.NoError(t, err)
 	hostCache := make(map[string]string)
+	ri := resourceInfo{
+		resMType: "HostSystem",
+	}
 	for _, m := range acc.Metrics {
 		delete(mustHaveMetrics, m.Measurement)
 
@@ -523,7 +554,7 @@ func testCollection(t *testing.T, excludeClusters bool) {
 				// We have to follow the host parent path to locate a cluster. Look up the host!
 				finder := finder{client}
 				var hosts []mo.HostSystem
-				err := finder.find(t.Context(), "HostSystem", "/**/"+hostName, &hosts)
+				err := finder.find(t.Context(), ri, "/**/"+hostName, &hosts)
 				require.NoError(t, err)
 				require.NotEmpty(t, hosts)
 				hostMoid = hosts[0].Reference().Value
@@ -610,4 +641,114 @@ func TestVersionLowerThan(t *testing.T) {
 		result := versionLowerThan(tc.current, tc.major, tc.minor)
 		require.Equalf(t, tc.result, result, "%s < %d.%d", tc.current, tc.major, tc.minor)
 	}
+}
+
+func TestCollectPropertiesPoweredOffVM(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping long test in short mode")
+	}
+
+	tests := []struct {
+		name          string
+		metricInclude []string
+	}{
+		{name: "with performance data", metricInclude: []string{"cpu.usage.*"}},
+		// A real vCenter has no performance data for powered-off VMs, the
+		// simulator does, so exclude all metrics to get the same situation
+		{name: "without performance data", metricInclude: []string{"does.not.exist"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, s, err := createSim(0)
+			require.NoError(t, err)
+			defer m.Remove()
+			defer s.Close()
+
+			v := defaultVSphere()
+			v.Vcenters = []string{s.URL.String()}
+			v.MetricLookback = 3
+			v.ClusterMetricExclude = []string{"*"}
+			v.DatacenterMetricExclude = []string{"*"}
+			v.ResourcePoolMetricExclude = []string{"*"}
+			v.HostMetricExclude = []string{"*"}
+			v.DatastoreMetricExclude = []string{"*"}
+			v.VMMetricInclude = tt.metricInclude
+			v.VMPropertyInclude = []string{"runtime.powerState"}
+
+			// Power off one VM before the plugin discovers the objects
+			c, err := newClient(t.Context(), s.URL, v)
+			require.NoError(t, err)
+			var vms []mo.VirtualMachine
+			require.NoError(t, (&finder{c}).find(t.Context(), resourceInfo{resMType: "VirtualMachine"}, "/**", &vms))
+			require.Greater(t, len(vms), 1)
+			poweredOff := vms[0].Reference().Value
+			task, err := object.NewVirtualMachine(c.client.Client, vms[0].Reference()).PowerOff(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, task.Wait(t.Context()))
+			c.close()
+
+			var acc testutil.Accumulator
+			require.NoError(t, v.Start(&acc))
+			defer v.Stop()
+			require.NoError(t, v.Gather(&acc))
+			require.Empty(t, acc.Errors)
+
+			// Every VM must be reported exactly once, including the powered-off one
+			states := make(map[string][]any)
+			for _, metric := range acc.Metrics {
+				if state, found := metric.Fields["runtime.powerState"]; metric.Measurement == "vsphere.vm" && found {
+					states[metric.Tags["moid"]] = append(states[metric.Tags["moid"]], state)
+					if metric.Tags["moid"] == poweredOff {
+						require.NotEmpty(t, metric.Tags["rpname"])
+					}
+				}
+			}
+			require.Len(t, states, len(vms))
+			for moid, reported := range states {
+				expected := "poweredOn"
+				if moid == poweredOff {
+					expected = "poweredOff"
+				}
+				require.Equal(t, []any{expected}, reported, moid)
+			}
+		})
+	}
+}
+
+func TestCollectPropertiesOncePerObject(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping long test in short mode")
+	}
+
+	m, s, err := createSim(0)
+	require.NoError(t, err)
+	defer m.Remove()
+	defer s.Close()
+
+	v := defaultVSphere()
+	v.Vcenters = []string{s.URL.String()}
+	v.MetricLookback = 3
+	// Split the datastores into several queries
+	v.MaxQueryObjects = 1
+	v.ClusterMetricExclude = []string{"*"}
+	v.DatacenterMetricExclude = []string{"*"}
+	v.ResourcePoolMetricExclude = []string{"*"}
+	v.HostMetricExclude = []string{"*"}
+	v.VMMetricExclude = []string{"*"}
+	v.DatastoreMetricInclude = []string{"disk.*"}
+	v.DatastorePropertyInclude = []string{"summary.accessible"}
+
+	var acc testutil.Accumulator
+	require.NoError(t, v.Start(&acc))
+	defer v.Stop()
+	require.NoError(t, v.Gather(&acc))
+	require.Empty(t, acc.Errors)
+
+	counts := make(map[string]int)
+	for _, metric := range acc.Metrics {
+		if _, found := metric.Fields["summary.accessible"]; metric.Measurement == "vsphere.datastore" && found {
+			counts[metric.Tags["moid"]]++
+		}
+	}
+	require.Equal(t, map[string]int{"datastore-117": 1, "datastore-119": 1}, counts)
 }

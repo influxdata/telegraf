@@ -1112,7 +1112,7 @@ func TestRunningOutputNonRetryableStartupBehaviorDefault(t *testing.T) {
 		Retry: false,
 	}
 
-	for _, behavior := range []string{"", "error", "retry", "ignore"} {
+	for _, behavior := range []string{"", "error", "retry"} {
 		t.Run(behavior, func(t *testing.T) {
 			mo := &mockOutput{
 				startupErrorCount: 2,
@@ -1133,10 +1133,44 @@ func TestRunningOutputNonRetryableStartupBehaviorDefault(t *testing.T) {
 
 			// Non-retryable error should pass through and in turn the agent
 			// will stop and exit.
-			require.ErrorIs(t, ro.Connect(), serr)
+			err = ro.Connect()
+			require.ErrorIs(t, err, serr)
+			var fatalErr *internal.FatalError
+			require.NotErrorAs(t, err, &fatalErr)
 			require.False(t, ro.started)
 		})
 	}
+}
+
+func TestRunningOutputNonRetryableStartupBehaviorIgnore(t *testing.T) {
+	serr := &internal.StartupError{
+		Err:   errors.New("non-retryable err"),
+		Retry: false,
+	}
+	mo := &mockOutput{
+		startupErrorCount: 2,
+		startupError:      serr,
+	}
+	ro, err := NewRunningOutput(
+		mo,
+		&OutputConfig{
+			Filter:               Filter{},
+			Name:                 "test_name",
+			Alias:                "test_alias",
+			StartupErrorBehavior: "ignore",
+		},
+		5, 10,
+	)
+	require.NoError(t, err)
+	require.NoError(t, ro.Init())
+
+	// For ignore, Connect() should return a fatal error even for
+	// non-retryable errors. This will force the agent to remove the plugin
+	// instead of exiting.
+	var fatalErr *internal.FatalError
+	require.ErrorAs(t, ro.Connect(), &fatalErr)
+	require.ErrorIs(t, fatalErr, serr)
+	require.False(t, ro.started)
 }
 
 func TestRunningOutputUntypedStartupBehaviorIgnore(t *testing.T) {

@@ -117,7 +117,7 @@ func getSystemdMajorVersion() (int, error) {
 	}
 	defer conn.Close()
 
-	fullVersion, err := conn.GetManagerProperty("Version")
+	fullVersion, err := conn.GetManagerPropertyContext(ctx, "Version")
 	if err != nil {
 		return 0, err
 	}

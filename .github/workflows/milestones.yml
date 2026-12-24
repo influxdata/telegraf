@@ -14,10 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     name: Assign milestones to PRs
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
       - name: Assign milestone to PR
-        uses: srebhan/label-milestone-action@v1.2.2
+        uses: srebhan/label-milestone-action@2b1799da7862aa05c958bdefc7a4a70adeb46e2c # v1.2.2
         id: assign-milestone
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}

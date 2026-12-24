@@ -62,6 +62,17 @@ func TestParseText(t *testing.T) {
 	}
 }
 
+func TestParseKeepsCallerBuffer(t *testing.T) {
+	buf := []byte("foo 1Xbar 2\n")
+
+	parser := &Parser{Log: testutil.Logger{}}
+	require.NoError(t, parser.Init())
+
+	_, err := parser.Parse(buf[:5])
+	require.NoError(t, err)
+	require.Equal(t, "foo 1Xbar 2\n", string(buf))
+}
+
 func TestCases(t *testing.T) {
 	// Get all directories in testcases
 	folders, err := os.ReadDir("testcases")

@@ -90,6 +90,7 @@ func (jp *JolokiaProxy) createClient() (*common.Client, error) {
 	return common.NewClient(jp.URL, &common.ClientConfig{
 		Username:        jp.Username,
 		Password:        jp.Password,
+		Origin:          jp.Origin,
 		ResponseTimeout: time.Duration(jp.ResponseTimeout),
 		ClientConfig:    jp.ClientConfig,
 		ProxyConfig:     proxyConfig,

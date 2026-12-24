@@ -501,7 +501,7 @@ func (a *Agent) testRunInputs(
 			case "cpu", "mongodb", "procstat":
 				nulAcc := NewAccumulator(input, nul)
 				nulAcc.SetPrecision(getPrecision(precision, interval))
-				if err := input.Input.Gather(nulAcc); err != nil {
+				if err := input.Gather(nulAcc); err != nil {
 					nulAcc.AddError(err)
 				}
 
@@ -511,7 +511,10 @@ func (a *Agent) testRunInputs(
 			acc := NewAccumulator(input, unit.dst)
 			acc.SetPrecision(getPrecision(precision, interval))
 
-			if err := input.Input.Gather(acc); err != nil {
+			// Gather through the running input, so a service input whose start
+			// failed with startup_error_behavior = "retry" is started again
+			// instead of being gathered unconnected.
+			if err := input.Gather(acc); err != nil {
 				acc.AddError(err)
 			}
 		}(input)

@@ -1,7 +1,6 @@
-package main
+package commands
 
 import (
-	_ "embed"
 	"fmt"
 	"io"
 	"slices"
@@ -53,11 +52,6 @@ var globalTagsConfig = `
 
 `
 
-// DO NOT REMOVE THE NEXT TWO LINES! This is required to embed the agentConfig data.
-//
-//go:embed agent.conf
-var agentConfig string
-
 var secretstoreHeader = `
 ###############################################################################
 #                            SECRET STORE PLUGINS                             #
@@ -100,14 +94,36 @@ var serviceInputHeader = `
 
 `
 
+// PrintInputConfig prints the config usage of a single input for the main package's --usage flag.
+func PrintInputConfig(name string, outputBuffer io.Writer) error {
+	creator, ok := inputs.Inputs[name]
+	if !ok {
+		return fmt.Errorf("input %s not found", name)
+	}
+
+	printConfig(name, creator(), "inputs", false, inputs.Deprecations[name], outputBuffer)
+	return nil
+}
+
+// PrintOutputConfig prints the config usage of a single output for the main package's --usage flag.
+func PrintOutputConfig(name string, outputBuffer io.Writer) error {
+	creator, ok := outputs.Outputs[name]
+	if !ok {
+		return fmt.Errorf("output %s not found", name)
+	}
+
+	printConfig(name, creator(), "outputs", false, outputs.Deprecations[name], outputBuffer)
+	return nil
+}
+
 // printSampleConfig prints the sample config
-func printSampleConfig(outputBuffer io.Writer, filters Filters) {
-	sectionFilters := filters.section
-	inputFilters := filters.input
-	outputFilters := filters.output
-	aggregatorFilters := filters.aggregator
-	processorFilters := filters.processor
-	secretstoreFilters := filters.secretstore
+func printSampleConfig(outputBuffer io.Writer, filters Filters, agentConfig string) {
+	sectionFilters := filters.Section
+	inputFilters := filters.Input
+	outputFilters := filters.Output
+	aggregatorFilters := filters.Aggregator
+	processorFilters := filters.Processor
+	secretstoreFilters := filters.Secretstore
 
 	// print headers
 	outputBuffer.Write([]byte(header))
@@ -115,7 +131,7 @@ func printSampleConfig(outputBuffer io.Writer, filters Filters) {
 	if len(sectionFilters) == 0 {
 		sectionFilters = sectionDefaults
 	}
-	printFilteredGlobalSections(sectionFilters, outputBuffer)
+	printFilteredGlobalSections(sectionFilters, outputBuffer, agentConfig)
 
 	// print secretstore plugins
 	if slices.Contains(sectionFilters, "secretstores") {
@@ -343,7 +359,7 @@ func printFilteredSecretstores(secretstoreFilters []string, commented bool, outp
 	}
 }
 
-func printFilteredGlobalSections(sectionFilters []string, outputBuffer io.Writer) {
+func printFilteredGlobalSections(sectionFilters []string, outputBuffer io.Writer, agentConfig string) {
 	if slices.Contains(sectionFilters, "global_tags") {
 		outputBuffer.Write([]byte(globalTagsConfig))
 	}
@@ -383,26 +399,4 @@ func printConfig(name string, p telegraf.PluginDescriber, op string, commented b
 			outputBuffer.Write([]byte(strings.TrimRight(comment+line, " ") + "\n"))
 		}
 	}
-}
-
-// PrintInputConfig prints the config usage of a single input.
-func PrintInputConfig(name string, outputBuffer io.Writer) error {
-	creator, ok := inputs.Inputs[name]
-	if !ok {
-		return fmt.Errorf("input %s not found", name)
-	}
-
-	printConfig(name, creator(), "inputs", false, inputs.Deprecations[name], outputBuffer)
-	return nil
-}
-
-// PrintOutputConfig prints the config usage of a single output.
-func PrintOutputConfig(name string, outputBuffer io.Writer) error {
-	creator, ok := outputs.Outputs[name]
-	if !ok {
-		return fmt.Errorf("output %s not found", name)
-	}
-
-	printConfig(name, creator(), "outputs", false, outputs.Deprecations[name], outputBuffer)
-	return nil
 }

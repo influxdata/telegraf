@@ -41,13 +41,13 @@ The default value is AzurePublic
 
 ## Usage
 
-Use `resource_targets` to collect metrics from specific resources using
+Use `resource_target` to collect metrics from specific resources using
 resource id.
 
-Use `resource_group_targets` to collect metrics from resources under the
+Use `resource_group_target` to collect metrics from resources under the
 resource group with resource type.
 
-Use `subscription_targets` to collect metrics from resources under the
+Use `subscription_target` to collect metrics from resources under the
 subscription with resource type.
 
 ## Global configuration options <!-- @/docs/includes/plugin_config.md -->

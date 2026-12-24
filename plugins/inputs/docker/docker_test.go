@@ -1335,7 +1335,12 @@ func TestStartupErrorBehaviorRetry(t *testing.T) {
 	addr := server.Start(t)
 	defer server.Close()
 
+	// Use a generous timeout for the successful path as the short timeout
+	// above is only meant to keep the failing phase short and is too tight
+	// for slow CI machines (e.g. Windows) to complete the startup and the
+	// gathering requests in time.
 	plugin.Endpoint = addr
+	plugin.Timeout = config.Duration(5 * time.Second)
 	require.NoError(t, model.Gather(&acc))
 }
 

@@ -115,7 +115,9 @@ func (c *converter) setup(ct converterType, log telegraf.Logger) error {
 }
 
 func (c *converter) applyTags(m telegraf.Metric) {
-	for _, tag := range m.TagList() {
+	// Range over a copy, because AddTag inserts into the sorted slice returned
+	// by TagList and would shift the tags not yet visited.
+	for _, tag := range slices.Clone(m.TagList()) {
 		if !c.filter.Match(tag.Key) || !c.re.MatchString(tag.Value) {
 			continue
 		}

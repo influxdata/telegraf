@@ -2,10 +2,10 @@
 
 set -eux
 
-GO_VERSION="1.27.4"
+GO_VERSION="1.27.5"
 GO_ARCH="linux-amd64"
 # from https://go.dev/dl
-GO_VERSION_SHA="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+GO_VERSION_SHA="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
 
 # Download Go and verify Go tarball
 setup_go () {

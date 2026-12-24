@@ -29,6 +29,8 @@ import (
 //go:embed sample.conf
 var sampleConfig string
 
+var fieldValueEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 const (
 	defaultEndpoint      = "/loki/api/v1/push"
 	defaultClientTimeout = 5 * time.Second
@@ -138,7 +140,7 @@ func (l *Loki) Write(metrics []telegraf.Metric) error {
 
 		var lineBuilder strings.Builder
 		for _, f := range m.FieldList() {
-			fmt.Fprintf(&lineBuilder, "%s=\"%v\" ", f.Key, f.Value)
+			fmt.Fprintf(&lineBuilder, "%s=\"%s\" ", f.Key, fieldValueEscaper.Replace(fmt.Sprint(f.Value)))
 		}
 		line := lineBuilder.String()
 
@@ -219,13 +221,15 @@ func (l *Loki) writeMetrics(s Streams) error {
 	return nil
 }
 
+var (
+	invalidLabelStart = regexp.MustCompile(`^[^a-zA-Z_]`)
+	invalidLabelChars = regexp.MustCompile(`[^a-zA-Z0-9_]`)
+)
+
 // Verify the label name matches the regex [a-zA-Z_][a-zA-Z0-9_]*
 func sanitizeLabelName(name string) string {
-	re := regexp.MustCompile(`^[^a-zA-Z_]`)
-	result := re.ReplaceAllString(name, "_")
-
-	re = regexp.MustCompile(`[^a-zA-Z0-9_]`)
-	return re.ReplaceAllString(result, "_")
+	result := invalidLabelStart.ReplaceAllString(name, "_")
+	return invalidLabelChars.ReplaceAllString(result, "_")
 }
 
 func init() {

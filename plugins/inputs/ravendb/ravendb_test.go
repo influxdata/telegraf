@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -408,5 +409,97 @@ func TestRavenDBGeneratesMetricsMin(t *testing.T) {
 		case "ravendb_collections":
 			testutil.RequireMetricEqual(t, collectionsExpected, m, testutil.IgnoreTime())
 		}
+	}
+}
+
+func TestRavenDBDatabaseFilters(t *testing.T) {
+	tests := []struct {
+		name                string
+		indexStatsDBs       []string
+		collectionStatsDBs  []string
+		expectedIndexes     string
+		expectedCollections string
+	}{
+		{
+			name:                "single database",
+			indexStatsDBs:       []string{"IndexDb"},
+			collectionStatsDBs:  []string{"CollectionDb"},
+			expectedIndexes:     "name=IndexDb",
+			expectedCollections: "name=CollectionDb",
+		},
+		{
+			name:                "multiple databases",
+			indexStatsDBs:       []string{"IndexDb", "Second Index"},
+			collectionStatsDBs:  []string{"CollectionDb", "Second Collection"},
+			expectedIndexes:     "name=IndexDb&name=Second+Index",
+			expectedCollections: "name=CollectionDb&name=Second+Collection",
+		},
+		{
+			name:                "no filter",
+			expectedIndexes:     "",
+			expectedCollections: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			queries := make(map[string]string)
+
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				queries[r.URL.Path] = r.URL.RawQuery
+				mu.Unlock()
+
+				var jsonFilePath string
+
+				switch r.URL.Path {
+				case "/admin/monitoring/v1/indexes":
+					jsonFilePath = "testdata/indexes_min.json"
+				case "/admin/monitoring/v1/collections":
+					jsonFilePath = "testdata/collections_min.json"
+				default:
+					w.WriteHeader(http.StatusInternalServerError)
+					t.Errorf("Cannot handle request for uri %s", r.URL.Path)
+					return
+				}
+
+				data, err := os.ReadFile(jsonFilePath)
+				if err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					t.Errorf("Could not read from data file %q: %v", jsonFilePath, err)
+					return
+				}
+
+				if _, err = w.Write(data); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					t.Error(err)
+					return
+				}
+			}))
+			defer ts.Close()
+
+			r := &RavenDB{
+				URL:                ts.URL,
+				StatsInclude:       []string{"indexes", "collections"},
+				IndexStatsDBs:      tt.indexStatsDBs,
+				CollectionStatsDBs: tt.collectionStatsDBs,
+				Log:                testutil.Logger{},
+			}
+
+			require.NoError(t, r.Init())
+
+			acc := &testutil.Accumulator{}
+			require.NoError(t, r.Gather(acc))
+
+			mu.Lock()
+			indexesQuery := queries["/admin/monitoring/v1/indexes"]
+			collectionsQuery := queries["/admin/monitoring/v1/collections"]
+			mu.Unlock()
+
+			t.Logf("indexes query: %q, collections query: %q", indexesQuery, collectionsQuery)
+			require.Equal(t, tt.expectedIndexes, indexesQuery)
+			require.Equal(t, tt.expectedCollections, collectionsQuery)
+		})
 	}
 }

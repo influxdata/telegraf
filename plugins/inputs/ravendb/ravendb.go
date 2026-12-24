@@ -60,7 +60,7 @@ func (r *RavenDB) Init() error {
 	r.requestURLServer = r.URL + "/admin/monitoring/v1/server"
 	r.requestURLDatabases = r.URL + "/admin/monitoring/v1/databases" + prepareDBNamesURLPart(r.DBStatsDBs)
 	r.requestURLIndexes = r.URL + "/admin/monitoring/v1/indexes" + prepareDBNamesURLPart(r.IndexStatsDBs)
-	r.requestURLCollection = r.URL + "/admin/monitoring/v1/collections" + prepareDBNamesURLPart(r.IndexStatsDBs)
+	r.requestURLCollection = r.URL + "/admin/monitoring/v1/collections" + prepareDBNamesURLPart(r.CollectionStatsDBs)
 
 	err := choice.CheckSlice(r.StatsInclude, []string{"server", "databases", "indexes", "collections"})
 	if err != nil {
@@ -376,15 +376,12 @@ func prepareDBNamesURLPart(dbNames []string) string {
 	if len(dbNames) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString("?")
-	b.WriteString(dbNames[0])
-	for _, db := range dbNames[1:] {
-		b.WriteString("&name=")
-		b.WriteString(url.QueryEscape(db))
+	params := make([]string, 0, len(dbNames))
+	for _, db := range dbNames {
+		params = append(params, "name="+url.QueryEscape(db))
 	}
 
-	return b.String()
+	return "?" + strings.Join(params, "&")
 }
 
 func init() {

@@ -48,9 +48,22 @@ When the `--config-directory` command line flag is used files ending with
 `.conf` in the specified directory will also be included in the Telegraf
 configuration.
 
-On most systems, the default locations are `/etc/telegraf/telegraf.conf` for
-the main configuration file and `/etc/telegraf/telegraf.d` for the directory of
-configuration files.
+If neither `--config` nor `--config-directory` is specified, Telegraf uses the
+first of the following default locations that exists:
+
+1. the file or URL given in the `TELEGRAF_CONFIG_PATH` environment variable
+2. `$HOME/.telegraf/telegraf.conf` (not on Windows)
+3. the system-wide locations, i.e. the main configuration file and the
+   configuration directory:
+   - `/etc/telegraf/telegraf.conf` and `/etc/telegraf/telegraf.d` on most
+     systems
+   - `C:\Program Files\Telegraf\telegraf.conf` and
+     `C:\Program Files\Telegraf\telegraf.d` on Windows
+
+Only one of these options is used: if, for example, `TELEGRAF_CONFIG_PATH` is
+set, the system-wide locations are ignored. For the system-wide locations,
+missing entries are skipped. Telegraf fails if no configuration is found at
+all.
 
 ## Environment Variables
 
@@ -108,7 +121,6 @@ For InfluxDB Cloud 2:
 ```shell
 # For AWS West (Oregon)
 INFLUX_HOST="https://us-west-2-1.aws.cloud2.influxdata.com"
-# Other Cloud URLs at https://v2.docs.influxdata.com/v2.0/reference/urls/#influxdb-cloud-urls
 INFLUX_TOKEN=”replace_with_your_token”
 INFLUX_ORG="yourname@yourcompany.com"
 INFLUX_BUCKET="replace_with_your_bucket_name"
@@ -169,7 +181,6 @@ parsed:
 [[outputs.influxdb_v2]]
   # For AWS West (Oregon)
   INFLUX_HOST="https://us-west-2-1.aws.cloud2.influxdata.com"
-  # Other Cloud URLs at https://v2.docs.influxdata.com/v2.0/reference/urls/#influxdb-cloud-urls
   token = "replace_with_your_token"
   organization = "yourname@yourcompany.com"
   bucket = "replace_with_your_bucket_name"
@@ -268,8 +279,9 @@ The agent table configures Telegraf and the defaults used across all plugins.
 - **metric_buffer_limit**:
   Maximum number of unwritten metrics per output.  Increasing this value
   allows for longer periods of output downtime without dropping metrics at the
-  cost of higher maximum memory usage. Oldest metrics are overwritten in favor
-  of new ones when the buffer fills up.
+  cost of higher maximum memory usage. By default, the oldest metrics are
+  overwritten in favor of new ones when the buffer fills up, see
+  `buffer_strategy_keep` to change this.
 
 - **collection_jitter**:
   Collection jitter is used to jitter the collection by a random [interval][].
@@ -330,8 +342,10 @@ The agent table configures Telegraf and the defaults used across all plugins.
   set to -1, no archives are removed.
 
 - **log_with_timezone**:
-  Pick a timezone to use when logging or type 'local' for local time. Example: 'America/Chicago'.
-  [See this page for options/formats.](https://socketloop.com/tutorials/golang-display-list-of-timezones-with-gmt)
+  Time zone for log timestamps. Leave this setting empty or use `UTC` for UTC.
+  Use `local` (in any letter case) for the system's local time zone.
+  Otherwise, use an [IANA time zone identifier](https://data.iana.org/time-zones/tzdb/zone1970.tab)
+  such as `America/Chicago`.
 
 - **hostname**:
   Override default hostname, if empty use os.Hostname()
@@ -376,6 +390,20 @@ The agent table configures Telegraf and the defaults used across all plugins.
   disk-backed buffer which will serialize all metrics to disk as needed to
   improve data durability and reduce the chance for data loss. This is only
   supported at the agent level.
+
+  [Tracking metrics][tracking] are not kept across restarts. The `disk`
+  buffer drops tracking metrics written before the restart and relies on the
+  source to send the unacknowledged messages again. Configure the input for
+  redelivery, for example `inputs.mqtt_consumer` needs `qos` set to 1 or 2,
+  `persistent_session = true` and a fixed `client_id`, otherwise those metrics
+  are lost.
+
+- **buffer_strategy_keep**:
+  Controls which metrics a full `memory` buffer keeps. With `newest`, the
+  default and original behavior, the oldest buffered metrics are overwritten by
+  new ones. With `oldest` the buffered metrics are kept and new metrics are
+  dropped until space is available again. This has no effect for the `disk`
+  buffer. This is only supported at the agent level.
 
 - **buffer_directory**:
   The directory to use when in `disk` buffer mode. Each output plugin will make
@@ -735,7 +763,7 @@ evaluation is aborted, an error is logged, and the expression is reported as
 > compared to `namepass`/`namedrop` and friends. So consider to use the more
 > restricted filter options where possible in case of high-throughput scenarios.
 
-[CEL]:https://github.com/cel-expr/cel-go
+[CEL]: https://cel.dev
 [CEL intro]: https://codelabs.developers.google.com/codelabs/cel-go
 [CEL lang]: https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md
 [CEL ext]: https://github.com/cel-expr/cel-go/tree/master/ext#readme
@@ -794,7 +822,7 @@ metrics entering the plugin or on the metrics it produces.
   the remote destination.
 
 In all cases, [selectors](#selectors) determine *whether* a metric is handled
-by the plugin, while [modifiers](#modifiers)) determine *which tags and fields*
+by the plugin, while [modifiers](#modifiers) determine *which tags and fields*
 remain on the metrics passed to the plugin.
 
 ### Filtering Examples
@@ -1010,3 +1038,4 @@ Reference the detailed [TLS][] documentation.
 [glob pattern]: https://github.com/gobwas/glob#syntax
 [flags]: /docs/COMMANDS_AND_FLAGS.md
 [tsd010]: /docs/specs/tsd-010-labels-and-selectors.md
+[tracking]: /docs/METRICS.md#tracking-metrics

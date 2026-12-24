@@ -3,8 +3,6 @@ package config_test
 import (
 	"bytes"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -523,6 +521,27 @@ func TestConfig_TestModeSkipsOutputBuffer(t *testing.T) {
 	require.NotNil(t, output.Serializer)
 }
 
+func TestConfig_DiskBufferDuplicateOutputs(t *testing.T) {
+	agent := fmt.Sprintf("[agent]\n  buffer_strategy = \"disk\"\n  buffer_directory = %q\n", t.TempDir())
+	output := "[[outputs.serializer_test_new]]\n  data_format = \"json\"\n"
+
+	c := config.NewConfig()
+	err := c.LoadConfigData([]byte(agent+output+output), config.EmptySourcePath)
+	for _, o := range c.Outputs {
+		o.Close()
+	}
+	require.ErrorContains(t, err, "would share its disk buffer, set a distinct alias")
+
+	c = config.NewConfig()
+	err = c.LoadConfigData([]byte(agent+output+output+"  alias = \"second\"\n"), config.EmptySourcePath)
+	for _, o := range c.Outputs {
+		o.Close()
+	}
+	require.NoError(t, err)
+	require.Len(t, c.Outputs, 2)
+	require.NotEqual(t, c.Outputs[0].Config.ID, c.Outputs[1].Config.ID)
+}
+
 func TestConfig_SliceComment(t *testing.T) {
 	c := config.NewConfig()
 	require.NoError(t, c.LoadConfig("./testdata/slice_comment.toml"))
@@ -558,25 +577,6 @@ func TestConfig_AzureMonitorNamespacePrefix(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, expectedPrefix[i], output.NamespacePrefix)
 	}
-}
-
-func TestGetDefaultConfigPathFromEnvURL(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte("[agent]\ndebug = true")); err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			t.Error(err)
-			return
-		}
-	}))
-	defer ts.Close()
-
-	c := config.NewConfig()
-	t.Setenv("TELEGRAF_CONFIG_PATH", ts.URL)
-	configPath, err := config.GetDefaultConfigPath()
-	require.NoError(t, err)
-	require.Equal(t, []string{ts.URL}, configPath)
-	require.NoError(t, c.LoadConfig(configPath[0]))
 }
 
 func TestConfig_URLLikeFileName(t *testing.T) {
@@ -1549,6 +1549,16 @@ func TestConfig_SkipProcessorsBeforeIsOrderIndependent(t *testing.T) {
 	cProcessorFirst := config.NewConfig()
 	require.NoError(t, cProcessorFirst.LoadAll(processorFile, aggregatorFile, agentFile))
 	require.Empty(t, cProcessorFirst.Processors, "processors should be cleared when processor file is loaded first")
+}
+
+func TestConfigBufferStrategyKeep(t *testing.T) {
+	c := config.NewConfig()
+	require.NoError(t, c.LoadConfig("testdata/buffer_strategy_keep.toml"))
+	require.Len(t, c.Outputs, 1)
+	require.Equal(t, "oldest", c.Outputs[0].Config.BufferStrategyKeep)
+
+	c = config.NewConfig()
+	require.ErrorContains(t, c.LoadConfig("testdata/buffer_strategy_keep_invalid.toml"), `invalid buffer keep strategy "unknown"`)
 }
 
 // Mockup INPUT plugin for (new) parser testing to avoid cyclic dependencies

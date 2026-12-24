@@ -82,6 +82,8 @@ to use them.
   ]
   # vm_metric_exclude = [] ## Nothing is excluded by default
   # vm_instances = true ## true by default
+  ## Custom VM properties to collect.
+  # vm_property_include = []
 
   ## Hosts
   ## Typical host metrics (if omitted or empty, all metrics are collected)
@@ -140,7 +142,9 @@ to use them.
 
   # host_metric_exclude = [] ## Nothing excluded by default
   # host_instances = true ## true by default
-
+  ## Custom host properties to collect.
+  ## example: host_property_include = ["summary.runtime.powerState", "summary.overallStatus", "summary.runtime.inMaintenanceMode", "summary.runtime.connectionState"]
+  # host_property_include = []
 
   ## Clusters
   # cluster_include = [ "/*/host/**"] # Inventory path to clusters to collect (by default all are collected)
@@ -148,6 +152,8 @@ to use them.
   # cluster_metric_include = [] ## if omitted or empty, all metrics are collected
   # cluster_metric_exclude = [] ## Nothing excluded by default
   # cluster_instances = false ## false by default
+  ## Custom cluster properties to collect.
+  # cluster_property_include = []
 
   ## Resource Pools
   # resource_pool_include = [ "/*/host/**"] # Inventory path to resource pools to collect (by default all are collected)
@@ -155,6 +161,8 @@ to use them.
   # resource_pool_metric_include = [] ## if omitted or empty, all metrics are collected
   # resource_pool_metric_exclude = [] ## Nothing excluded by default
   # resource_pool_instances = false ## false by default
+  ## Custom resource_pool properties to collect.
+  # resource_pool_property_include = []
 
   ## Datastores
   # datastore_include = [ "/*/datastore/**"] # Inventory path to datastores to collect (by default all are collected)
@@ -162,6 +170,8 @@ to use them.
   # datastore_metric_include = [] ## if omitted or empty, all metrics are collected
   # datastore_metric_exclude = [] ## Nothing excluded by default
   # datastore_instances = false ## false by default
+  ## Custom datastore properties to collect.
+  # datastore_property_include = []
 
   ## Datacenters
   # datacenter_include = [ "/*/host/**"] # Inventory path to clusters to collect (by default all are collected)
@@ -169,6 +179,8 @@ to use them.
   datacenter_metric_include = [] ## if omitted or empty, all metrics are collected
   datacenter_metric_exclude = [ "*" ] ## Datacenters are not collected by default.
   # datacenter_instances = false ## false by default
+  ## Custom datacenter properties to collect.
+  # datacenter_property_include = []
 
   ## VSAN
   # vsan_metric_include = [] ## if omitted or empty, all metrics are collected
@@ -951,6 +963,13 @@ disk.capacity.usage.average
   * module (name of flash module)
 * virtualDisk stats for VM
   * disk (name of virtual disk)
+
+#### Collect additional properties
+
+The `<entity>_property_include` settings allow to collect additional properties
+of the configured entity into an additional `_properties` metric. The properties
+are added as fields with the tag-set being identical to the one of the entity
+metrics.
 
 ## Add a vSAN extension
 

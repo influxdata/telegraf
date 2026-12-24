@@ -1,3 +1,4 @@
+//go:generate ../../../tools/config_includer/generator
 //go:generate ../../../tools/readme_config_includer/generator
 package oauth2
 
@@ -6,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/plugins/common/proxy"
 	"github.com/influxdata/telegraf/plugins/secretstores"
 )
 
@@ -29,6 +32,7 @@ type OAuth2 struct {
 	ExpiryMargin config.Duration `toml:"token_expiry_margin"`
 	TokenConfigs []tokenConfig   `toml:"token"`
 	Log          telegraf.Logger `toml:"-"`
+	proxy.HTTPProxy
 
 	sources map[string]oauth2.TokenSource
 	cancel  context.CancelFunc
@@ -86,6 +90,16 @@ func (o *OAuth2) Init() error {
 
 	if !acceptCustomEndpoint && o.Endpoint != "" {
 		return fmt.Errorf("'token_endpoint' cannot be set for service %q", o.Service)
+	}
+	prox, err := o.HTTPProxy.Proxy()
+	if err != nil {
+		return fmt.Errorf("creating proxy failed: %w", err)
+	}
+	if prox != nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = prox
+		client := &http.Client{Transport: transport}
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
 	}
 
 	// Setup the token sources

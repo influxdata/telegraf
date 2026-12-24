@@ -90,14 +90,15 @@ func (ki *KubernetesInventory) Init() error {
 		ki.BearerToken = defaultServiceAccountPath
 	}
 
+	if ki.ResponseTimeout < config.Duration(time.Second) {
+		ki.ResponseTimeout = config.Duration(time.Second * 5)
+	}
+
 	var err error
 	ki.client, err = newClient(ki.URL, ki.Namespace, ki.BearerToken, time.Duration(ki.ResponseTimeout), ki.ClientConfig)
 
 	if err != nil {
 		return err
-	}
-	if ki.ResponseTimeout < config.Duration(time.Second) {
-		ki.ResponseTimeout = config.Duration(time.Second * 5)
 	}
 	// Only create an http client if we have a kubelet url
 	if ki.KubeletURL != "" {
