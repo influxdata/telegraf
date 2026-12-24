@@ -3,8 +3,10 @@ package filestat
 
 import (
 	"crypto/md5" //nolint:gosec // G501: Blocklisted import crypto/md5: weak cryptographic primitive - md5 hash is what is desired in this case
+	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"hash"
 	"io"
 	"os"
 
@@ -17,8 +19,9 @@ import (
 var sampleConfig string
 
 type FileStat struct {
-	Md5   bool     `toml:"md5"`
-	Files []string `toml:"files"`
+	Md5    bool     `toml:"md5"`
+	Sha256 bool     `toml:"sha256"`
+	Files  []string `toml:"files"`
 
 	Log telegraf.Logger `toml:"-"`
 
@@ -92,12 +95,9 @@ func (f *FileStat) Gather(acc telegraf.Accumulator) error {
 				fields["modification_time"] = fileInfo.ModTime().UnixNano()
 			}
 
-			if f.Md5 {
-				md5Hash, err := getMd5(fileName)
-				if err != nil {
+			if f.Md5 || f.Sha256 {
+				if err := f.addChecksums(fileName, fields); err != nil {
 					acc.AddError(err)
-				} else {
-					fields["md5_sum"] = md5Hash
 				}
 			}
 
@@ -108,22 +108,42 @@ func (f *FileStat) Gather(acc telegraf.Accumulator) error {
 	return nil
 }
 
-// Read given file and calculate a md5 hash.
-func getMd5(file string) (string, error) {
+// Read given file and calculate enabled checksums in a single pass.
+func (f *FileStat) addChecksums(file string, fields map[string]any) error {
+	if !f.Md5 && !f.Sha256 {
+		return nil
+	}
+
 	of, err := os.Open(file)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer of.Close()
 
-	//nolint:gosec // G401: Use of weak cryptographic primitive - md5 hash is what is desired in this case
-	hash := md5.New()
-	_, err = io.Copy(hash, of)
-	if err != nil {
-		// fatal error
-		return "", err
+	var md5Hash, sha256Hash hash.Hash
+	writers := make([]io.Writer, 0, 2)
+	if f.Md5 {
+		//nolint:gosec // G401: Use of weak cryptographic primitive - md5 hash is what is desired in this case
+		md5Hash = md5.New()
+		writers = append(writers, md5Hash)
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	if f.Sha256 {
+		sha256Hash = sha256.New()
+		writers = append(writers, sha256Hash)
+	}
+
+	if _, err := io.Copy(io.MultiWriter(writers...), of); err != nil {
+		return err
+	}
+
+	if md5Hash != nil {
+		fields["md5_sum"] = hex.EncodeToString(md5Hash.Sum(nil))
+	}
+	if sha256Hash != nil {
+		fields["sha256_sum"] = hex.EncodeToString(sha256Hash.Sum(nil))
+	}
+
+	return nil
 }
 
 func newFileStat() *FileStat {

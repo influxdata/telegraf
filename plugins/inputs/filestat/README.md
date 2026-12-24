@@ -27,6 +27,9 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
 
   ## If true, read the entire file and calculate an md5 checksum.
   md5 = false
+
+  ## If true, read the entire file and calculate a sha256 checksum.
+  # sha256 = false
 ```
 
 ## Metrics
@@ -37,7 +40,8 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   - exists (int, 0 | 1)
   - size_bytes (int, bytes)
   - modification_time (int, unix time nanoseconds)
-  - md5 (optional, string)
+  - md5_sum (optional, string)
+  - sha256_sum (optional, string)
 
 ### Tags
 
