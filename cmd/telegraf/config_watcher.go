@@ -13,6 +13,7 @@ import (
 	"github.com/influxdata/tail/watch"
 	"gopkg.in/tomb.v1"
 
+	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/internal"
 )
 
@@ -217,7 +218,12 @@ func (w *watcher) watchRemote(ctx context.Context, remoteConfigs []string) {
 	ticker := time.NewTicker(w.remoteInterval)
 	defer ticker.Stop()
 
+	// Start from the revision that was actually loaded, so a change made
+	// between loading the config and the first check is not missed.
 	lastModified := make(map[string]string, len(remoteConfigs))
+	for _, configURL := range remoteConfigs {
+		lastModified[configURL] = config.RemoteConfigLastModified(configURL)
+	}
 	for {
 		select {
 		case <-ctx.Done():

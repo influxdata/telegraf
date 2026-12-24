@@ -164,10 +164,26 @@ func (t *Telegraf) reloadLoop() error {
 	reload <- true
 	for <-reload {
 		reload <- false
-		ctx, cancel := context.WithCancel(context.Background())
 
+		// Listen for signals before loading the configuration, so a signal
+		// that arrives while the configuration is being fetched is not lost.
 		signals := make(chan os.Signal, 1)
 		signal.Notify(signals, os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+
+		// Load the new configuration before starting the watchers, so they
+		// start from the revision that is actually running in this round.
+		// Otherwise the remote config watcher takes the previous revision as
+		// its baseline and triggers a second reload for the same change.
+		if reloadConfig {
+			c, err := t.loadConfiguration()
+			if err != nil {
+				return fmt.Errorf("[telegraf] Error running agent: %w", err)
+			}
+			t.cfg = c
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+
 		w := newConfigWatcher(&watcherConfig{
 			mode:             t.watchConfig,
 			pollInterval:     t.watchInterval,
@@ -202,7 +218,7 @@ func (t *Telegraf) reloadLoop() error {
 			}
 		}()
 
-		err := t.runAgent(ctx, reloadConfig)
+		err := t.runAgent(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return fmt.Errorf("[telegraf] Error running agent: %w", err)
 		}
@@ -318,14 +334,8 @@ func (t *Telegraf) getConfigFiles() (files, watches []string, err error) {
 	return configurations, slices.Concat(configurations, directories), nil
 }
 
-func (t *Telegraf) runAgent(ctx context.Context, reloadConfig bool) error {
+func (t *Telegraf) runAgent(ctx context.Context) error {
 	c := t.cfg
-	var err error
-	if reloadConfig {
-		if c, err = t.loadConfiguration(); err != nil {
-			return err
-		}
-	}
 
 	if !t.test && t.testWait == 0 && len(c.Outputs) == 0 {
 		return errors.New("no outputs found, probably invalid config file provided")
