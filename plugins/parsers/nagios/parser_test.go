@@ -357,6 +357,43 @@ with three lines
 			},
 		},
 		{
+			name:  "inside range thresholds",
+			input: "OK: 25 users | 'users'=25;@10:20;@5;0; 'procs'=7;@10:;@~:10;0;",
+			assertF: func(t *testing.T, metrics []telegraf.Metric, err error) {
+				require.NoError(t, err)
+				require.Len(t, metrics, 3)
+				// users
+				require.Equal(t, map[string]string{
+					"perfdata": "users",
+				}, metrics[0].Tags())
+				require.Equal(t, map[string]any{
+					"value":       float64(25),
+					"warning_le":  float64(10),
+					"warning_ge":  float64(20),
+					"critical_le": float64(0),
+					"critical_ge": float64(5),
+					"min":         float64(0),
+				}, metrics[0].Fields())
+
+				// procs
+				require.Equal(t, map[string]string{
+					"perfdata": "procs",
+				}, metrics[1].Tags())
+				require.Equal(t, map[string]any{
+					"value":       float64(7),
+					"warning_le":  float64(10),
+					"warning_ge":  MaxFloat64,
+					"critical_le": MinFloat64,
+					"critical_ge": float64(10),
+					"min":         float64(0),
+				}, metrics[1].Fields())
+
+				assertNagiosState(t, metrics[2], map[string]any{
+					"service_output": "OK: 25 users",
+				})
+			},
+		},
+		{
 			name:  "no perf data",
 			input: "PING OK - Packet loss = 0%, RTA = 0.30 ms",
 			assertF: func(t *testing.T, metrics []telegraf.Metric, err error) {
@@ -507,6 +544,30 @@ func TestParseThreshold(t *testing.T) {
 		},
 		{
 			input: "10:20",
+			eMin:  10,
+			eMax:  20,
+			eErr:  nil,
+		},
+		{
+			input: "@10",
+			eMin:  0,
+			eMax:  10,
+			eErr:  nil,
+		},
+		{
+			input: "@10:",
+			eMin:  10,
+			eMax:  MaxFloat64,
+			eErr:  nil,
+		},
+		{
+			input: "@~:10",
+			eMin:  MinFloat64,
+			eMax:  10,
+			eErr:  nil,
+		},
+		{
+			input: "@10:20",
 			eMin:  10,
 			eMax:  20,
 			eErr:  nil,
