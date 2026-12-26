@@ -292,7 +292,8 @@ func parsePerfData(perfdatas string, timestamp time.Time) ([]telegraf.Metric, er
 
 // Handles all cases from https://nagios-plugins.org/doc/guidelines.html#THRESHOLDFORMAT
 func parseThreshold(threshold string) (vmin, vmax float64, err error) {
-	thresh := strings.Split(threshold, ":")
+	// The "@" only inverts the range and is not part of the boundaries
+	thresh := strings.Split(strings.TrimPrefix(threshold, "@"), ":")
 	switch len(thresh) {
 	case 1:
 		vmax, err = strconv.ParseFloat(thresh[0], 64)
