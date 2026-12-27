@@ -549,6 +549,9 @@ func ToInt16(value any) (int16, error) {
 		}
 		return 0, nil
 	case int:
+		if v < math.MinInt16 || v > math.MaxInt16 {
+			return int16(v), ErrOutOfRange
+		}
 		return int16(v), nil
 	case int8:
 		return int16(v), nil
@@ -623,6 +626,9 @@ func ToInt8(value any) (int8, error) {
 		}
 		return 0, nil
 	case int:
+		if v < math.MinInt8 || v > math.MaxInt8 {
+			return int8(v), ErrOutOfRange
+		}
 		return int8(v), nil
 	case int8:
 		return v, nil

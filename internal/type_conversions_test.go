@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"math"
 	"strconv"
 	"testing"
 
@@ -149,6 +150,64 @@ func TestToInt8Text(t *testing.T) {
 				require.ErrorIs(t, err, tt.err)
 				require.Equal(t, tt.want, value)
 			})
+		})
+	}
+}
+
+func TestToInt8Int(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		input int
+		want  int8
+		err   error
+	}{
+		{"platform_min", math.MinInt, 0, ErrOutOfRange},
+		{"below_min", -129, 127, ErrOutOfRange},
+		{"min", -128, -128, nil},
+		{"above_min", -127, -127, nil},
+		{"negative", -1, -1, nil},
+		{"zero", 0, 0, nil},
+		{"positive", 1, 1, nil},
+		{"below_max", 126, 126, nil},
+		{"max", 127, 127, nil},
+		{"above_max", 128, -128, ErrOutOfRange},
+		{"positive_overflow", 300, 44, ErrOutOfRange},
+		{"negative_overflow", -300, -44, ErrOutOfRange},
+		{"platform_max", math.MaxInt, -1, ErrOutOfRange},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			value, err := ToInt8(tt.input)
+			require.ErrorIs(t, err, tt.err)
+			require.Equal(t, tt.want, value)
+		})
+	}
+}
+
+func TestToInt16Int(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		input int
+		want  int16
+		err   error
+	}{
+		{"platform_min", math.MinInt, 0, ErrOutOfRange},
+		{"below_min", -32769, 32767, ErrOutOfRange},
+		{"min", -32768, -32768, nil},
+		{"above_min", -32767, -32767, nil},
+		{"negative", -1, -1, nil},
+		{"zero", 0, 0, nil},
+		{"positive", 1, 1, nil},
+		{"below_max", 32766, 32766, nil},
+		{"max", 32767, 32767, nil},
+		{"above_max", 32768, -32768, ErrOutOfRange},
+		{"positive_overflow", 70000, 4464, ErrOutOfRange},
+		{"negative_overflow", -70000, -4464, ErrOutOfRange},
+		{"platform_max", math.MaxInt, -1, ErrOutOfRange},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			value, err := ToInt16(tt.input)
+			require.ErrorIs(t, err, tt.err)
+			require.Equal(t, tt.want, value)
 		})
 	}
 }
