@@ -34,15 +34,16 @@ type Postgresql struct {
 }
 
 type query struct {
-	Sqlquery    string `toml:"sqlquery"`
-	Script      string `toml:"script"`
-	Version     int    `deprecated:"1.28.0;use minVersion to specify minimal DB version this query supports"`
-	MinVersion  int    `toml:"min_version"`
-	MaxVersion  int    `toml:"max_version"`
-	Withdbname  bool   `deprecated:"1.22.4;use the sqlquery option to specify database to use"`
-	Tagvalue    string `toml:"tagvalue"`
-	Measurement string `toml:"measurement"`
-	Timestamp   string `toml:"timestamp"`
+	Sqlquery    string   `toml:"sqlquery"`
+	Script      string   `toml:"script"`
+	Version     int      `deprecated:"1.28.0;use minVersion to specify minimal DB version this query supports"`
+	MinVersion  int      `toml:"min_version"`
+	MaxVersion  int      `toml:"max_version"`
+	Withdbname  bool     `deprecated:"1.22.4;use the sqlquery option to specify database to use"`
+	Taglist     []string `toml:"taglist"`
+	Tagvalue    string   `toml:"tagvalue" deprecated:"1.42.0;use taglist instead"`
+	Measurement string   `toml:"measurement"`
+	Timestamp   string   `toml:"timestamp"`
 
 	additionalTags map[string]bool
 }
@@ -83,6 +84,9 @@ func (p *Postgresql) Init() error {
 		q.Sqlquery += queryAddon
 
 		q.additionalTags = make(map[string]bool)
+		for _, tag := range q.Taglist {
+			q.additionalTags[tag] = true
+		}
 		if q.Tagvalue != "" {
 			for tag := range strings.SplitSeq(q.Tagvalue, ",") {
 				q.additionalTags[tag] = true

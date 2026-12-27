@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/influxdata/toml"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -373,4 +374,43 @@ func (f fakeRow) Scan(dest ...any) error {
 		}
 	}
 	return nil
+}
+
+func TestQueryTagColumns(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		options string
+		column  string
+	}{
+		{"legacy", `tagvalue = "region,state"`, "region"},
+		{"array", `taglist = ["region", "state"]`, "region"},
+		{"mixed", "tagvalue = \"region\"\ntaglist = [\"state\", \"state\"]", "region"},
+		{"comma in name", `taglist = ["region,zone", "state"]`, "region,zone"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var q query
+			require.NoError(t, toml.Unmarshal([]byte(tt.options), &q))
+			q.Sqlquery = "SELECT * FROM activity"
+			p := Postgresql{Log: testutil.Logger{}, Query: []query{q}}
+			p.Address = config.NewSecret(nil)
+			require.NoError(t, p.Init())
+
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			p.service.DB = db
+			mock.ExpectQuery("SELECT .* FROM activity").WillReturnRows(
+				sqlmock.NewRows([]string{tt.column, "state", "count"}).AddRow("west", "idle", int64(3)),
+			).RowsWillBeClosed()
+
+			var acc testutil.Accumulator
+			require.NoError(t, p.gatherMetricsFromQuery(&acc, p.Query[0], time.Now()))
+			require.NoError(t, mock.ExpectationsWereMet())
+			require.Len(t, acc.Metrics, 1)
+			metric := acc.Metrics[0]
+			require.Equal(t, "west", metric.Tags[tt.column])
+			require.Equal(t, "idle", metric.Tags["state"])
+			require.Equal(t, map[string]any{"count": int64(3)}, metric.Fields)
+		})
+	}
 }
