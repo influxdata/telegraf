@@ -106,6 +106,32 @@ func TestHistogram(t *testing.T) {
 	assertContainsTaggedField(t, acc, "first_metric_name", fields{"a_bucket": int64(2)}, tags{bucketRightTag: bucketPosInf})
 }
 
+func TestHistogramFieldTypes(t *testing.T) {
+	tests := []struct {
+		name  string
+		value any
+	}{
+		{name: "signed integer", value: int64(5)},
+		{name: "unsigned integer", value: uint64(5)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := []bucketConfig{{Metric: "test", Buckets: []float64{1, 10}}}
+			histogram := newTestHistogram(cfg, false, true, false)
+
+			var acc testutil.Accumulator
+			histogram.Add(metric.New("test", tags{}, fields{"value": tt.value}, time.Now()))
+			histogram.Push(&acc)
+
+			require.Len(t, acc.Metrics, 3)
+			assertContainsTaggedField(t, &acc, "test", fields{"value_bucket": int64(0)}, tags{bucketRightTag: "1"})
+			assertContainsTaggedField(t, &acc, "test", fields{"value_bucket": int64(1)}, tags{bucketRightTag: "10"})
+			assertContainsTaggedField(t, &acc, "test", fields{"value_bucket": int64(1)}, tags{bucketRightTag: bucketPosInf})
+		})
+	}
+}
+
 // TestHistogram tests metrics for one period, for one field and push only on histogram update
 func TestHistogramPushOnUpdate(t *testing.T) {
 	cfg := []bucketConfig{
