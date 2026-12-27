@@ -60,8 +60,11 @@ to use them.
   # the measurement field defines measurement name for metrics produced
   # by the query. Default is "postgresql".
   #
-  # the tagvalue field is used to define custom tags (separated by comas).
-  # the query is expected to return columns which match the names of the
+  # Use taglist to select columns to use as custom tags. Each array entry
+  # names one column, even if the name contains a comma.
+  # The comma-separated tagvalue option is deprecated since 1.42.0.
+  # If both options are set, their column names are combined without duplicates.
+  # The query is expected to return columns which match the names of the
   # defined tags. The values in these columns must be of a string-type,
   # a number-type or a blob-type.
   #
@@ -87,18 +90,18 @@ to use them.
   #   min_version int
   #   max_version int
   #   withdbname boolean
-  #   tagvalue string (coma separated)
+  #   taglist array of strings
   #   timestamp string
   [[inputs.postgresql_extensible.query]]
     measurement="pg_stat_database"
     sqlquery="SELECT * FROM pg_stat_database WHERE datname"
     min_version=901
-    tagvalue=""
+    taglist=[]
   [[inputs.postgresql_extensible.query]]
     script="your_sql-filepath.sql"
     min_version=901
     max_version=1300
-    tagvalue=""
+    taglist=[]
 ```
 
 The system can be easily extended using homemade metrics collection tools or
@@ -119,36 +122,36 @@ using the postgresql extensions [pg_stat_statements][pg_stat_statements],
   sqlquery="SELECT * FROM pg_stat_database"
   version=901
   withdbname=false
-  tagvalue=""
+  taglist=[]
 [[inputs.postgresql_extensible.query]]
   sqlquery="SELECT * FROM pg_stat_bgwriter"
   version=901
   withdbname=false
-  tagvalue=""
+  taglist=[]
 [[inputs.postgresql_extensible.query]]
   sqlquery="select * from sessions"
   version=901
   withdbname=false
-  tagvalue="db,username,state"
+  taglist=["db", "username", "state"]
 [[inputs.postgresql_extensible.query]]
   sqlquery="""\
   select setting as max_connections from pg_settings where \
   name='max_connections'"""
   version=801
   withdbname=false
-  tagvalue=""
+  taglist=[]
 [[inputs.postgresql_extensible.query]]
   sqlquery="select * from pg_stat_kcache"
   version=901
   withdbname=false
-  tagvalue=""
+  taglist=[]
 [[inputs.postgresql_extensible.query]]
   sqlquery="""\
   select setting as shared_buffers from pg_settings where \
   name='shared_buffers'"""
   version=801
   withdbname=false
-  tagvalue=""
+  taglist=[]
 [[inputs.postgresql_extensible.query]]
   sqlquery="""\
   SELECT db, count( distinct blocking_pid ) AS num_blocking_sessions,\
@@ -156,7 +159,7 @@ using the postgresql extensions [pg_stat_statements][pg_stat_statements],
   public.blocking_procs group by db"""
   version=901
   withdbname=false
-  tagvalue="db"
+  taglist=["db"]
 [[inputs.postgresql_extensible.query]]
   sqlquery="""
     SELECT type, (enabled || '') AS enabled, COUNT(*)
@@ -165,7 +168,7 @@ using the postgresql extensions [pg_stat_statements][pg_stat_statements],
   """
   version=901
   withdbname=false
-  tagvalue="type,enabled"
+  taglist=["type", "enabled"]
 ```
 
 ### Postgresql Side
