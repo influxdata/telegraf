@@ -132,6 +132,63 @@ func TestMetrics(t *testing.T) {
 			},
 		},
 		{
+			name: "pass metric with new field",
+			input: []telegraf.Metric{
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1},
+					now.Add(-2*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1, "bar": 1},
+					now.Add(-1*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1, "bar": 1},
+					now,
+				),
+			},
+			expected: []telegraf.Metric{
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1},
+					now.Add(-2*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1, "bar": 1},
+					now.Add(-1*time.Second),
+				),
+			},
+			cacheContent: []telegraf.Metric{
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1},
+					now.Add(-2*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1, "bar": 1},
+					now.Add(-2*time.Second),
+				),
+				metric.New(
+					"m1",
+					map[string]string{"tag": "tag_value"},
+					map[string]any{"foo": 1, "bar": 1},
+					now.Add(-2*time.Second),
+				),
+			},
+		},
+		{
 			name: "pass after cache expired",
 			input: []telegraf.Metric{
 				metric.New(
