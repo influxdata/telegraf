@@ -53,17 +53,15 @@ func (d *Dedup) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 		// For each field compare value with the cached one
 		changed := false
 		added := false
-		sametime := metric.Time() == m.Time()
 		for _, f := range metric.FieldList() {
 			if value, ok := m.GetField(f.Key); ok {
 				if value != f.Value {
 					changed = true
 					break
 				}
-			} else if sametime {
+			} else {
 				// This field isn't in the cached metric but it's the
-				// same series and timestamp. Merge it into the cached
-				// metric.
+				// same series. Merge it into the cached metric.
 
 				// Metrics have a ValueType that applies to all values
 				// in the metric. If an input needs to produce values
@@ -85,7 +83,7 @@ func (d *Dedup) Apply(metrics ...telegraf.Metric) []telegraf.Metric {
 			continue
 		}
 
-		if sametime && added {
+		if added {
 			metrics[idx] = metric
 			idx++
 			continue
