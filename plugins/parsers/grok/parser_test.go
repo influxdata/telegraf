@@ -1246,6 +1246,23 @@ func TestBenchmarkData(t *testing.T) {
 	testutil.RequireMetricsEqual(t, expected, actual, testutil.SortMetrics())
 }
 
+func TestHyphenatedCaptureNameModifier(t *testing.T) {
+	p := &Parser{
+		Patterns: []string{`^%{NOTSPACE:latest-version} %{NUMBER:latest-build:int}$`},
+	}
+	require.NoError(t, p.Init())
+
+	m, err := p.ParseLine(`7.25.3 1796645366`)
+	require.NoError(t, err)
+	require.NotNil(t, m)
+	require.Equal(t,
+		map[string]any{
+			"latest-version": "7.25.3",
+			"latest-build":   int64(1796645366),
+		},
+		m.Fields())
+}
+
 func BenchmarkParsing(b *testing.B) {
 	plugin := &Parser{
 		//nolint:lll // conditionally long lines allowed
