@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -350,7 +351,16 @@ func (c *CloudWatchLogs) Write(metrics []telegraf.Metric) error {
 				describeLogStreamOutput, err := c.svc.DescribeLogStreams(context.Background(), &cloudwatchlogs.DescribeLogStreamsInput{
 					LogGroupName:        &c.LogGroup,
 					LogStreamNamePrefix: &logStream})
-				if err == nil && len(describeLogStreamOutput.LogStreams) == 0 {
+				if err != nil {
+					c.Log.Errorf("Error describing log streams in log group %q. Reason: %v", c.LogGroup, err)
+					continue
+				}
+				// The prefix also matches longer names, results are sorted by name so an exact match is on the first page
+				streams := describeLogStreamOutput.LogStreams
+				idx := slices.IndexFunc(streams, func(s types.LogStream) bool { return *s.LogStreamName == logStream })
+				if idx >= 0 {
+					putLogEvents.SequenceToken = streams[idx].UploadSequenceToken
+				} else {
 					_, err := c.svc.CreateLogStream(context.Background(), &cloudwatchlogs.CreateLogStreamInput{
 						LogGroupName:  &c.LogGroup,
 						LogStreamName: &logStream})
@@ -358,15 +368,6 @@ func (c *CloudWatchLogs) Write(metrics []telegraf.Metric) error {
 						c.Log.Errorf("Can't create log stream %q in log group. Reason: %v %q.", logStream, c.LogGroup, err)
 						continue
 					}
-					putLogEvents.SequenceToken = nil
-				} else if err == nil && len(describeLogStreamOutput.LogStreams) == 1 {
-					putLogEvents.SequenceToken = describeLogStreamOutput.LogStreams[0].UploadSequenceToken
-				} else if err == nil && len(describeLogStreamOutput.LogStreams) > 1 { // Ambiguity
-					c.Log.Errorf("More than 1 log stream found with prefix %q in log group %q.", logStream, c.LogGroup)
-					continue
-				} else {
-					c.Log.Errorf("Error describing log streams in log group %q. Reason: %v", c.LogGroup, err)
-					continue
 				}
 			} else {
 				putLogEvents.SequenceToken = &c.ls[logStream].sequenceToken

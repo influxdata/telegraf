@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,12 +21,12 @@ import (
 )
 
 type mockCloudWatchLogs struct {
-	logStreamName   string
+	logStreamNames  []string
 	pushedLogEvents []types.InputLogEvent
 }
 
-func (c *mockCloudWatchLogs) Init(lsName string) {
-	c.logStreamName = lsName
+func (c *mockCloudWatchLogs) Init(lsNames ...string) {
+	c.logStreamNames = lsNames
 	c.pushedLogEvents = make([]types.InputLogEvent, 0)
 }
 
@@ -37,35 +39,41 @@ func (*mockCloudWatchLogs) DescribeLogGroups(
 }
 
 func (c *mockCloudWatchLogs) DescribeLogStreams(
-	context.Context,
-	*cloudwatchlogs.DescribeLogStreamsInput,
-	...func(options *cloudwatchlogs.Options),
+	_ context.Context,
+	input *cloudwatchlogs.DescribeLogStreamsInput,
+	_ ...func(options *cloudwatchlogs.Options),
 ) (*cloudwatchlogs.DescribeLogStreamsOutput, error) {
 	arn := "arn"
 	creationTime := time.Now().Unix()
 	sequenceToken := "arbitraryToken"
-	output := &cloudwatchlogs.DescribeLogStreamsOutput{
-		LogStreams: []types.LogStream{
-			{
-				Arn:                 &arn,
-				CreationTime:        &creationTime,
-				FirstEventTimestamp: &creationTime,
-				LastEventTimestamp:  &creationTime,
-				LastIngestionTime:   &creationTime,
-				LogStreamName:       &c.logStreamName,
-				UploadSequenceToken: &sequenceToken,
-			}},
-		NextToken: &sequenceToken,
+	output := &cloudwatchlogs.DescribeLogStreamsOutput{NextToken: &sequenceToken}
+	for _, name := range c.logStreamNames {
+		if !strings.HasPrefix(name, *input.LogStreamNamePrefix) {
+			continue
+		}
+		output.LogStreams = append(output.LogStreams, types.LogStream{
+			Arn:                 &arn,
+			CreationTime:        &creationTime,
+			FirstEventTimestamp: &creationTime,
+			LastEventTimestamp:  &creationTime,
+			LastIngestionTime:   &creationTime,
+			LogStreamName:       &name,
+			UploadSequenceToken: &sequenceToken,
+		})
 	}
 	return output, nil
 }
 
-func (*mockCloudWatchLogs) CreateLogStream(
-	context.Context,
-	*cloudwatchlogs.CreateLogStreamInput,
-	...func(options *cloudwatchlogs.Options),
+func (c *mockCloudWatchLogs) CreateLogStream(
+	_ context.Context,
+	input *cloudwatchlogs.CreateLogStreamInput,
+	_ ...func(options *cloudwatchlogs.Options),
 ) (*cloudwatchlogs.CreateLogStreamOutput, error) {
-	return nil, nil
+	if slices.Contains(c.logStreamNames, *input.LogStreamName) {
+		return nil, &types.ResourceAlreadyExistsException{}
+	}
+	c.logStreamNames = append(c.logStreamNames, *input.LogStreamName)
+	return &cloudwatchlogs.CreateLogStreamOutput{}, nil
 }
 
 func (c *mockCloudWatchLogs) PutLogEvents(
@@ -73,6 +81,10 @@ func (c *mockCloudWatchLogs) PutLogEvents(
 	input *cloudwatchlogs.PutLogEventsInput,
 	_ ...func(options *cloudwatchlogs.Options),
 ) (*cloudwatchlogs.PutLogEventsOutput, error) {
+	if !slices.Contains(c.logStreamNames, *input.LogStreamName) {
+		return nil, &types.ResourceNotFoundException{}
+	}
+
 	sequenceToken := "arbitraryToken"
 	output := &cloudwatchlogs.PutLogEventsOutput{NextSequenceToken: &sequenceToken}
 	// Saving messages
@@ -559,6 +571,58 @@ func TestWrite(t *testing.T) {
 				require.Equal(t, *elem.Message, tt.metrics[tt.expectedMetricsOrder[index]].Fields()["message"])
 				require.Equal(t, *elem.Timestamp, tt.metrics[tt.expectedMetricsOrder[index]].Time().UnixNano()/1000000)
 			}
+		})
+	}
+}
+
+func TestWriteLogStreamNameIsPrefix(t *testing.T) {
+	tests := []struct {
+		name       string
+		logStreams []string
+	}{
+		{
+			name:       "stream exists next to a longer name",
+			logStreams: []string{"host1", "host10"},
+		},
+		{
+			name:       "only one longer name exists",
+			logStreams: []string{"host10"},
+		},
+		{
+			name:       "only multiple longer names exist",
+			logStreams: []string{"host10", "host11"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockCwl := &mockCloudWatchLogs{}
+			mockCwl.Init(tt.logStreams...)
+
+			plugin := &CloudWatchLogs{
+				LogGroup:     "TestLogGroup",
+				lg:           &types.LogGroup{},
+				LogStream:    "tag:source",
+				lsKey:        "tag",
+				lsSource:     "source",
+				ls:           make(map[string]*logStreamContainer),
+				LDMetricName: "docker_log",
+				LDSource:     "field:message",
+				svc:          mockCwl,
+				Log:          testutil.Logger{},
+			}
+			require.NoError(t, plugin.Init())
+
+			m := metric.New(
+				"docker_log",
+				map[string]string{"source": "host1"},
+				map[string]any{"message": "test message"},
+				time.Now(),
+			)
+			require.NoError(t, plugin.Write([]telegraf.Metric{m}))
+
+			require.Len(t, mockCwl.pushedLogEvents, 1)
+			require.Equal(t, "test message", *mockCwl.pushedLogEvents[0].Message)
 		})
 	}
 }
