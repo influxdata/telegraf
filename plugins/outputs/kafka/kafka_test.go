@@ -22,6 +22,7 @@ import (
 	"github.com/influxdata/telegraf/metric"
 	"github.com/influxdata/telegraf/models"
 	"github.com/influxdata/telegraf/plugins/common/kafka"
+	"github.com/influxdata/telegraf/plugins/serializers/csv"
 	"github.com/influxdata/telegraf/plugins/serializers/influx"
 	"github.com/influxdata/telegraf/testutil"
 )
@@ -58,6 +59,65 @@ func TestConnectAndWriteIntegration(t *testing.T) {
 
 	// Verify that we can successfully write data to the kafka broker
 	require.NoError(t, plugin.Write(testutil.MockMetrics()))
+}
+
+func TestWriteCSVPayload(t *testing.T) {
+	newline := "\n"
+	if runtime.GOOS == "windows" {
+		newline = "\r\n"
+	}
+
+	// The first record is exactly one byte longer than the second. Before the
+	// serializer returned clones, this made the first Kafka message end in "\n\n".
+	metrics := []telegraf.Metric{
+		metric.New("some_metric", nil, map[string]any{"value": 10}, time.Unix(1, 0)),
+		metric.New("some_metric", nil, map[string]any{"value": 1}, time.Unix(2, 0)),
+	}
+
+	tests := []struct {
+		name     string
+		header   bool
+		expected []string
+	}{
+		{
+			name: "without header",
+			expected: []string{
+				"1,some_metric,10" + newline,
+				"2,some_metric,1" + newline,
+			},
+		},
+		{
+			name:   "with header",
+			header: true,
+			expected: []string{
+				"timestamp,measurement,value" + newline + "1,some_metric,10" + newline,
+				"2,some_metric,1" + newline,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serializer := &csv.Serializer{Header: tt.header}
+			require.NoError(t, serializer.Init())
+
+			producer := &mockProducer{}
+			plugin := &Kafka{
+				Topic:    "telegraf",
+				Log:      testutil.Logger{},
+				producer: producer,
+			}
+			plugin.SetSerializer(serializer)
+
+			require.NoError(t, plugin.Write(metrics))
+			require.Len(t, producer.sent, len(tt.expected))
+			for i, expected := range tt.expected {
+				value, err := producer.sent[i].Value.Encode()
+				require.NoError(t, err)
+				require.Equal(t, expected, string(value), "message %d", i)
+			}
+		})
+	}
 }
 
 func TestTopicSuffixes(t *testing.T) {
