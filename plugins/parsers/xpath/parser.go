@@ -491,16 +491,25 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 	}
 
 	if provider, ok := p.document.(fallbackQueryProvider); ok {
-		fallback := provider.fallbackQuery(query)
-		originalPaths := provider.fallbackNodeQueries(query)
-		fallbackPaths := make([]string, len(originalPaths))
-		for i, original := range originalPaths {
-			fallbackPaths[i] = provider.fallbackQuery(original)
+		rewrittenQuery := query
+		for _, originalPath := range provider.fallbackNodeQueries(query) {
+			originalFound, originalNodeSet := p.hasNode(root, originalPath)
+			if !originalNodeSet || originalFound {
+				continue
+			}
+
+			fallbackPath := provider.fallbackQuery(originalPath)
+			fallbackFound, fallbackNodeSet := p.hasNode(root, fallbackPath)
+			if fallbackNodeSet && fallbackFound {
+				// Rewrite only the paths demonstrably needing array element
+				// access. Other object paths and missing paths stay untouched.
+				rewrittenQuery = strings.Replace(rewrittenQuery, originalPath, fallbackPath, 1)
+			}
 		}
-		if fallback != query && len(originalPaths) > 0 && p.onlyArraysResolve(root, originalPaths, fallbackPaths) {
-			expr, err = path.Compile(fallback)
+		if rewrittenQuery != query {
+			expr, err = path.Compile(rewrittenQuery)
 			if err != nil {
-				return nil, fmt.Errorf("failed to compile fallback query %q: %w", fallback, err)
+				return nil, fmt.Errorf("failed to compile fallback query %q: %w", rewrittenQuery, err)
 			}
 		}
 	}
@@ -529,23 +538,6 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 	}
 
 	return nil, nil
-}
-
-// onlyArraysResolve permits a rewrite only when every indexed node path
-// fails in jsonquery's container representation and resolves with the array
-// element step. Working object paths always retain their original result.
-func (p *Parser) onlyArraysResolve(root dataNode, original, fallback []string) bool {
-	for i := range original {
-		originalFound, originalNodeSet := p.hasNode(root, original[i])
-		if !originalNodeSet || originalFound {
-			return false
-		}
-		fallbackFound, fallbackNodeSet := p.hasNode(root, fallback[i])
-		if !fallbackNodeSet || !fallbackFound {
-			return false
-		}
-	}
-	return true
 }
 
 func (p *Parser) hasNode(root dataNode, query string) (bool, bool) {

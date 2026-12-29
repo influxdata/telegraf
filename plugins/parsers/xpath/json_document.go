@@ -124,7 +124,7 @@ func (*jsonDocument) fallbackNodeQueries(expr string) []string {
 
 func xpathExpressionBoundary(c byte) bool {
 	switch c {
-	case '(', ')', ',', '=', '<', '>', '+', '|':
+	case '(', ')', ',', '=', '<', '>', '+', '|', ' ', '\t', '\r', '\n':
 		return true
 	default:
 		return false

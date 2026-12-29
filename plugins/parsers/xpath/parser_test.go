@@ -1657,6 +1657,7 @@ func TestParseJSONPreservesScalarObjects(t *testing.T) {
 
 func TestParseJSONArrayIndex(t *testing.T) {
 	input := []byte(`{
+		"device": {"id":0},
 		"nvme_namespaces": [
 			{
 				"id": 1,
@@ -1686,6 +1687,9 @@ func TestParseJSONArrayIndex(t *testing.T) {
 					"sum_filtered": "sum(//nvme_namespaces[1][name='first [1]']/id)",
 					"equals":       "number(//nvme_namespaces[1]/id) = 1",
 					"count_gt":     "boolean(count(//nvme_namespaces[1]/id) > 0)",
+					"combined":     "//nvme_namespaces[1]/id = 1 and //nvme_namespaces[2]/id = 2",
+					"mixed_sum":    "number(/device[1]/id) + number(//nvme_namespaces[1]/id)",
+					"mixed_text":   "concat(string(/device[1]/id), ':', string(//nvme_namespaces[1]/name), '[1]')",
 					"name":         "string(//nvme_namespaces[1]/name)",
 					"name_length":  "string-length(string(//nvme_namespaces[1]/name))",
 				},
@@ -1710,6 +1714,9 @@ func TestParseJSONArrayIndex(t *testing.T) {
 		"sum_filtered": float64(1),
 		"equals":       true,
 		"count_gt":     true,
+		"combined":     true,
+		"mixed_sum":    float64(1),
+		"mixed_text":   "0:first [1][1]",
 		"name":         "first [1]",
 		"name_length":  float64(9),
 	}, metrics[0].Fields())
