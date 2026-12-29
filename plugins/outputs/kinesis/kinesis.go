@@ -4,14 +4,18 @@ package kinesis
 import (
 	"context"
 	_ "embed"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kinesis"
 	"github.com/aws/aws-sdk-go-v2/service/kinesis/types"
+	"github.com/aws/smithy-go"
 	"github.com/gofrs/uuid/v5"
 
 	"github.com/influxdata/telegraf"
+	"github.com/influxdata/telegraf/internal"
 	common_aws "github.com/influxdata/telegraf/plugins/common/aws"
 	"github.com/influxdata/telegraf/plugins/outputs"
 )
@@ -20,7 +24,7 @@ import (
 var sampleConfig string
 
 // Limit set by AWS (https://docs.aws.amazon.com/kinesis/latest/APIReference/API_PutRecords.html)
-const maxRecordsPerRequest uint32 = 500
+const maxRecordsPerRequest = 500
 
 type (
 	KinesisOutput struct {
@@ -87,7 +91,9 @@ func (k *KinesisOutput) SetSerializer(serializer telegraf.Serializer) {
 	k.serializer = serializer
 }
 
-func (k *KinesisOutput) writeKinesis(r []types.PutRecordsRequestEntry) time.Duration {
+// writeKinesis sends the records in one request and returns a result for each of
+// them in the same order.
+func (k *KinesisOutput) writeKinesis(r []types.PutRecordsRequestEntry) ([]types.PutRecordsResultEntry, error) {
 	start := time.Now()
 	payload := &kinesis.PutRecordsInput{
 		Records:    r,
@@ -96,20 +102,21 @@ func (k *KinesisOutput) writeKinesis(r []types.PutRecordsRequestEntry) time.Dura
 
 	resp, err := k.svc.PutRecords(context.Background(), payload)
 	if err != nil {
-		k.Log.Errorf("Unable to write to Kinesis : %s", err.Error())
-		return time.Since(start)
+		return nil, fmt.Errorf("unable to write to Kinesis: %w", err)
 	}
+	k.Log.Debugf("Wrote a %d point batch to Kinesis in %+v.", len(r), time.Since(start))
 
 	if k.Debug {
 		k.Log.Infof("Wrote: '%+v'", resp)
 	}
 
-	failed := *resp.FailedRecordCount
-	if failed > 0 {
-		k.Log.Errorf("Unable to write %+v of %+v record(s) to Kinesis", failed, len(r))
-	}
+	return resp.Records, nil
+}
 
-	return time.Since(start)
+// isInvalidRequest reports whether resending the same records cannot succeed.
+func isInvalidRequest(err error) bool {
+	apiErr, ok := errors.AsType[smithy.APIError](err)
+	return ok && (apiErr.ErrorCode() == "InvalidArgumentException" || apiErr.ErrorCode() == "ValidationException")
 }
 
 func (k *KinesisOutput) getPartitionKey(metric telegraf.Metric) string {
@@ -139,42 +146,66 @@ func (k *KinesisOutput) getPartitionKey(metric telegraf.Metric) string {
 }
 
 func (k *KinesisOutput) Write(metrics []telegraf.Metric) error {
-	var sz uint32
+	var writeErr internal.PartialWriteError
 
-	if len(metrics) == 0 {
-		return nil
-	}
-
-	r := make([]types.PutRecordsRequestEntry, 0, len(metrics))
-	for _, metric := range metrics {
-		sz++
-
+	records := make([]types.PutRecordsRequestEntry, 0, len(metrics))
+	indices := make([]int, 0, len(metrics))
+	for i, metric := range metrics {
 		values, err := k.serializer.Serialize(metric)
 		if err != nil {
 			k.Log.Debugf("Could not serialize metric: %v", err)
+			writeErr.Err = internal.ErrSerialization
+			writeErr.MetricsReject = append(writeErr.MetricsReject, i)
+			writeErr.MetricsRejectErrors = append(writeErr.MetricsRejectErrors, err)
 			continue
 		}
 
-		partitionKey := k.getPartitionKey(metric)
-
-		d := types.PutRecordsRequestEntry{
+		records = append(records, types.PutRecordsRequestEntry{
 			Data:         values,
-			PartitionKey: aws.String(partitionKey),
-		}
-
-		r = append(r, d)
-		if sz == maxRecordsPerRequest {
-			elapsed := k.writeKinesis(r)
-			k.Log.Debugf("Wrote a %d point batch to Kinesis in %+v.", sz, elapsed)
-			sz = 0
-			r = nil
-		}
-	}
-	if sz > 0 {
-		elapsed := k.writeKinesis(r)
-		k.Log.Debugf("Wrote a %d point batch to Kinesis in %+v.", sz, elapsed)
+			PartitionKey: aws.String(k.getPartitionKey(metric)),
+		})
+		indices = append(indices, i)
 	}
 
+	for start := 0; start < len(records); start += maxRecordsPerRequest {
+		end := min(start+maxRecordsPerRequest, len(records))
+		batch := indices[start:end]
+
+		results, err := k.writeKinesis(records[start:end])
+		if err != nil {
+			if !isInvalidRequest(err) {
+				// Keep this and all following requests for the next flush
+				writeErr.Err = errors.Join(writeErr.Err, err)
+				break
+			}
+			writeErr.Err = errors.Join(writeErr.Err, fmt.Errorf("dropping %d metric(s) of invalid request: %w", len(batch), err))
+			for _, index := range batch {
+				writeErr.MetricsReject = append(writeErr.MetricsReject, index)
+				writeErr.MetricsRejectErrors = append(writeErr.MetricsRejectErrors, err)
+			}
+			continue
+		}
+
+		var failed int
+		var reason string
+		for i, result := range results {
+			if result.ErrorCode != nil {
+				// Indices absent from both lists stay buffered for the next flush
+				failed++
+				reason = *result.ErrorCode + ": " + aws.ToString(result.ErrorMessage)
+				continue
+			}
+			writeErr.MetricsAccept = append(writeErr.MetricsAccept, batch[i])
+		}
+		if failed > 0 {
+			err := fmt.Errorf("unable to write %d of %d record(s) to Kinesis, last error: %s", failed, len(batch), reason)
+			writeErr.Err = errors.Join(writeErr.Err, err)
+		}
+	}
+
+	if writeErr.Err != nil {
+		return &writeErr
+	}
 	return nil
 }
 
