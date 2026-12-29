@@ -36,9 +36,17 @@ type dataDocument interface {
 }
 
 type indexedXPathPath struct {
-	query string
-	start int
-	end   int
+	query      string
+	queryStart int
+	start      int
+	end        int
+}
+
+// fallbackQuery rewrites only this path's indexed step. Other indexed
+// object steps must keep their original meaning during guard evaluation.
+func (p indexedXPathPath) fallbackQuery() string {
+	start, end := p.start-p.queryStart, p.end-p.queryStart
+	return p.query[:start] + rewriteJSONArrayIndices(p.query[start:end]) + p.query[end:]
 }
 
 type fallbackQueryProvider interface {
@@ -504,7 +512,7 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 				continue
 			}
 
-			fallbackPath := provider.fallbackQuery(originalPath.query)
+			fallbackPath := originalPath.fallbackQuery()
 			fallbackFound, fallbackNodeSet := p.hasNode(root, fallbackPath)
 			if fallbackNodeSet && fallbackFound {
 				// Track only unquoted literal step offsets that demonstrably

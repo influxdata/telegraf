@@ -119,9 +119,10 @@ func (*jsonDocument) fallbackNodeQueries(expr string) []indexedXPathPath {
 			end++
 		}
 		queries = append(queries, indexedXPathPath{
-			query: strings.TrimSpace(expr[start:end]),
-			start: tokenStart,
-			end:   tokenEnd,
+			query:      strings.TrimSpace(expr[start:end]),
+			queryStart: start + len(expr[start:end]) - len(strings.TrimLeft(expr[start:end], " \t\r\n")),
+			start:      tokenStart,
+			end:        tokenEnd,
 		})
 	}
 	return queries
