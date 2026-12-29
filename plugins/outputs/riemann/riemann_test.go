@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf/metric"
+	"github.com/influxdata/telegraf/models"
 	"github.com/influxdata/telegraf/testutil"
 )
 
@@ -166,4 +167,46 @@ func TestStateEvents(t *testing.T) {
 		Attributes:  map[string]string{"measurement": "test"},
 	}
 	require.Equal(t, expectedEvent, events[0])
+}
+
+func TestSingleSyslogMessageEvent(t *testing.T) {
+	m := metric.New(
+		"syslog",
+		map[string]string{"hostname": "example.org", "severity": "notice", "facility": "user"},
+		map[string]any{
+			"severity_code": 5,
+			"version":       1,
+			"timestamp":     int64(1538395200000000000),
+			"message":       "test",
+			"facility_code": 1,
+		},
+		time.Unix(1751652266, 0),
+	)
+
+	filter := models.Filter{NamePass: []string{"syslog"}, FieldInclude: []string{"message"}}
+	require.NoError(t, filter.Compile())
+	selected, err := filter.Select(m)
+	require.NoError(t, err)
+	require.True(t, selected)
+	filter.Modify(m)
+
+	r := &Riemann{Separator: "/", StringAsState: true, Log: testutil.Logger{}}
+	events := r.buildRiemannEvents(m)
+	require.Len(t, events, 1)
+	require.Equal(t, "syslog/message", events[0].Service)
+	require.Equal(t, "test", events[0].State)
+	require.Nil(t, events[0].Metric)
+	require.Equal(t, "example.org", events[0].Attributes["hostname"])
+
+	other := metric.New("other", nil, map[string]any{"message": "not syslog"}, time.Unix(1751652266, 0))
+	selected, err = filter.Select(other)
+	require.NoError(t, err)
+	require.False(t, selected)
+
+	withoutMessage := metric.New("syslog", nil, map[string]any{"version": 1}, time.Unix(1751652266, 0))
+	selected, err = filter.Select(withoutMessage)
+	require.NoError(t, err)
+	require.True(t, selected)
+	filter.Modify(withoutMessage)
+	require.Empty(t, r.buildRiemannEvents(withoutMessage))
 }
