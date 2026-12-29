@@ -3,6 +3,7 @@ package opentelemetry
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 
@@ -52,29 +53,29 @@ func spanFromMetric(m telegraf.Metric) (pcommon.Resource, ptrace.Span, error) {
 
 	traceIDString, found := m.GetTag(common.AttributeTraceID)
 	if !found || traceIDString == "" {
-		return resource, span, fmt.Errorf("converting spans metric without trace_id")
+		return resource, span, errors.New("converting spans metric without trace_id")
 	}
 	var traceID pcommon.TraceID
 	if err := decodeSpanID(traceID[:], traceIDString); err != nil {
 		return resource, span, fmt.Errorf("invalid trace_id %q: %w", traceIDString, err)
 	}
 	if traceID.IsEmpty() {
-		return resource, span, fmt.Errorf("trace_id must not be zero")
+		return resource, span, errors.New("trace_id must not be zero")
 	}
 
 	spanIDString, found := m.GetTag(common.AttributeSpanID)
 	if !found || spanIDString == "" {
-		return resource, span, fmt.Errorf("converting spans metric without span_id")
+		return resource, span, errors.New("converting spans metric without span_id")
 	}
 	var spanID pcommon.SpanID
 	if err := decodeSpanID(spanID[:], spanIDString); err != nil {
 		return resource, span, fmt.Errorf("invalid span_id %q: %w", spanIDString, err)
 	}
 	if spanID.IsEmpty() {
-		return resource, span, fmt.Errorf("span_id must not be zero")
+		return resource, span, errors.New("span_id must not be zero")
 	}
 	if m.Time().IsZero() {
-		return resource, span, fmt.Errorf("spans metric has no start timestamp")
+		return resource, span, errors.New("spans metric has no start timestamp")
 	}
 
 	span.SetTraceID(traceID)
@@ -99,7 +100,7 @@ func spanFromMetric(m telegraf.Metric) (pcommon.Resource, ptrace.Span, error) {
 			return resource, span, fmt.Errorf("invalid parent_span_id %q: %w", text, err)
 		}
 		if parentID.IsEmpty() {
-			return resource, span, fmt.Errorf("parent_span_id must not be zero")
+			return resource, span, errors.New("parent_span_id must not be zero")
 		}
 		span.SetParentSpanID(parentID)
 	}
@@ -165,7 +166,7 @@ func spanFromMetric(m telegraf.Metric) (pcommon.Resource, ptrace.Span, error) {
 			return resource, span, fmt.Errorf("decoding span attributes: %w", err)
 		}
 		if attributes == nil {
-			return resource, span, fmt.Errorf("decoding span attributes: expected a JSON object")
+			return resource, span, errors.New("decoding span attributes: expected a JSON object")
 		}
 		if err := span.Attributes().FromRaw(attributes); err != nil {
 			return resource, span, fmt.Errorf("converting span attributes: %w", err)

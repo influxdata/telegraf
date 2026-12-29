@@ -522,8 +522,8 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 		}
 
 		rewrittenQuery := query
-		for i := len(rewritePaths) - 1; i >= 0; i-- {
-			start, end := rewritePaths[i].start, rewritePaths[i].end
+		for _, rewritePath := range slices.Backward(rewritePaths) {
+			start, end := rewritePath.start, rewritePath.end
 			rewrittenQuery = rewrittenQuery[:start] + rewriteJSONArrayIndices(query[start:end]) + rewrittenQuery[end:]
 		}
 		if rewrittenQuery != query {
@@ -560,7 +560,7 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 	return nil, nil
 }
 
-func (p *Parser) hasNode(root dataNode, query string) (bool, bool) {
+func (p *Parser) hasNode(root dataNode, query string) (found, nodeSet bool) {
 	expr, err := path.Compile(query)
 	if err != nil {
 		return false, false

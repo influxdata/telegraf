@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -132,9 +133,7 @@ func (g *collisionAwareGatherer) Gather() ([]*dto.MetricFamily, error) {
 		// prefix that resolves the original collision must not introduce an
 		// exact or summary/histogram-suffix collision somewhere else.
 		reservedFamilies := make(map[string]*dto.MetricFamily, len(applicationFamiliesByName)+len(goFamilies))
-		for name, family := range applicationFamiliesByName {
-			reservedFamilies[name] = family
-		}
+		maps.Copy(reservedFamilies, applicationFamiliesByName)
 		for _, family := range goFamilies {
 			reservedFamilies[family.GetName()] = family
 		}
@@ -143,9 +142,9 @@ func (g *collisionAwareGatherer) Gather() ([]*dto.MetricFamily, error) {
 				continue
 			}
 			prefixed := proto.Clone(family).(*dto.MetricFamily)
-			prefixed.Name = proto.String(g.namespace + "_" + family.GetName())
+			prefixed.Name = new(g.namespace + "_" + family.GetName())
 			for hasFamilyCollision(prefixed, reservedFamilies) {
-				prefixed.Name = proto.String(prefixed.GetName() + "_")
+				prefixed.Name = new(prefixed.GetName() + "_")
 			}
 			goFamilies[i] = prefixed
 			reservedFamilies[prefixed.GetName()] = prefixed

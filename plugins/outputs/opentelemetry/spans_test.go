@@ -32,6 +32,16 @@ func (m metricWithFields) Fields() map[string]any {
 	return m.fields
 }
 
+func newTestSpanMetric(fields map[string]any) telegraf.Metric {
+	return metric.New(
+		"spans",
+		map[string]string{"trace_id": "0123456789abcdeffedcba9876543210", "span_id": "0011223344556677"},
+		fields,
+		time.Unix(1710000000, 0),
+		telegraf.Untyped,
+	)
+}
+
 func TestSpansToTracesRejectsInvalidFields(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -107,7 +117,7 @@ func TestSpansToTracesRejectsInvalidFields(t *testing.T) {
 		},
 		{
 			name:   "end timestamp overflow",
-			fields: map[string]any{"end_time_unix_nano": uint64(^uint64(0))},
+			fields: map[string]any{"end_time_unix_nano": ^uint64(0)},
 			want:   "overflows int64",
 		},
 		{
@@ -145,7 +155,7 @@ func TestSpansToTracesRejectsInvalidFields(t *testing.T) {
 			if ts.IsZero() && tt.name != "zero start timestamp" {
 				ts = time.Unix(1710000000, 123)
 			}
-			var m telegraf.Metric = metric.New("spans", tags, fields, ts, telegraf.Untyped)
+			m := metric.New("spans", tags, fields, ts, telegraf.Untyped)
 			m = metricWithFields{Metric: m, fields: fields}
 			traces, err := spansToTraces([]telegraf.Metric{m})
 			require.ErrorContains(t, err, tt.want)
@@ -177,7 +187,7 @@ func TestWriteReturnsMetricAndTraceErrors(t *testing.T) {
 	client := &fakeClient{err: metricError, traceErr: traceError}
 	o := &OpenTelemetry{metricsConverter: converter, otlpClient: client, Log: testutil.Logger{}}
 	err = o.Write([]telegraf.Metric{
-		metric.New("spans", map[string]string{"trace_id": "0123456789abcdeffedcba9876543210", "span_id": "0011223344556677"}, nil, time.Unix(1710000000, 0), telegraf.Untyped),
+		newTestSpanMetric(nil),
 		metric.New("cpu", nil, map[string]any{"usage": 42.5}, time.Unix(1710000000, 0), telegraf.Gauge),
 	})
 	require.Equal(t, 1, client.calls)
@@ -194,7 +204,7 @@ func TestWriteTraceFailureAcknowledgesMetrics(t *testing.T) {
 	o := &OpenTelemetry{metricsConverter: converter, otlpClient: client, Log: testutil.Logger{}}
 
 	err = o.Write([]telegraf.Metric{
-		metric.New("spans", map[string]string{"trace_id": "0123456789abcdeffedcba9876543210", "span_id": "0011223344556677"}, nil, time.Unix(1710000000, 0), telegraf.Untyped),
+		newTestSpanMetric(nil),
 		metric.New("cpu", nil, map[string]any{"usage": 42.5}, time.Unix(1710000000, 0), telegraf.Gauge),
 	})
 	var writeErr *internal.PartialWriteError
@@ -212,7 +222,7 @@ func TestWriteMetricFailureAcknowledgesTraces(t *testing.T) {
 	o := &OpenTelemetry{metricsConverter: converter, otlpClient: client, Log: testutil.Logger{}}
 
 	err = o.Write([]telegraf.Metric{
-		metric.New("spans", map[string]string{"trace_id": "0123456789abcdeffedcba9876543210", "span_id": "0011223344556677"}, nil, time.Unix(1710000000, 0), telegraf.Untyped),
+		newTestSpanMetric(nil),
 		metric.New("cpu", nil, map[string]any{"usage": 42.5}, time.Unix(1710000000, 0), telegraf.Gauge),
 	})
 	var writeErr *internal.PartialWriteError
@@ -253,7 +263,7 @@ func TestWriteRejectsOnlyMalformedSpan(t *testing.T) {
 			o := &OpenTelemetry{metricsConverter: converter, otlpClient: client, Log: testutil.Logger{}}
 
 			err = o.Write([]telegraf.Metric{
-				metric.New("spans", map[string]string{"trace_id": "0123456789abcdeffedcba9876543210", "span_id": "0011223344556677"}, nil, time.Unix(1710000000, 0), telegraf.Untyped),
+				newTestSpanMetric(nil),
 				metric.New("spans", tt.tags, nil, time.Unix(1710000000, 0), telegraf.Untyped),
 				metric.New("cpu", nil, map[string]any{"usage": 42.5}, time.Unix(1710000000, 0), telegraf.Gauge),
 			})
@@ -278,7 +288,7 @@ func TestWriteRejectsMetricConversionFailure(t *testing.T) {
 	err = o.Write([]telegraf.Metric{
 		metric.New("latency", nil, map[string]any{"count": "invalid", "sum": 1.0}, time.Unix(1710000000, 0), telegraf.Histogram),
 		metric.New("cpu", nil, map[string]any{"usage": 42.5}, time.Unix(1710000000, 0), telegraf.Gauge),
-		metric.New("spans", map[string]string{"trace_id": "0123456789abcdeffedcba9876543210", "span_id": "0011223344556677"}, nil, time.Unix(1710000000, 0), telegraf.Untyped),
+		newTestSpanMetric(nil),
 	})
 	var writeErr *internal.PartialWriteError
 	require.ErrorAs(t, err, &writeErr)
@@ -314,7 +324,7 @@ func TestWriteTraceFailurePreservesOnlyTraceInBuffer(t *testing.T) {
 	require.NoError(t, model.Init())
 	t.Cleanup(model.Close)
 
-	model.AddMetric(metric.New("spans", map[string]string{"trace_id": "0123456789abcdeffedcba9876543210", "span_id": "0011223344556677"}, map[string]any{"span.name": "checkout"}, time.Unix(1710000000, 0), telegraf.Untyped))
+	model.AddMetric(newTestSpanMetric(map[string]any{"span.name": "checkout"}))
 	model.AddMetric(metric.New("cpu", nil, map[string]any{"usage": 42.5}, time.Unix(1710000000, 0), telegraf.Gauge))
 
 	for range 2 {

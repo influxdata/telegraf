@@ -91,8 +91,9 @@ func (*jsonDocument) fallbackNodeQueries(expr string) []indexedXPathPath {
 		}
 	}
 
-	var queries []indexedXPathPath
-	for _, match := range jsonArrayIndexPattern.FindAllStringSubmatchIndex(expr, -1) {
+	matches := jsonArrayIndexPattern.FindAllStringSubmatchIndex(expr, -1)
+	queries := make([]indexedXPathPath, 0, len(matches))
+	for _, match := range matches {
 		tokenStart, tokenEnd := match[0], match[1]
 		start, end := tokenStart, tokenEnd
 		if quoted[start] {

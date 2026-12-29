@@ -181,10 +181,10 @@ func (w *Warp10) Write(metrics []telegraf.Metric) error {
 		if err != nil {
 			w.Log.Debugf("Failed to read response body: %v", err)
 		}
-		respErr := handleError(string(body), w.MaxStringErrorSize)
+		respErr := warpResponseError(string(body), w.MaxStringErrorSize)
 
-		var authErr *tokenAuthError
-		if errors.As(respErr, &authErr) {
+		_, ok := errors.AsType[*tokenAuthError](respErr)
+		if ok {
 			if !w.hasFailedToken || w.failedToken != currentToken {
 				w.failedToken = currentToken
 				w.hasFailedToken = true
@@ -308,12 +308,13 @@ func init() {
 
 // HandleError reads an HTTP error body and returns the corresponding message.
 func HandleError(body string, maxStringSize int) string {
-	return handleError(body, maxStringSize).Error()
+	return warpResponseError(body, maxStringSize).Error()
 }
 
-func handleError(body string, maxStringSize int) error {
+func warpResponseError(body string, maxStringSize int) error {
 	switch {
 	case body == "":
+		//nolint:staticcheck,revive // Preserve HandleError's established output.
 		return errors.New("Empty return")
 	case strings.Contains(body, "Invalid token"):
 		return &tokenAuthError{msg: "Invalid token"}
@@ -327,8 +328,10 @@ func handleError(body string, maxStringSize int) error {
 		return &tokenAuthError{msg: "Application suspended or closed"}
 	case strings.Contains(body, "exceed your Monthly Active Data Streams limit"),
 		strings.Contains(body, "exceed the Monthly Active Data Streams limit"):
+		//nolint:staticcheck,revive // Preserve the canonical quota error text.
 		return errors.New("Exceeded Monthly Active Data Streams limit")
 	case strings.Contains(body, "Daily Data Points limit being already exceeded"):
+		//nolint:staticcheck,revive // Preserve the canonical quota error text.
 		return errors.New("Exceeded Daily Data Points limit")
 	case strings.Contains(body, "broken pipe"):
 		return errors.New("broken pipe")

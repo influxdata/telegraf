@@ -3,6 +3,7 @@ package opentelemetry_test
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -83,7 +84,7 @@ func TestSpanFieldRoundTrip(t *testing.T) {
 			rm := metricRequests[0].Metrics().ResourceMetrics().At(0)
 			requireAttribute(t, rm.Resource().Attributes(), "deployment.environment", "test")
 			assert.Equal(t, "cpu_usage", rm.ScopeMetrics().At(0).Metrics().At(0).Name())
-			assert.Equal(t, 42.5, rm.ScopeMetrics().At(0).Metrics().At(0).Gauge().DataPoints().At(0).DoubleValue())
+			assert.InEpsilon(t, 42.5, rm.ScopeMetrics().At(0).Metrics().At(0).Gauge().DataPoints().At(0).DoubleValue(), 1e-9)
 
 			require.Len(t, traceRequests, 1)
 			assert.Equal(t, 1, traceRequests[0].Traces().SpanCount())
@@ -216,7 +217,7 @@ func (s *roundTripTraceService) Export(ctx context.Context, request ptraceotlp.E
 func checkGRPCHeaders(ctx context.Context) error {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
-		return fmt.Errorf("missing request metadata")
+		return errors.New("missing request metadata")
 	}
 	if got := md.Get("authorization"); len(got) != 1 || got[0] != "Bearer test-token" {
 		return fmt.Errorf("unexpected authorization metadata: %v", got)
@@ -364,7 +365,13 @@ func TestIndependentMetricAndTraceTimeouts(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, plugin.Close()) })
 
 	measurements := receiveFlattenedSpan(t)
-	measurements = append(measurements, metric.New("cpu_usage", map[string]string{"host": "local"}, map[string]any{"usage": 42.5}, measurements[0].Time(), telegraf.Untyped))
+	measurements = append(measurements, metric.New(
+		"cpu_usage",
+		map[string]string{"host": "local"},
+		map[string]any{"usage": 42.5},
+		measurements[0].Time(),
+		telegraf.Untyped,
+	))
 	start := time.Now()
 	err := plugin.Write(measurements)
 	require.ErrorContains(t, err, "context deadline exceeded")

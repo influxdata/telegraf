@@ -92,7 +92,7 @@ func TestDefaultAuthFailureSameTokenBlocksWrites(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("Invalid token"))
+		writeWarpResponse(t, w, "Invalid token")
 	}))
 	defer server.Close()
 
@@ -146,7 +146,7 @@ func TestAuthFailureSameTokenBlocksWrites(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("Invalid token"))
+		writeWarpResponse(t, w, "Invalid token")
 	}))
 	defer server.Close()
 
@@ -176,7 +176,7 @@ func TestAuthErrorRetriesZeroPreservesImmediateRetries(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("Invalid token"))
+		writeWarpResponse(t, w, "Invalid token")
 	}))
 	defer server.Close()
 
@@ -208,12 +208,27 @@ func TestWriteResponses(t *testing.T) {
 		{name: "expired token", status: http.StatusInternalServerError, body: "Token Expired", bodyMessage: "Token Expired", authError: true},
 		{name: "revoked token", status: http.StatusInternalServerError, body: "Token revoked", bodyMessage: "Token revoked", authError: true},
 		{name: "missing write token", status: http.StatusInternalServerError, body: "Write token missing", bodyMessage: "Write token missing", authError: true},
-		{name: "application suspended", status: http.StatusInternalServerError, body: "Application suspended or closed", bodyMessage: "Application suspended or closed", authError: true},
-		{name: "monthly active data streams", status: http.StatusInternalServerError, body: "exceed your Monthly Active Data Streams limit", bodyMessage: "Exceeded Monthly Active Data Streams limit"},
-		{name: "monthly active data streams alternate wording", status: http.StatusInternalServerError, body: "exceed the Monthly Active Data Streams limit", bodyMessage: "Exceeded Monthly Active Data Streams limit"},
-		{name: "daily data points", status: http.StatusInternalServerError, body: "Daily Data Points limit being already exceeded", bodyMessage: "Exceeded Daily Data Points limit"},
+		{
+			name: "application suspended", status: http.StatusInternalServerError,
+			body: "Application suspended or closed", bodyMessage: "Application suspended or closed", authError: true,
+		},
+		{
+			name: "monthly active data streams", status: http.StatusInternalServerError,
+			body: "exceed your Monthly Active Data Streams limit", bodyMessage: "Exceeded Monthly Active Data Streams limit",
+		},
+		{
+			name: "monthly active data streams alternate wording", status: http.StatusInternalServerError,
+			body: "exceed the Monthly Active Data Streams limit", bodyMessage: "Exceeded Monthly Active Data Streams limit",
+		},
+		{
+			name: "daily data points", status: http.StatusInternalServerError,
+			body: "Daily Data Points limit being already exceeded", bodyMessage: "Exceeded Daily Data Points limit",
+		},
 		{name: "broken pipe", status: http.StatusInternalServerError, body: "write: broken pipe", bodyMessage: "broken pipe"},
-		{name: "service unavailable", status: http.StatusServiceUnavailable, body: "<title>Error 503: server unavailable</title>", bodyMessage: "<title>Error 503: server unavailable</title>"},
+		{
+			name: "service unavailable", status: http.StatusServiceUnavailable,
+			body: "<title>Error 503: server unavailable</title>", bodyMessage: "<title>Error 503: server unavailable</title>",
+		},
 		{name: "unknown server error", status: http.StatusInternalServerError, body: "temporary upstream error", bodyMessage: "temporary upstream error"},
 		{name: "empty error body", status: http.StatusInternalServerError, bodyMessage: "Empty return"},
 		{
@@ -237,7 +252,7 @@ func TestWriteResponses(t *testing.T) {
 						t.Errorf("unexpected write token header")
 					}
 					w.WriteHeader(tt.status)
-					_, _ = w.Write([]byte(tt.body))
+					writeWarpResponse(t, w, tt.body)
 				}))
 				defer server.Close()
 
@@ -301,7 +316,7 @@ func TestAuthFailureBufferSemantics(t *testing.T) {
 					return
 				}
 				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte("Invalid token"))
+				writeWarpResponse(t, w, "Invalid token")
 			}))
 			defer server.Close()
 
@@ -353,7 +368,7 @@ func TestAuthFailureBufferSemantics(t *testing.T) {
 func TestTransientFailurePreservesBuffer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("Daily Data Points limit being already exceeded"))
+		writeWarpResponse(t, w, "Daily Data Points limit being already exceeded")
 	}))
 	defer server.Close()
 
@@ -389,10 +404,10 @@ func TestTransientFailureClearsAuthRetryState(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		if requests.Add(1) == 1 {
-			_, _ = w.Write([]byte("Invalid token"))
+			writeWarpResponse(t, w, "Invalid token")
 			return
 		}
-		_, _ = w.Write([]byte("Daily Data Points limit being already exceeded"))
+		writeWarpResponse(t, w, "Daily Data Points limit being already exceeded")
 	}))
 	defer server.Close()
 
@@ -417,7 +432,7 @@ func TestTransportFailurePreservesAuthRetryState(t *testing.T) {
 		switch requests.Add(1) {
 		case 1:
 			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte("Invalid token"))
+			writeWarpResponse(t, w, "Invalid token")
 		case 2:
 			hijacker, ok := w.(http.Hijacker)
 			if !ok {
@@ -590,5 +605,12 @@ func TestHandleWarp10Error(t *testing.T) {
 	for _, handledError := range tests {
 		payload := HandleError(handledError.Message, 511)
 		require.Exactly(t, handledError.Expected, payload)
+	}
+}
+
+func writeWarpResponse(t *testing.T, w http.ResponseWriter, body string) {
+	t.Helper()
+	if _, err := w.Write([]byte(body)); err != nil {
+		t.Errorf("writing test response failed: %v", err)
 	}
 }

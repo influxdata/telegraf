@@ -123,7 +123,7 @@ func (h *httpClient) ExportTraces(ctx context.Context, request ptraceotlp.Export
 	return response, nil
 }
 
-func (h *httpClient) encode(marshalProto func() ([]byte, error), marshalJSON func() ([]byte, error)) ([]byte, string, error) {
+func (h *httpClient) encode(marshalProto, marshalJSON func() ([]byte, error)) ([]byte, string, error) {
 	switch h.encodingType {
 	case "protobuf":
 		body, err := marshalProto()
@@ -136,14 +136,14 @@ func (h *httpClient) encode(marshalProto func() ([]byte, error), marshalJSON fun
 	}
 }
 
-func (h *httpClient) post(ctx context.Context, url string, body []byte, encoding string) ([]byte, string, error) {
+func (h *httpClient) post(ctx context.Context, endpoint string, body []byte, encoding string) ([]byte, string, error) {
 	var reader io.Reader = bytes.NewReader(body)
 	if h.compress != "" && h.compress != "none" {
 		reader = internal.CompressWithGzip(reader)
 		defer reader.(io.ReadCloser).Close()
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, reader)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, reader)
 	if err != nil {
 		return nil, "", err
 	}

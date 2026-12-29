@@ -252,7 +252,7 @@ func TestGoCollectorMetricCollision(t *testing.T) {
 			require.Equal(t, "Telegraf collected metric", applicationFamily.GetHelp())
 			require.Len(t, applicationFamily.Metric, 1)
 			applicationMetric := applicationFamily.Metric[0]
-			require.Equal(t, 4273.0, applicationMetric.GetGauge().GetValue())
+			require.InEpsilon(t, 4273.0, applicationMetric.GetGauge().GetValue(), 1e-9)
 			require.Len(t, applicationMetric.Label, 1)
 			require.Equal(t, "source", applicationMetric.Label[0].GetName())
 			require.Equal(t, "application", applicationMetric.Label[0].GetValue())
@@ -322,7 +322,7 @@ func TestGoCollectorMetricSuffixCollision(t *testing.T) {
 			require.NotNil(t, applicationFamily)
 			require.Equal(t, dto.MetricType_GAUGE, applicationFamily.GetType())
 			require.Len(t, applicationFamily.Metric, 1)
-			require.Equal(t, 4273.0, applicationFamily.Metric[0].GetGauge().GetValue())
+			require.InEpsilon(t, 4273.0, applicationFamily.Metric[0].GetGauge().GetValue(), 1e-9)
 			require.Equal(t, "source", applicationFamily.Metric[0].Label[0].GetName())
 			require.Equal(t, "application", applicationFamily.Metric[0].Label[0].GetValue())
 
@@ -431,8 +431,8 @@ func TestGoCollectorNamespaceCollision(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, plugin.Close()) })
 
 	families := scrapePrometheusFamilies(t, plugin)
-	require.Equal(t, 4273.0, families["go_goroutines"].Metric[0].GetGauge().GetValue())
-	require.Equal(t, 99.0, families["telegraf_agent_go_goroutines"].Metric[0].GetGauge().GetValue())
+	require.InEpsilon(t, 4273.0, families["go_goroutines"].Metric[0].GetGauge().GetValue(), 1e-9)
+	require.InEpsilon(t, 99.0, families["telegraf_agent_go_goroutines"].Metric[0].GetGauge().GetValue(), 1e-9)
 
 	for name, family := range families {
 		if family.GetHelp() != "Number of goroutines that currently exist." {
@@ -467,7 +467,7 @@ func TestGoCollectorExcludedMetricCollision(t *testing.T) {
 	applicationFamily, found := families["go_goroutines"]
 	require.True(t, found)
 	require.Len(t, applicationFamily.Metric, 1)
-	require.Equal(t, 4273.0, applicationFamily.Metric[0].GetGauge().GetValue())
+	require.InEpsilon(t, 4273.0, applicationFamily.Metric[0].GetGauge().GetValue(), 1e-9)
 	require.NotContains(t, families, "telegraf_agent_go_goroutines")
 }
 
@@ -481,7 +481,7 @@ func (g errorGatherer) Gather() ([]*dto.MetricFamily, error) {
 
 func TestCollisionAwareGathererErrors(t *testing.T) {
 	applicationErr := errors.New("application gather error")
-	goErr := errors.New("Go collector gather error")
+	goErr := errors.New("go collector gather error")
 	gatherer := &collisionAwareGatherer{
 		application: errorGatherer{err: applicationErr},
 		goCollector: errorGatherer{err: goErr},
