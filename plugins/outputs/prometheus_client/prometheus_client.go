@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	_ "embed"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,6 +19,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
@@ -33,12 +36,13 @@ import (
 var sampleConfig string
 
 const (
-	defaultListen             = ":9273"
-	defaultPath               = "/metrics"
-	defaultExpirationInterval = config.Duration(60 * time.Second)
-	defaultReadTimeout        = 10 * time.Second
-	defaultWriteTimeout       = 10 * time.Second
-	defaultNameSanitization   = "legacy"
+	defaultListen               = ":9273"
+	defaultPath                 = "/metrics"
+	defaultExpirationInterval   = config.Duration(60 * time.Second)
+	defaultReadTimeout          = 10 * time.Second
+	defaultWriteTimeout         = 10 * time.Second
+	defaultNameSanitization     = "legacy"
+	defaultGoCollectorNamespace = "telegraf_agent"
 )
 
 type Collector interface {
@@ -47,23 +51,132 @@ type Collector interface {
 	Add(metrics []telegraf.Metric) error
 }
 
+type staticGatherer []*dto.MetricFamily
+
+func (g staticGatherer) Gather() ([]*dto.MetricFamily, error) {
+	return g, nil
+}
+
+type collisionAwareGatherer struct {
+	application prometheus.Gatherer
+	goCollector prometheus.Gatherer
+	namespace   string
+}
+
+// hasFamilyCollision mirrors the registry's checks for Prometheus summary and
+// histogram component names, in addition to exact metric family names.
+func hasFamilyCollision(family *dto.MetricFamily, applicationFamilies map[string]*dto.MetricFamily) bool {
+	name := family.GetName()
+	if _, found := applicationFamilies[name]; found {
+		return true
+	}
+
+	switch family.GetType() {
+	case dto.MetricType_SUMMARY:
+		if _, found := applicationFamilies[name+"_count"]; found {
+			return true
+		}
+		if _, found := applicationFamilies[name+"_sum"]; found {
+			return true
+		}
+	case dto.MetricType_HISTOGRAM:
+		if _, found := applicationFamilies[name+"_count"]; found {
+			return true
+		}
+		if _, found := applicationFamilies[name+"_sum"]; found {
+			return true
+		}
+		if _, found := applicationFamilies[name+"_bucket"]; found {
+			return true
+		}
+	}
+
+	nameWithoutSuffix := ""
+	switch {
+	case strings.HasSuffix(name, "_count"):
+		nameWithoutSuffix = name[:len(name)-6]
+	case strings.HasSuffix(name, "_sum"):
+		nameWithoutSuffix = name[:len(name)-4]
+	case strings.HasSuffix(name, "_bucket"):
+		nameWithoutSuffix = name[:len(name)-7]
+	}
+	if nameWithoutSuffix == "" {
+		return false
+	}
+
+	applicationFamily, found := applicationFamilies[nameWithoutSuffix]
+	if !found {
+		return false
+	}
+	switch applicationFamily.GetType() {
+	case dto.MetricType_SUMMARY:
+		return !strings.HasSuffix(name, "_bucket")
+	case dto.MetricType_HISTOGRAM:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g *collisionAwareGatherer) Gather() ([]*dto.MetricFamily, error) {
+	applicationFamilies, applicationErr := g.application.Gather()
+	goFamilies, goErr := g.goCollector.Gather()
+
+	if g.namespace != "" && len(applicationFamilies) > 0 && len(goFamilies) > 0 {
+		applicationFamiliesByName := make(map[string]*dto.MetricFamily, len(applicationFamilies))
+		for _, family := range applicationFamilies {
+			applicationFamiliesByName[family.GetName()] = family
+		}
+
+		// Reserved names include both application and built-in families. A
+		// prefix that resolves the original collision must not introduce an
+		// exact or summary/histogram-suffix collision somewhere else.
+		reservedFamilies := make(map[string]*dto.MetricFamily, len(applicationFamiliesByName)+len(goFamilies))
+		for name, family := range applicationFamiliesByName {
+			reservedFamilies[name] = family
+		}
+		for _, family := range goFamilies {
+			reservedFamilies[family.GetName()] = family
+		}
+		for i, family := range goFamilies {
+			if !hasFamilyCollision(family, applicationFamiliesByName) {
+				continue
+			}
+			prefixed := proto.Clone(family).(*dto.MetricFamily)
+			prefixed.Name = proto.String(g.namespace + "_" + family.GetName())
+			for hasFamilyCollision(prefixed, reservedFamilies) {
+				prefixed.Name = proto.String(prefixed.GetName() + "_")
+			}
+			goFamilies[i] = prefixed
+			reservedFamilies[prefixed.GetName()] = prefixed
+		}
+	}
+
+	families, mergeErr := (prometheus.Gatherers{
+		staticGatherer(applicationFamilies),
+		staticGatherer(goFamilies),
+	}).Gather()
+	return families, errors.Join(applicationErr, goErr, mergeErr)
+}
+
 type PrometheusClient struct {
-	Listen             string                             `toml:"listen"`
-	ReadTimeout        config.Duration                    `toml:"read_timeout"`
-	WriteTimeout       config.Duration                    `toml:"write_timeout"`
-	MetricVersion      int                                `toml:"metric_version"`
-	BasicUsername      string                             `toml:"basic_username"`
-	BasicPassword      config.Secret                      `toml:"basic_password"`
-	IPRange            []string                           `toml:"ip_range"`
-	ExpirationInterval config.Duration                    `toml:"expiration_interval"`
-	Path               string                             `toml:"path"`
-	CollectorsExclude  []string                           `toml:"collectors_exclude"`
-	StringAsLabel      bool                               `toml:"string_as_label"`
-	ExportTimestamp    bool                               `toml:"export_timestamp"`
-	TypeMappings       serializers_prometheus.MetricTypes `toml:"metric_types"`
-	NameSanitization   string                             `toml:"name_sanitization"`
-	HTTPHeaders        map[string]*config.Secret          `toml:"http_headers"`
-	Log                telegraf.Logger                    `toml:"-"`
+	Listen               string                             `toml:"listen"`
+	ReadTimeout          config.Duration                    `toml:"read_timeout"`
+	WriteTimeout         config.Duration                    `toml:"write_timeout"`
+	MetricVersion        int                                `toml:"metric_version"`
+	BasicUsername        string                             `toml:"basic_username"`
+	BasicPassword        config.Secret                      `toml:"basic_password"`
+	IPRange              []string                           `toml:"ip_range"`
+	ExpirationInterval   config.Duration                    `toml:"expiration_interval"`
+	Path                 string                             `toml:"path"`
+	CollectorsExclude    []string                           `toml:"collectors_exclude"`
+	GoCollectorNamespace string                             `toml:"gocollector_namespace"`
+	StringAsLabel        bool                               `toml:"string_as_label"`
+	ExportTimestamp      bool                               `toml:"export_timestamp"`
+	TypeMappings         serializers_prometheus.MetricTypes `toml:"metric_types"`
+	NameSanitization     string                             `toml:"name_sanitization"`
+	HTTPHeaders          map[string]*config.Secret          `toml:"http_headers"`
+	Log                  telegraf.Logger                    `toml:"-"`
 
 	common_tls.ServerConfig
 
@@ -87,10 +200,11 @@ func (p *PrometheusClient) Init() error {
 	}
 
 	registry := prometheus.NewRegistry()
+	goRegistry := prometheus.NewRegistry()
 	for collector := range defaultCollectors {
 		switch collector {
 		case "gocollector":
-			err := registry.Register(collectors.NewGoCollector())
+			err := goRegistry.Register(collectors.NewGoCollector())
 			if err != nil {
 				return err
 			}
@@ -166,7 +280,15 @@ func (p *PrometheusClient) Init() error {
 
 	authHandler := internal.BasicAuthHandler(p.BasicUsername, password, "prometheus", onAuthError)
 	rangeHandler := internal.IPRangeHandler(ipRange, onError)
-	promHandler := promhttp.HandlerFor(registry, promhttp.HandlerOpts{ErrorHandling: promhttp.ContinueOnError})
+	var gatherer prometheus.Gatherer = registry
+	if defaultCollectors["gocollector"] {
+		gatherer = &collisionAwareGatherer{
+			application: registry,
+			goCollector: goRegistry,
+			namespace:   p.GoCollectorNamespace,
+		}
+	}
+	promHandler := promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{ErrorHandling: promhttp.ContinueOnError})
 	landingPageHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, err := w.Write([]byte("Telegraf Output Plugin: Prometheus Client "))
 		if err != nil {
@@ -332,11 +454,12 @@ func (p *PrometheusClient) Write(metrics []telegraf.Metric) error {
 func init() {
 	outputs.Add("prometheus_client", func() telegraf.Output {
 		return &PrometheusClient{
-			Listen:             defaultListen,
-			Path:               defaultPath,
-			ExpirationInterval: defaultExpirationInterval,
-			StringAsLabel:      true,
-			NameSanitization:   defaultNameSanitization,
+			Listen:               defaultListen,
+			Path:                 defaultPath,
+			ExpirationInterval:   defaultExpirationInterval,
+			StringAsLabel:        true,
+			NameSanitization:     defaultNameSanitization,
+			GoCollectorNamespace: defaultGoCollectorNamespace,
 		}
 	})
 }
