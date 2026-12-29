@@ -1631,6 +1631,90 @@ func TestBenchmarkDataJSON(t *testing.T) {
 	testutil.RequireMetricsEqual(t, benchmarkExpectedMetrics, actual)
 }
 
+func TestParseJSONPreservesScalarObjects(t *testing.T) {
+	plugin := &Parser{
+		DefaultMetricName: "device",
+		Format:            "xpath_json",
+		Configs: []Config{
+			{
+				FieldsInt: map[string]string{
+					"id": "number(/device[1]/id)",
+				},
+				Fields: map[string]string{
+					"zero": "number(/device[1]/id)",
+				},
+			},
+		},
+		Log: testutil.Logger{Name: "parsers.xpath"},
+	}
+	require.NoError(t, plugin.Init())
+
+	metrics, err := plugin.Parse([]byte(`{"device":{"id":0}}`))
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, map[string]any{"id": int64(0), "zero": float64(0)}, metrics[0].Fields())
+}
+
+func TestParseJSONArrayIndex(t *testing.T) {
+	input := []byte(`{
+		"nvme_namespaces": [
+			{
+				"id": 1,
+				"name": "first [1]",
+				"capacity": {"bytes": 960197124096},
+				"utilization": {"bytes": 86638583808}
+			},
+			{"id": 2}
+		]
+	}`)
+	plugin := &Parser{
+		DefaultMetricName: "system-nvme",
+		Format:            "xpath_json",
+		Configs: []Config{
+			{
+				FieldsInt: map[string]string{
+					"id":          "number(//nvme_namespaces[1]/id)",
+					"capacity":    "number(//nvme_namespaces[1]/capacity/bytes)",
+					"utilization": "number(//nvme_namespaces[1]/utilization/bytes)",
+					"second_id":   "number(//nvme_namespaces[2]/id)",
+				},
+				Fields: map[string]string{
+					"count":        "count(//nvme_namespaces[1]/id)",
+					"exists":       "boolean(//nvme_namespaces[1]/id)",
+					"missing":      "not(//nvme_namespaces[1]/id)",
+					"sum":          "sum(//nvme_namespaces[1]/id)",
+					"sum_filtered": "sum(//nvme_namespaces[1][name='first [1]']/id)",
+					"equals":       "number(//nvme_namespaces[1]/id) = 1",
+					"count_gt":     "boolean(count(//nvme_namespaces[1]/id) > 0)",
+					"name":         "string(//nvme_namespaces[1]/name)",
+					"name_length":  "string-length(string(//nvme_namespaces[1]/name))",
+				},
+			},
+		},
+		Log: testutil.Logger{Name: "parsers.xpath"},
+	}
+	require.NoError(t, plugin.Init())
+
+	metrics, err := plugin.Parse(input)
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, map[string]any{
+		"id":           int64(1),
+		"capacity":     int64(960197124096),
+		"utilization":  int64(86638583808),
+		"second_id":    int64(2),
+		"count":        float64(1),
+		"exists":       true,
+		"missing":      false,
+		"sum":          float64(1),
+		"sum_filtered": float64(1),
+		"equals":       true,
+		"count_gt":     true,
+		"name":         "first [1]",
+		"name_length":  float64(9),
+	}, metrics[0].Fields())
+}
+
 func BenchmarkParsingJSON(b *testing.B) {
 	plugin := &Parser{
 		DefaultMetricName: "benchmark",

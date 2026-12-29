@@ -35,6 +35,11 @@ type dataDocument interface {
 	OutputXML(node dataNode) string
 }
 
+type fallbackQueryProvider interface {
+	fallbackQuery(expr string) string
+	fallbackNodeQueries(expr string) []string
+}
+
 type Parser struct {
 	Format               string            `toml:"-"`
 	ProtobufMessageFiles []string          `toml:"xpath_protobuf_files"`
@@ -477,26 +482,38 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 		root = doc
 	}
 
-	// Compile the query
+	// Compile the scalar query separately from its node-path companion. A
+	// genuine scalar result (zero, false, empty, or NaN) must not trigger a
+	// different node selection.
 	expr, err := path.Compile(query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile query %q: %w", query, err)
 	}
 
-	// Evaluate the compiled expression and handle returned node-iterators
-	// separately. Those iterators will be returned for queries directly
-	// referencing a node (value or attribute).
+	if provider, ok := p.document.(fallbackQueryProvider); ok {
+		fallback := provider.fallbackQuery(query)
+		originalPaths := provider.fallbackNodeQueries(query)
+		fallbackPaths := make([]string, len(originalPaths))
+		for i, original := range originalPaths {
+			fallbackPaths[i] = provider.fallbackQuery(original)
+		}
+		if fallback != query && len(originalPaths) > 0 && p.onlyArraysResolve(root, originalPaths, fallbackPaths) {
+			expr, err = path.Compile(fallback)
+			if err != nil {
+				return nil, fmt.Errorf("failed to compile fallback query %q: %w", fallback, err)
+			}
+		}
+	}
+
 	n := expr.Evaluate(p.document.CreateXPathNavigator(root))
 	iter, ok := n.(*path.NodeIterator)
 	if !ok {
 		return n, nil
 	}
 	// We got an iterator, so take the first match and get the referenced
-	// property. This will always be a string.
+	// property. This will always be a string unless native types are enabled.
 	if iter.MoveNext() {
 		current := iter.Current()
-		// If the dataformat supports native types and if support is
-		// enabled, we should return the native type of the data
 		if p.NativeTypes {
 			switch nn := current.(type) {
 			case *cborquery.NodeNavigator:
@@ -514,6 +531,34 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 	return nil, nil
 }
 
+// onlyArraysResolve permits a rewrite only when every indexed node path
+// fails in jsonquery's container representation and resolves with the array
+// element step. Working object paths always retain their original result.
+func (p *Parser) onlyArraysResolve(root dataNode, original, fallback []string) bool {
+	for i := range original {
+		originalFound, originalNodeSet := p.hasNode(root, original[i])
+		if !originalNodeSet || originalFound {
+			return false
+		}
+		fallbackFound, fallbackNodeSet := p.hasNode(root, fallback[i])
+		if !fallbackNodeSet || !fallbackFound {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Parser) hasNode(root dataNode, query string) (bool, bool) {
+	expr, err := path.Compile(query)
+	if err != nil {
+		return false, false
+	}
+	iter, ok := expr.Evaluate(p.document.CreateXPathNavigator(root)).(*path.NodeIterator)
+	if !ok {
+		return false, false
+	}
+	return iter.MoveNext(), true
+}
 func splitLastPathElement(query string) []string {
 	// This is a rudimentary xpath-parser that splits the path
 	// into the last path element and the remaining path-part.
