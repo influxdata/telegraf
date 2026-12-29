@@ -108,9 +108,9 @@ link details cannot be reconstructed exactly. The existing `logs` and
 attributes preserve JSON value representations; original non-JSON types and
 integer/double distinctions may differ.
 
-Malformed or unconvertible points are rejected individually. If one signal fails to export,
-successfully exported metrics or spans are acknowledged and are not resent;
-only the failed signal remains buffered for retry.
+Malformed or unconvertible points are rejected individually. If one signal
+fails to export, successfully exported metrics or spans are acknowledged and
+are not resent; only the failed signal remains buffered for retry.
 
 ## Supported dialects
 
