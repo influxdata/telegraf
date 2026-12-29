@@ -76,7 +76,7 @@ func rewriteJSONArrayIndices(expr string) string {
 
 // fallbackNodeQueries returns node-set companions for every indexed path in
 // arbitrary scalar expressions. Quotes and predicate contents are respected.
-func (*jsonDocument) fallbackNodeQueries(expr string) []string {
+func (*jsonDocument) fallbackNodeQueries(expr string) []indexedXPathPath {
 	quoted := make([]bool, len(expr))
 	var delimiter byte
 	for i, c := range []byte(expr) {
@@ -91,13 +91,14 @@ func (*jsonDocument) fallbackNodeQueries(expr string) []string {
 		}
 	}
 
-	var queries []string
+	var queries []indexedXPathPath
 	for _, match := range jsonArrayIndexPattern.FindAllStringSubmatchIndex(expr, -1) {
-		start, end := match[0], match[1]
+		tokenStart, tokenEnd := match[0], match[1]
+		start, end := tokenStart, tokenEnd
 		if quoted[start] {
 			continue
 		}
-		for start > 0 && !quoted[start-1] && !xpathExpressionBoundary(expr[start-1]) {
+		for start > 0 && !quoted[start-1] && !xpathExpressionBoundary(expr, start-1) {
 			start--
 		}
 		depth := 0
@@ -106,7 +107,7 @@ func (*jsonDocument) fallbackNodeQueries(expr string) []string {
 				end++
 				continue
 			}
-			if depth == 0 && xpathExpressionBoundary(expr[end]) {
+			if depth == 0 && xpathExpressionBoundary(expr, end) {
 				break
 			}
 			switch expr[end] {
@@ -117,15 +118,27 @@ func (*jsonDocument) fallbackNodeQueries(expr string) []string {
 			}
 			end++
 		}
-		queries = append(queries, strings.TrimSpace(expr[start:end]))
+		queries = append(queries, indexedXPathPath{
+			query: strings.TrimSpace(expr[start:end]),
+			start: tokenStart,
+			end:   tokenEnd,
+		})
 	}
 	return queries
 }
 
-func xpathExpressionBoundary(c byte) bool {
+func xpathExpressionBoundary(expr string, index int) bool {
+	c := expr[index]
 	switch c {
 	case '(', ')', ',', '=', '<', '>', '+', '|', ' ', '\t', '\r', '\n':
 		return true
+	case '-':
+		return index+1 < len(expr) && expr[index+1] == '/'
+	case '*':
+		if index > 0 && expr[index-1] == '/' {
+			return false // Wildcard path step.
+		}
+		return index+1 < len(expr) && (expr[index+1] == '/' || ('0' <= expr[index+1] && expr[index+1] <= '9'))
 	default:
 		return false
 	}

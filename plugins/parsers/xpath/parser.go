@@ -35,9 +35,15 @@ type dataDocument interface {
 	OutputXML(node dataNode) string
 }
 
+type indexedXPathPath struct {
+	query string
+	start int
+	end   int
+}
+
 type fallbackQueryProvider interface {
 	fallbackQuery(expr string) string
-	fallbackNodeQueries(expr string) []string
+	fallbackNodeQueries(expr string) []indexedXPathPath
 }
 
 type Parser struct {
@@ -491,20 +497,26 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 	}
 
 	if provider, ok := p.document.(fallbackQueryProvider); ok {
-		rewrittenQuery := query
+		rewritePaths := make([]indexedXPathPath, 0)
 		for _, originalPath := range provider.fallbackNodeQueries(query) {
-			originalFound, originalNodeSet := p.hasNode(root, originalPath)
+			originalFound, originalNodeSet := p.hasNode(root, originalPath.query)
 			if !originalNodeSet || originalFound {
 				continue
 			}
 
-			fallbackPath := provider.fallbackQuery(originalPath)
+			fallbackPath := provider.fallbackQuery(originalPath.query)
 			fallbackFound, fallbackNodeSet := p.hasNode(root, fallbackPath)
 			if fallbackNodeSet && fallbackFound {
-				// Rewrite only the paths demonstrably needing array element
-				// access. Other object paths and missing paths stay untouched.
-				rewrittenQuery = strings.Replace(rewrittenQuery, originalPath, fallbackPath, 1)
+				// Track only unquoted literal step offsets that demonstrably
+				// need array element access.
+				rewritePaths = append(rewritePaths, originalPath)
 			}
+		}
+
+		rewrittenQuery := query
+		for i := len(rewritePaths) - 1; i >= 0; i-- {
+			start, end := rewritePaths[i].start, rewritePaths[i].end
+			rewrittenQuery = rewrittenQuery[:start] + rewriteJSONArrayIndices(query[start:end]) + rewrittenQuery[end:]
 		}
 		if rewrittenQuery != query {
 			expr, err = path.Compile(rewrittenQuery)
