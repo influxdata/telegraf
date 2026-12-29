@@ -8,10 +8,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kinesis"
 	"github.com/aws/aws-sdk-go-v2/service/kinesis/types"
+	"github.com/aws/smithy-go"
 	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/influxdata/telegraf"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/plugins/serializers/influx"
 	"github.com/influxdata/telegraf/testutil"
 )
@@ -20,7 +22,6 @@ const testPartitionKey = "partitionKey"
 const testShardID = "shardId-000000000003"
 const testSequenceNumber = "49543463076570308322303623326179887152428262250726293588"
 const testStreamName = "streamName"
-const zero int64 = 0
 
 func TestPartitionKey(t *testing.T) {
 	testPoint := testutil.TestMetric(1)
@@ -115,8 +116,10 @@ func TestWriteKinesis_WhenSuccess(t *testing.T) {
 		svc:        svc,
 	}
 
-	elapsed := k.writeKinesis(records)
-	require.GreaterOrEqual(t, elapsed.Nanoseconds(), zero)
+	results, err := k.writeKinesis(records)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Nil(t, results[0].ErrorCode)
 
 	svc.AssertRequests(t, []*kinesis.PutRecordsInput{
 		{
@@ -151,8 +154,10 @@ func TestWriteKinesis_WhenRecordErrors(t *testing.T) {
 		svc:        svc,
 	}
 
-	elapsed := k.writeKinesis(records)
-	require.GreaterOrEqual(t, elapsed.Nanoseconds(), zero)
+	results, err := k.writeKinesis(records)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, "InternalFailure", *results[0].ErrorCode)
 
 	svc.AssertRequests(t, []*kinesis.PutRecordsInput{
 		{
@@ -180,8 +185,8 @@ func TestWriteKinesis_WhenServiceError(t *testing.T) {
 		svc:        svc,
 	}
 
-	elapsed := k.writeKinesis(records)
-	require.GreaterOrEqual(t, elapsed.Nanoseconds(), zero)
+	_, err := k.writeKinesis(records)
+	require.ErrorContains(t, err, "Invalid record")
 
 	svc.AssertRequests(t, []*kinesis.PutRecordsInput{
 		{
@@ -420,7 +425,12 @@ func TestWrite_SerializerError(t *testing.T) {
 		invalidMetric,
 		metric2,
 	})
-	require.NoError(t, err, "Should not return error")
+	require.ErrorIs(t, err, internal.ErrSerialization)
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.Equal(t, []int{0, 2}, writeErr.MetricsAccept)
+	require.Equal(t, []int{1}, writeErr.MetricsReject)
+	require.Len(t, writeErr.MetricsRejectErrors, 1)
 
 	// remaining valid metrics should still get written
 	svc.AssertRequests(t, []*kinesis.PutRecordsInput{
@@ -438,6 +448,154 @@ func TestWrite_SerializerError(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestWrite_RecordErrorsKeepMetrics(t *testing.T) {
+	serializer := &influx.Serializer{}
+	require.NoError(t, serializer.Init())
+
+	stored := types.PutRecordsResultEntry{
+		SequenceNumber: aws.String(testSequenceNumber),
+		ShardId:        aws.String(testShardID),
+	}
+	throttled := types.PutRecordsResultEntry{
+		ErrorCode:    aws.String("ProvisionedThroughputExceededException"),
+		ErrorMessage: aws.String("Rate exceeded"),
+	}
+	svc := &mockKinesisPutRecords{}
+	svc.SetupResponse(2, []types.PutRecordsResultEntry{throttled, stored, throttled})
+
+	k := KinesisOutput{
+		Log: testutil.Logger{},
+		Partition: &Partition{
+			Method: "static",
+			Key:    testPartitionKey,
+		},
+		StreamName: testStreamName,
+		serializer: serializer,
+		svc:        svc,
+	}
+
+	// The invalid metric shifts the records against the metrics
+	metrics, _ := createTestMetrics(t, 3, serializer)
+	metrics = append([]telegraf.Metric{testutil.TestMetric(1, "")}, metrics...)
+
+	err := k.Write(metrics)
+	require.ErrorContains(t, err, "unable to write 2 of 3 record(s)")
+	require.ErrorContains(t, err, "Rate exceeded")
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.Equal(t, []int{2}, writeErr.MetricsAccept)
+	require.Equal(t, []int{0}, writeErr.MetricsReject)
+	require.Len(t, writeErr.MetricsRejectErrors, 1)
+}
+
+func TestWrite_ServiceError(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		requests int
+		accepted int
+		rejected int
+	}{
+		{
+			name:     "retryable error keeps the remaining metrics",
+			err:      &types.ProvisionedThroughputExceededException{Message: aws.String("Rate exceeded")},
+			requests: 2,
+			accepted: maxRecordsPerRequest,
+		},
+		{
+			name:     "invalid argument drops the metrics of the request",
+			err:      &types.InvalidArgumentException{Message: aws.String("Invalid record")},
+			requests: 3,
+			accepted: maxRecordsPerRequest + 1,
+			rejected: maxRecordsPerRequest,
+		},
+		{
+			name:     "validation error drops the metrics of the request",
+			err:      &smithy.GenericAPIError{Code: "ValidationException", Message: "Invalid partition key"},
+			requests: 3,
+			accepted: maxRecordsPerRequest + 1,
+			rejected: maxRecordsPerRequest,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serializer := &influx.Serializer{}
+			require.NoError(t, serializer.Init())
+
+			svc := &mockKinesisPutRecords{}
+			svc.SetupGenericResponse(maxRecordsPerRequest, 0)
+			svc.SetupErrorResponse(tt.err)
+			svc.SetupGenericResponse(1, 0)
+
+			k := KinesisOutput{
+				Log: testutil.Logger{},
+				Partition: &Partition{
+					Method: "static",
+					Key:    testPartitionKey,
+				},
+				StreamName: testStreamName,
+				serializer: serializer,
+				svc:        svc,
+			}
+
+			metrics, _ := createTestMetrics(t, 2*maxRecordsPerRequest+1, serializer)
+			err := k.Write(metrics)
+			require.ErrorIs(t, err, tt.err)
+			require.Len(t, svc.requests, tt.requests)
+
+			var writeErr *internal.PartialWriteError
+			require.ErrorAs(t, err, &writeErr)
+			require.Len(t, writeErr.MetricsAccept, tt.accepted)
+			require.Len(t, writeErr.MetricsReject, tt.rejected)
+			require.Len(t, writeErr.MetricsRejectErrors, tt.rejected)
+			for i, index := range writeErr.MetricsReject {
+				require.Equal(t, maxRecordsPerRequest+i, index)
+			}
+		})
+	}
+}
+
+func TestWrite_ReportsAllFailures(t *testing.T) {
+	serializer := &influx.Serializer{}
+	require.NoError(t, serializer.Init())
+
+	invalid := &types.InvalidArgumentException{Message: aws.String("Invalid record")}
+	throttled := &types.ProvisionedThroughputExceededException{Message: aws.String("Rate exceeded")}
+	svc := &mockKinesisPutRecords{}
+	svc.SetupGenericResponse(maxRecordsPerRequest-2, 2)
+	svc.SetupGenericResponse(maxRecordsPerRequest-3, 3)
+	svc.SetupErrorResponse(invalid)
+	svc.SetupErrorResponse(throttled)
+
+	k := KinesisOutput{
+		Log: testutil.Logger{},
+		Partition: &Partition{
+			Method: "static",
+			Key:    testPartitionKey,
+		},
+		StreamName: testStreamName,
+		serializer: serializer,
+		svc:        svc,
+	}
+
+	metrics, _ := createTestMetrics(t, 3*maxRecordsPerRequest+1, serializer)
+	metrics = append(metrics, testutil.TestMetric(1, ""))
+
+	err := k.Write(metrics)
+	require.ErrorIs(t, err, internal.ErrSerialization)
+	require.ErrorContains(t, err, "unable to write 2 of 500 record(s)")
+	require.ErrorContains(t, err, "unable to write 3 of 500 record(s)")
+	require.ErrorContains(t, err, "dropping 500 metric(s) of invalid request")
+	require.ErrorIs(t, err, invalid)
+	require.ErrorIs(t, err, throttled)
+
+	var writeErr *internal.PartialWriteError
+	require.ErrorAs(t, err, &writeErr)
+	require.Len(t, writeErr.MetricsAccept, 2*maxRecordsPerRequest-5)
+	require.Len(t, writeErr.MetricsReject, maxRecordsPerRequest+1)
+	require.Len(t, writeErr.MetricsRejectErrors, maxRecordsPerRequest+1)
 }
 
 type mockKinesisPutRecordsResponse struct {
