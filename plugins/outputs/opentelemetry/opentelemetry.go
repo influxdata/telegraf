@@ -4,6 +4,7 @@ package opentelemetry
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -14,6 +15,8 @@ import (
 	"github.com/influxdata/influxdb-observability/common"
 	"github.com/influxdata/influxdb-observability/influx2otel"
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
+	"go.opentelemetry.io/collector/pdata/ptrace"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	_ "google.golang.org/grpc/encoding/gzip" // Blank import to allow gzip encoding
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/resolver"
@@ -48,7 +51,7 @@ type OpenTelemetry struct {
 	Log telegraf.Logger `toml:"-"`
 
 	metricsConverter *influx2otel.LineProtocolToOtelMetrics
-	otlpMetricClient otlpMetricClient
+	otlpClient       otlpClient
 }
 
 type clientConfig struct {
@@ -63,10 +66,18 @@ type clientConfig struct {
 	Headers         map[string]string // only for HTTP client, gRPC client uses metadata
 }
 
-type otlpMetricClient interface {
+type otlpClient interface {
 	Connect(cfg *clientConfig) error
-	Export(ctx context.Context, request pmetricotlp.ExportRequest) (pmetricotlp.ExportResponse, error)
+	ExportMetrics(ctx context.Context, request pmetricotlp.ExportRequest) (pmetricotlp.ExportResponse, error)
+	ExportTraces(ctx context.Context, request ptraceotlp.ExportRequest) (ptraceotlp.ExportResponse, error)
 	Close() error
+}
+
+type batchWriteResult struct {
+	accept       []int
+	reject       []int
+	rejectErrors []error
+	err          error
 }
 
 type CoralogixConfig struct {
@@ -124,16 +135,16 @@ func (o *OpenTelemetry) Connect() error {
 	}
 	switch u.Scheme {
 	case "grpc":
-		o.otlpMetricClient = &gRPCClient{}
+		o.otlpClient = &gRPCClient{}
 		address = u.Host
 	case "http", "https":
-		o.otlpMetricClient = &httpClient{}
+		o.otlpClient = &httpClient{}
 	default:
 		// Keep gRPC resolver targets such as dns:/// or unix:// working
 		if resolver.Get(u.Scheme) == nil {
 			return fmt.Errorf("invalid scheme %q in service address", u.Scheme)
 		}
-		o.otlpMetricClient = &gRPCClient{}
+		o.otlpClient = &gRPCClient{}
 	}
 	clientCfg := &clientConfig{
 		ServiceAddress:  address,
@@ -146,7 +157,7 @@ func (o *OpenTelemetry) Connect() error {
 		Token:           &o.Token,
 		Headers:         o.Headers,
 	}
-	err = o.otlpMetricClient.Connect(clientCfg)
+	err = o.otlpClient.Connect(clientCfg)
 	if err != nil {
 		return err
 	}
@@ -155,7 +166,7 @@ func (o *OpenTelemetry) Connect() error {
 }
 
 func (o *OpenTelemetry) Close() error {
-	return o.otlpMetricClient.Close()
+	return o.otlpClient.Close()
 }
 
 func (o *OpenTelemetry) Write(metrics []telegraf.Metric) error {
@@ -190,14 +201,22 @@ func (o *OpenTelemetry) Write(metrics []telegraf.Metric) error {
 
 	o.Log.Debugf("Received %d metrics and split into %d groups by timestamp", len(metrics), len(metricBatch))
 	for _, timestamp := range timestamps {
-		if err := o.sendBatch(metricBatch[timestamp]); err != nil {
+		result := o.sendBatch(metricBatch[timestamp])
+		indices := indexBatch[timestamp]
+		for _, i := range result.accept {
+			writeErr.MetricsAccept = append(writeErr.MetricsAccept, indices[i])
+		}
+		for i, rejected := range result.reject {
+			writeErr.MetricsReject = append(writeErr.MetricsReject, indices[rejected])
+			writeErr.MetricsRejectErrors = append(writeErr.MetricsRejectErrors, result.rejectErrors[i])
+		}
+		if result.err != nil {
+			writeErr.Err = result.err
 			if len(writeErr.MetricsReject) > 0 || len(writeErr.MetricsAccept) > 0 {
-				writeErr.Err = err
 				return writeErr
 			}
-			return err
+			return result.err
 		}
-		writeErr.MetricsAccept = append(writeErr.MetricsAccept, indexBatch[timestamp]...)
 	}
 
 	if len(writeErr.MetricsReject) > 0 {
@@ -208,9 +227,34 @@ func (o *OpenTelemetry) Write(metrics []telegraf.Metric) error {
 	return nil
 }
 
-func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) error {
+func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) batchWriteResult {
+	result := batchWriteResult{accept: make([]int, 0, len(metrics))}
 	batch := o.metricsConverter.NewBatch()
-	for _, metric := range metrics {
+	td := ptrace.NewTraces()
+	metricIndices := make([]int, 0, len(metrics))
+	spanIndices := make([]int, 0, len(metrics))
+	reject := func(index int, err error) {
+		result.reject = append(result.reject, index)
+		result.rejectErrors = append(result.rejectErrors, err)
+		result.err = errors.Join(result.err, err)
+	}
+
+	for i, metric := range metrics {
+		if isFlattenedSpan(metric) {
+			resource, span, err := spanFromMetric(metric)
+			if err != nil {
+				// Reject only the malformed point. Other spans and ordinary
+				// metrics must not be retried indefinitely behind it.
+				reject(i, err)
+				o.Log.Warnf("Failed to add span point: %v", err)
+				continue
+			}
+			resourceSpans := td.ResourceSpans().AppendEmpty()
+			resource.CopyTo(resourceSpans.Resource())
+			span.CopyTo(resourceSpans.ScopeSpans().AppendEmpty().Spans().AppendEmpty())
+			spanIndices = append(spanIndices, i)
+			continue
+		}
 		var vType common.InfluxMetricValueType
 		switch metric.Type() {
 		case telegraf.Gauge:
@@ -224,26 +268,31 @@ func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) error {
 		case telegraf.Summary:
 			vType = common.InfluxMetricValueTypeSummary
 		default:
-			o.Log.Warnf("Unrecognized metric type %v", metric.Type())
+			err := fmt.Errorf("unrecognized metric type %v", metric.Type())
+			reject(i, err)
+			o.Log.Warn(err)
 			continue
 		}
 		err := batch.AddPoint(metric.Name(), metric.Tags(), metric.Fields(), metric.Time(), vType)
 		if err != nil {
+			reject(i, err)
 			o.Log.Warnf("Failed to add point: %v", err)
 			continue
 		}
+		metricIndices = append(metricIndices, i)
 	}
 
 	md := pmetricotlp.NewExportRequestFromMetrics(batch.GetMetrics())
-	if md.Metrics().ResourceMetrics().Len() == 0 {
-		return nil
-	}
-
 	if len(o.Attributes) > 0 {
 		for i := 0; i < md.Metrics().ResourceMetrics().Len(); i++ {
 			for k, v := range o.Attributes {
 				md.Metrics().ResourceMetrics().At(i).Resource().Attributes().PutStr(k, v)
 			}
+		}
+	}
+	for i := 0; i < td.ResourceSpans().Len(); i++ {
+		for k, v := range o.Attributes {
+			td.ResourceSpans().At(i).Resource().Attributes().PutStr(k, v)
 		}
 	}
 
@@ -254,7 +303,8 @@ func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) error {
 	if !o.Token.Empty() {
 		token, err := o.Token.Get()
 		if err != nil {
-			return fmt.Errorf("getting token secret failed: %w", err)
+			result.err = errors.Join(result.err, fmt.Errorf("getting token secret failed: %w", err))
+			return result
 		}
 		if headers == nil {
 			headers = make(map[string]string, 1)
@@ -265,8 +315,29 @@ func (o *OpenTelemetry) sendBatch(metrics []telegraf.Metric) error {
 	if len(headers) > 0 {
 		ctx = metadata.NewOutgoingContext(ctx, metadata.New(headers))
 	}
-	_, err := o.otlpMetricClient.Export(ctx, md)
-	return err
+
+	if md.Metrics().ResourceMetrics().Len() > 0 {
+		if _, err := o.otlpClient.ExportMetrics(ctx, md); err != nil {
+			result.err = errors.Join(result.err, err)
+		} else {
+			// A trace error must not cause these already-exported metrics to
+			// be buffered and delivered a second time.
+			result.accept = append(result.accept, metricIndices...)
+		}
+	}
+	if td.SpanCount() > 0 {
+		traceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(o.Timeout))
+		_, err := o.otlpClient.ExportTraces(traceCtx, ptraceotlp.NewExportRequestFromTraces(td))
+		cancel()
+		if err != nil {
+			result.err = errors.Join(result.err, err)
+		} else {
+			// Conversely, a metric error does not invalidate delivered spans.
+			result.accept = append(result.accept, spanIndices...)
+		}
+	}
+	slices.Sort(result.accept)
+	return result
 }
 
 const (

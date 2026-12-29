@@ -1,7 +1,7 @@
 # OpenTelemetry Output Plugin
 
-This plugin writes metrics to [OpenTelemetry][opentelemetry] servers and agents
-via gRPC or HTTP.
+This plugin writes metrics and OpenTelemetry input spans to [OpenTelemetry][opentelemetry]
+servers and agents via gRPC or HTTP.
 
 ⭐ Telegraf v1.20.0
 🏷️ logging, messaging
@@ -91,6 +91,26 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
   # [outputs.opentelemetry.headers]
   # key1 = "value1"
 ```
+
+## Traces
+
+Measurements named `spans` with the schema of the OpenTelemetry input plugin
+are exported as OTLP traces instead of flattened metrics. The HTTP traces
+endpoint is derived by replacing the standard `/v1/metrics` address suffix with
+`/v1/traces`; for other addresses, the configured address is used for both
+metrics and traces.
+
+The flattened schema does not retain all OTLP trace identity and structure.
+Resource, instrumentation-scope, and span attributes are merged by the input.
+Their original boundaries, scope name and version, span flags, and event and
+link details cannot be reconstructed exactly. The existing `logs` and
+`span-links` measurements continue through the metric conversion path. JSON
+attributes preserve JSON value representations; original non-JSON types and
+integer/double distinctions may differ.
+
+Malformed or unconvertible points are rejected individually. If one signal fails to export,
+successfully exported metrics or spans are acknowledged and are not resent;
+only the failed signal remains buffered for retry.
 
 ## Supported dialects
 
