@@ -1495,6 +1495,10 @@ func (e *endpoint) getExtraProperty(entity any, fieldPath string) any {
 	}
 
 	for field := range strings.SplitSeq(fieldPath, ".") {
+		v = indirect(v)
+		if !v.IsValid() {
+			return nil
+		}
 		field = strings.ToUpper(field[:1]) + field[1:]
 		if v.Kind() != reflect.Struct {
 			e.parent.Log.Warnf("Field %s in %s of %s not struct %s. Skipping", field, fieldPath, reflect.TypeOf(entity), v.Kind())
@@ -1530,4 +1534,15 @@ func (e *endpoint) getExtraProperty(entity any, fieldPath string) any {
 	}
 	e.parent.Log.Warnf("Field %s of %s no interface. Skipping", fieldPath, reflect.TypeOf(entity))
 	return nil
+}
+
+func indirect(v reflect.Value) reflect.Value {
+	for v.IsValid() &&
+		(v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
+		if v.IsNil() {
+			return reflect.Value{}
+		}
+		v = v.Elem()
+	}
+	return v
 }
