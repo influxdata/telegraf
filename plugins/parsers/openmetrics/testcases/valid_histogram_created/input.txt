@@ -1,0 +1,9 @@
+# HELP http_request_duration_seconds Request latency in seconds.
+# TYPE http_request_duration_seconds histogram
+# UNIT http_request_duration_seconds seconds
+http_request_duration_seconds_bucket{handler="prometheus",le="0.5"} 3
+http_request_duration_seconds_bucket{handler="prometheus",le="+Inf"} 5
+http_request_duration_seconds_sum{handler="prometheus"} 2.5
+http_request_duration_seconds_count{handler="prometheus"} 5
+http_request_duration_seconds_created{handler="prometheus"} 1705509488.3
+# EOF
