@@ -72,6 +72,30 @@ plugin ordering. See [CONFIGURATION.md][CONFIGURATION.md] for more details.
 * `tags`: Additional Riemann tags that will be sent.
 * `description_text`: Description text for Riemann event.
 
+## Syslog Messages
+
+A Riemann event holds one field's numeric metric or string state. A Telegraf
+metric with several supported fields therefore produces one event for each
+field, rather than repeating the same event.
+
+For one event per syslog line that has a `message` field, restrict a dedicated
+output to the [syslog input][syslog], select only that field, and enable string
+events. This configuration does not change the plugin's fan-out behavior:
+
+```toml
+[[outputs.riemann]]
+  url = "tcp://localhost:5555"
+  namepass = ["syslog"]
+  fieldinclude = ["message"]
+  string_as_state = true
+```
+
+Syslog records without a `message` field produce no event through this output.
+Non-syslog metrics and other syslog fields are not sent by this output. Use a
+separate Riemann output if other metrics or fields need to be delivered.
+
+[syslog]: ../../inputs/syslog/README.md
+
 ## Example Events
 
 Riemann event emitted by Telegraf with default configuration:

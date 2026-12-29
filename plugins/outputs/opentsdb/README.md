@@ -119,4 +119,7 @@ func main() {
 
 ## Allowed values for metrics
 
-OpenTSDB allows `integers` and `floats` as input values
+OpenTSDB allows `integers` and `floats` as input values. Each numeric field of
+a metric becomes its own data point. Other field types, including a syslog
+message's string `message` field, are skipped because OpenTSDB cannot represent
+them as metric values.
