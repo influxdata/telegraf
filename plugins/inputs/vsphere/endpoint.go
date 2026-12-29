@@ -1537,12 +1537,12 @@ func (e *endpoint) getExtraProperty(entity any, fieldPath string) any {
 }
 
 func indirect(v reflect.Value) reflect.Value {
-    for v.IsValid() &&
-        (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
-        if v.IsNil() {
-            return reflect.Value{}
-        }
-        v = v.Elem()
-    }
-    return v
+	for v.IsValid() &&
+		(v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
+		if v.IsNil() {
+			return reflect.Value{}
+		}
+		v = v.Elem()
+	}
+	return v
 }
