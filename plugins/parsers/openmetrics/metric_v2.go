@@ -122,7 +122,7 @@ func (p *Parser) extractMetricsV2(ometrics *MetricFamily) []telegraf.Metric {
 					}
 				}
 				if ts := histogram.GetCreated(); ts != nil {
-					histFields[metricName+"_created"] = float64(ts.Seconds) + float64(ts.Nanos)/float64(time.Nanosecond)
+					histFields[metricName+"_created"] = float64(ts.Seconds) + float64(ts.Nanos)/float64(time.Second)
 				}
 				metrics = append(metrics, metric.New("openmetric", tags, histFields, t, telegraf.Histogram))
 
@@ -167,7 +167,7 @@ func (p *Parser) extractMetricsV2(ometrics *MetricFamily) []telegraf.Metric {
 					}
 				}
 				if ts := summary.GetCreated(); ts != nil {
-					summaryFields[metricName+"_created"] = float64(ts.Seconds) + float64(ts.Nanos)/float64(time.Nanosecond)
+					summaryFields[metricName+"_created"] = float64(ts.Seconds) + float64(ts.Nanos)/float64(time.Second)
 				}
 				metrics = append(metrics, metric.New("openmetric", tags, summaryFields, t, telegraf.Summary))
 

@@ -1,0 +1,3 @@
+openmetric,_type=histogram,unit=seconds,handler=prometheus http_request_duration_seconds_count=5,http_request_duration_seconds_sum=2.5,http_request_duration_seconds_created=1705509488.3
+openmetric,_type=histogram,unit=seconds,handler=prometheus,le=0.5 http_request_duration_seconds_bucket=3
+openmetric,_type=histogram,unit=seconds,handler=prometheus,le=+Inf http_request_duration_seconds_bucket=5

@@ -1,0 +1,1 @@
+http_request_duration_seconds,_type=histogram,unit=seconds,handler=prometheus 0.5=3,+Inf=5,count=5,sum=2.5,created=1705509488.3
