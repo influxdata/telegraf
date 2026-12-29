@@ -98,7 +98,7 @@ func (s *Serializer) batchMetrics(metrics []telegraf.Metric) ([]byte, error) {
 	// Serialize the metrics
 	var earliest, latest time.Time
 	data := make([]map[string]any, 0, len(metrics))
-	for _, m := range metrics {
+	for i, m := range metrics {
 		ts := m.Time()
 		data = append(data, map[string]any{
 			"name":      m.Name(),
@@ -106,10 +106,11 @@ func (s *Serializer) batchMetrics(metrics []telegraf.Metric) ([]byte, error) {
 			"fields":    m.Fields(),
 			"timestamp": ts.UnixNano(),
 		})
-		if ts.Before(earliest) {
+		// Start from the first metric, as no timestamp is before the zero time
+		if i == 0 || ts.Before(earliest) {
 			earliest = ts
 		}
-		if ts.After(latest) {
+		if i == 0 || ts.After(latest) {
 			latest = ts
 		}
 	}
