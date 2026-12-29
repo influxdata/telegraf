@@ -59,6 +59,7 @@ following works:
 - github.com/antithesishq/antithesis-sdk-go [MIT License](https://github.com/antithesishq/antithesis-sdk-go/blob/main/LICENSE)
 - github.com/antlr4-go/antlr [BSD 3-Clause "New" or "Revised" License](https://github.com/antlr/antlr4/blob/master/LICENSE.txt)
 - github.com/apache/arrow-go [Apache License 2.0](https://github.com/apache/arrow-go/blob/main/LICENSE.txt)
+- github.com/apache/iggy/foreign/go [Apache License 2.0](https://github.com/apache/iggy/blob/master/LICENSE)
 - github.com/apache/inlong/inlong-sdk/dataproxy-sdk-twins/dataproxy-sdk-golang [Apache License 2.0](https://github.com/apache/inlong/blob/master/LICENSE)
 - github.com/apache/iotdb-client-go [Apache License 2.0](https://github.com/apache/iotdb-client-go/blob/main/LICENSE)
 - github.com/apache/thrift [Apache License 2.0](https://github.com/apache/thrift/blob/master/LICENSE)
