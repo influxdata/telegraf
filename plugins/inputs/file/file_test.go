@@ -38,6 +38,44 @@ func TestRefreshFilePaths(t *testing.T) {
 	require.Len(t, r.filenames, 2)
 }
 
+func TestRefreshFilePathsGlobWithoutMatches(t *testing.T) {
+	r := File{
+		Files: []string{filepath.Join(t.TempDir(), "*.does-not-exist")},
+		Log:   testutil.Logger{},
+	}
+	require.NoError(t, r.Init())
+
+	require.NoError(t, r.refreshFilePaths())
+	require.Empty(t, r.filenames)
+}
+
+func TestRefreshFilePathsMissingLiteralFile(t *testing.T) {
+	r := File{
+		Files: []string{filepath.Join(t.TempDir(), "missing.log")},
+		Log:   testutil.Logger{},
+	}
+	require.NoError(t, r.Init())
+
+	require.ErrorContains(t, r.refreshFilePaths(), "could not find file(s)")
+}
+
+func TestGatherGlobWithoutMatches(t *testing.T) {
+	r := File{
+		Files: []string{filepath.Join(t.TempDir(), "*.does-not-exist")},
+		Log:   testutil.Logger{},
+	}
+	require.NoError(t, r.Init())
+	r.SetParserFunc(func() (telegraf.Parser, error) {
+		parser := &json.Parser{}
+		require.NoError(t, parser.Init())
+		return parser, nil
+	})
+
+	var acc testutil.Accumulator
+	require.NoError(t, r.Gather(&acc))
+	require.Empty(t, acc.GetTelegrafMetrics())
+}
+
 func TestFileTag(t *testing.T) {
 	acc := testutil.Accumulator{}
 	wd, err := os.Getwd()

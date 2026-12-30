@@ -91,6 +91,12 @@ func hasMeta(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 
+// HasMeta reports whether the pattern contains glob meta characters, i.e.
+// whether it can legitimately match zero paths.
+func (g *GlobPath) HasMeta() bool {
+	return g.hasMeta
+}
+
 // hasSuperMeta reports whether path contains any super magic glob characters (**).
 func hasSuperMeta(path string) bool {
 	return strings.Contains(path, "**")

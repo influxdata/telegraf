@@ -84,6 +84,12 @@ func (f *File) refreshFilePaths() error {
 		}
 		files := g.Match()
 		if len(files) == 0 {
+			// A glob that matches nothing is not a missing file: patterns like
+			// /sys/block/*/device/*_cnt legitimately match zero paths on some
+			// hosts. A literal path that does not exist is a configuration error.
+			if g.HasMeta() {
+				continue
+			}
 			return fmt.Errorf("could not find file(s): %v", file)
 		}
 		allFiles = append(allFiles, files...)
