@@ -787,6 +787,27 @@ func TestTsModder_Rollover(t *testing.T) {
 	require.Equal(t, reftime.Add(time.Nanosecond*1000), modt)
 }
 
+func TestTsModder_NonConsecutive(t *testing.T) {
+	reftime := time.Date(2006, time.December, 1, 1, 1, 1, 0, time.UTC)
+	other := reftime.Add(5 * time.Second)
+
+	// A duplicate keeps counting after lines with other timestamps
+	tsm := &tsModder{}
+	require.Equal(t, reftime, tsm.tsMod(reftime))
+	require.Equal(t, reftime.Add(1*time.Millisecond), tsm.tsMod(reftime))
+	require.Equal(t, other, tsm.tsMod(other))
+	require.Equal(t, reftime.Add(2*time.Millisecond), tsm.tsMod(reftime))
+	require.Equal(t, other.Add(time.Second), tsm.tsMod(other.Add(time.Second)))
+	require.Equal(t, reftime.Add(3*time.Millisecond), tsm.tsMod(reftime))
+	require.Equal(t, reftime.Add(4*time.Millisecond), tsm.tsMod(reftime))
+
+	// A new duplicate starts over with its own increment
+	other = other.Add(time.Microsecond)
+	require.Equal(t, other, tsm.tsMod(other))
+	require.Equal(t, other.Add(1*time.Nanosecond), tsm.tsMod(other))
+	require.Equal(t, other.Add(2*time.Nanosecond), tsm.tsMod(other))
+}
+
 func TestShortPatternRegression(t *testing.T) {
 	p := &Parser{
 		Patterns: []string{"%{TS_UNIX:timestamp:ts-unix} %{NUMBER:value:int}"},
