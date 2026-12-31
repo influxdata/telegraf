@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v3"
 	"github.com/gobwas/glob"
@@ -66,53 +67,131 @@ func (g *GlobPath) MatchWithError() ([]string, error) {
 }
 
 func validatePattern(pattern string) error {
-	normalized := []byte(pattern)
-	alternatives := 0
-
-	for i := 0; i < len(pattern); i++ {
-		switch pattern[i] {
+	pattern = filepath.ToSlash(pattern)
+	for index := 0; index < len(pattern); {
+		char, size := utf8.DecodeRuneInString(pattern[index:])
+		if char == utf8.RuneError {
+			return doublestar.ErrBadPattern
+		}
+		switch char {
+		case '*', '?':
+			index += size
 		case '\\':
-			if os.PathSeparator != '\\' {
-				i++
-				if i >= len(pattern) {
-					return doublestar.ErrBadPattern
-				}
-			}
-		case '[':
-			// Doublestar accepts ! as class negation while filepath.Match
-			// accepts ^. Preserve a lone literal ! class.
-			if i+2 < len(pattern) && pattern[i+1] == '!' && pattern[i+2] != ']' {
-				normalized[i+1] = '^'
-			}
-
-			closed := false
-			for i++; i < len(pattern); i++ {
-				if os.PathSeparator != '\\' && pattern[i] == '\\' {
-					i++
-					continue
-				}
-				if pattern[i] == ']' {
-					closed = true
-					break
-				}
-			}
-			if !closed {
+			index += size
+			if index >= len(pattern) {
 				return doublestar.ErrBadPattern
 			}
+			escaped, escapedSize := utf8.DecodeRuneInString(pattern[index:])
+			if escaped == utf8.RuneError {
+				return doublestar.ErrBadPattern
+			}
+			index += escapedSize
+		case '[':
+			classEnd := indexRuneWithEscaping(pattern[index+size:], ']')
+			if classEnd == -1 {
+				return doublestar.ErrBadPattern
+			}
+			classEnd += index + size
+			if err := validateCharacterClass(pattern[index+size : classEnd]); err != nil {
+				return err
+			}
+			index = classEnd + 1
 		case '{':
-			alternatives++
-		case '}':
-			if alternatives > 0 {
-				alternatives--
+			options, endOptions := splitAlternatives(pattern[index+size:])
+			if endOptions == -1 {
+				return doublestar.ErrBadPattern
+			}
+			for _, option := range options {
+				if err := validatePattern(option + pattern[index+size+endOptions:]); err != nil {
+					return err
+				}
+			}
+			return nil
+		default:
+			index += size
+		}
+	}
+	return nil
+}
+
+func indexRuneWithEscaping(pattern string, target rune) int {
+	for index, char := range pattern {
+		if char == target && (index == 0 || pattern[index-1] != '\\') {
+			return index
+		}
+	}
+	return -1
+}
+
+func validateCharacterClass(pattern string) error {
+	class := []rune(pattern)
+	if len(class) == 0 {
+		return doublestar.ErrBadPattern
+	}
+	index := 0
+	if class[0] == '^' || class[0] == '!' {
+		index++
+	}
+	for index < len(class) {
+		low := class[index]
+		if low == '-' {
+			return doublestar.ErrBadPattern
+		}
+		index++
+		if low == '\\' {
+			if index >= len(class) {
+				return doublestar.ErrBadPattern
+			}
+			index++
+		}
+		if index < len(class) && class[index] == '-' {
+			index++
+			if index >= len(class) {
+				return doublestar.ErrBadPattern
+			}
+			high := class[index]
+			index++
+			if high == '-' {
+				return doublestar.ErrBadPattern
+			}
+			if high == '\\' {
+				if index >= len(class) {
+					return doublestar.ErrBadPattern
+				}
+				index++
 			}
 		}
 	}
+	return nil
+}
 
-	if alternatives > 0 {
-		return doublestar.ErrBadPattern
+func splitAlternatives(pattern string) ([]string, int) {
+	options := make([]string, 0, 2)
+	depth := 1
+	escaped := false
+	start := 0
+	index := 0
+	for depth > 0 {
+		if index >= len(pattern) {
+			return nil, -1
+		}
+		char, size := utf8.DecodeRuneInString(pattern[index:])
+		switch {
+		case escaped:
+			escaped = false
+		case char == '\\':
+			escaped = true
+		case char == '{':
+			depth++
+		case char == '}':
+			depth--
+		case char == ',' && depth == 1:
+			options = append(options, pattern[start:index])
+			start = index + size
+		}
+		index += size
 	}
-	_, err := filepath.Match(string(normalized), string(normalized))
-	return err
+	return append(options, pattern[start:index-1]), index
 }
 
 func (g *GlobPath) normalizePath() {

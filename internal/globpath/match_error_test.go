@@ -14,6 +14,8 @@ func TestMatchWithErrorAcceptsDoublestarPatterns(t *testing.T) {
 		"foo[a-z0-9_].log",
 		`foo[\-].log`,
 		"foo[!].log",
+		"foo[^].log",
+		"foo[^]].log",
 		"{one,two}/foo.log",
 	} {
 		t.Run(pattern, func(t *testing.T) {
@@ -36,6 +38,9 @@ func TestMatchWithErrorRejectsMalformedPatterns(t *testing.T) {
 		"prefix/*foo[-]",
 		"prefix/{one,two}foo[-]",
 		"prefix/{one,two}/foo[-]",
+		"[a]*foo[-]",
+		`foo\a*bar[-]`,
+		`foo[a\\]`,
 		"prefix/{one,two",
 		"prefix/{one,{two,three}/foo",
 		`prefix/foo\`,
