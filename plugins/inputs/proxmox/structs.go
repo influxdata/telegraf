@@ -45,6 +45,22 @@ type vmConfig struct {
 	} `json:"data"`
 }
 
+type storageStats struct {
+	Data    []storageStat `json:"data"`
+	Message string        `json:"message"`
+}
+
+type storageStat struct {
+	Name      string      `json:"storage"`
+	Type      string      `json:"type"`
+	Enabled   json.Number `json:"enabled"`
+	Active    json.Number `json:"active"`
+	Shared    json.Number `json:"shared"`
+	Used      json.Number `json:"used"`
+	Total     json.Number `json:"total"`
+	Available json.Number `json:"avail"`
+}
+
 type nodeDNS struct {
 	Data struct {
 		Searchdomain string `json:"search"`
