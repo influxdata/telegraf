@@ -3,6 +3,7 @@ package globpath
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v3"
@@ -19,7 +20,7 @@ type GlobPath struct {
 
 func Compile(path string) (*GlobPath, error) {
 	out := GlobPath{
-		hasMeta:      HasMeta(path),
+		hasMeta:      hasMeta(path),
 		HasSuperMeta: hasSuperMeta(path),
 		path:         filepath.FromSlash(path),
 	}
@@ -45,14 +46,25 @@ func Compile(path string) (*GlobPath, error) {
 // If it's a static path, returns path.
 // All returned path will have the host platform separator.
 func (g *GlobPath) Match() []string {
+	//nolint:errcheck // Match keeps its historical best-effort behavior.
+	files, _ := g.MatchWithError()
+	return files
+}
+
+// MatchWithError returns all files matching the expression or reports a
+// malformed pattern. Returned paths use the host platform separator.
+func (g *GlobPath) MatchWithError() ([]string, error) {
 	// This string replacement is for backwards compatibility support
 	// The original implementation allowed **.txt but the double star package requires **/**.txt
 	g.path = strings.ReplaceAll(g.path, "**/**", "**")
 	g.path = strings.ReplaceAll(g.path, "**", "**/**")
 
-	//nolint:errcheck // pattern is known
-	files, _ := doublestar.Glob(g.path)
-	return files
+	// Glob can return before parsing a malformed pattern when a parent
+	// directory is missing. Validate independently of filesystem traversal.
+	if _, err := glob.Compile(g.path, os.PathSeparator); err != nil {
+		return nil, err
+	}
+	return doublestar.Glob(g.path)
 }
 
 // MatchString tests the path string against the glob.  The path should contain
@@ -86,8 +98,28 @@ func (g *GlobPath) GetRoots() []string {
 	return roots
 }
 
-// HasMeta reports whether path contains magic glob characters.
-func HasMeta(path string) bool {
+// HasUnescapedMeta reports whether path contains unescaped magic glob characters.
+// Backslash escapes metacharacters except on Windows, where it is a separator.
+func HasUnescapedMeta(path string) bool {
+	escaped := false
+	for _, char := range path {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if runtime.GOOS != "windows" && char == '\\' {
+			escaped = true
+			continue
+		}
+		if strings.ContainsRune("*?[{", char) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMeta reports whether path contains any magic glob characters.
+func hasMeta(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 

@@ -73,6 +73,44 @@ func TestGatherMissingFile(t *testing.T) {
 	require.ErrorContains(t, acc.GatherError(r.Gather), "could not find file(s)")
 }
 
+func TestGatherEscapedMissingFile(t *testing.T) {
+	escapedPath := t.TempDir() + string(os.PathSeparator) + "foo\\[bar\\].log"
+	r := File{
+		Files: []string{escapedPath},
+		Log:   testutil.Logger{},
+	}
+	require.NoError(t, r.Init())
+
+	var acc testutil.Accumulator
+	require.ErrorContains(t, acc.GatherError(r.Gather), "could not find file(s)")
+}
+
+func TestGatherMalformedGlob(t *testing.T) {
+	r := File{
+		Files: []string{filepath.Join(t.TempDir(), "foo[")},
+		Log:   testutil.Logger{},
+	}
+	require.NoError(t, r.Init())
+
+	var acc testutil.Accumulator
+	require.ErrorContains(t, acc.GatherError(r.Gather), "could not compile glob")
+}
+
+func TestGatherUnmatchedBraceGlob(t *testing.T) {
+	logger := &testutil.CaptureLogger{}
+	r := File{
+		Files: []string{filepath.Join(t.TempDir(), "{one,two}.log")},
+		Log:   logger,
+	}
+	require.NoError(t, r.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, acc.GatherError(r.Gather))
+	require.Empty(t, logger.Errors())
+	require.Empty(t, logger.Warnings())
+	require.Len(t, logger.Messages(), 1)
+}
+
 func TestFileTag(t *testing.T) {
 	acc := testutil.Accumulator{}
 	wd, err := os.Getwd()
