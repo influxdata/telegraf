@@ -267,3 +267,9 @@ func TestMain(m *testing.M) {
 
 	exitCode = m.Run()
 }
+
+func TestSpitTagsNPathMalformedPredicate(t *testing.T) {
+	path, tags := spitTagsNPath("/interfaces/interface[name='xe-0/0/0' and invalid_entry]/state/counters/")
+	require.Equal(t, "/interfaces/interface/state/counters/", path)
+	require.Equal(t, map[string]string{"/interfaces/interface/@name": "xe-0/0/0"}, tags)
+}
