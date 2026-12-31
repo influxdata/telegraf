@@ -34,8 +34,8 @@ func TestListIntegration(t *testing.T) {
 	services, err := winServices.listServices(scmgr)
 	require.NoError(t, err)
 	require.Len(t, services, 2, "Different number of services")
-	require.Equal(t, services[0], knownServices[0])
-	require.Equal(t, services[1], knownServices[1])
+	require.Equal(t, services[0].ServiceName, knownServices[0])
+	require.Equal(t, services[1].ServiceName, knownServices[1])
 }
 
 func TestEmptyListIntegration(t *testing.T) {
