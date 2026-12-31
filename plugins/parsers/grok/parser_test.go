@@ -100,19 +100,20 @@ func TestCLF_IPv6(t *testing.T) {
 	require.Equal(t, map[string]string{"verb": "GET", "resp_code": "200"}, m.Tags())
 }
 
-func TestHyphenatedFieldNamesHonorModifiers(t *testing.T) {
+func TestFieldNamesWithSeparatorsHonorModifiers(t *testing.T) {
 	p := &Parser{
-		Patterns: []string{`^%{NOTSPACE:latest-version} %{NUMBER:latest-build:int}$`},
+		Patterns: []string{`^%{NOTSPACE:latest-version} %{NUMBER:latest-build:int} %{NUMBER:response.time:float}$`},
 	}
 	require.NoError(t, p.Init())
 
-	m, err := p.ParseLine(`7.25.3 1796645366`)
+	m, err := p.ParseLine(`7.25.3 1796645366 0.25`)
 	require.NoError(t, err)
 	require.NotNil(t, m)
 	require.Equal(t,
 		map[string]any{
 			"latest-version": "7.25.3",
 			"latest-build":   int64(1796645366),
+			"response.time":  0.25,
 		},
 		m.Fields())
 }
