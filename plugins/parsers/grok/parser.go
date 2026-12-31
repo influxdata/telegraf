@@ -505,14 +505,15 @@ func (t *tsModder) tsMod(ts time.Time) time.Time {
 		t.rollover = 0
 		return ts
 	}
+	// keep the counter as the current duplicate can still show up again
 	if !ts.Equal(t.last) && !ts.Equal(t.dupe) {
+		return ts
+	}
+	if !ts.Equal(t.dupe) {
+		t.dupe = ts
 		t.incr = 0
 		t.incrn = 0
 		t.rollover = 0
-		return ts
-	}
-	if ts.Equal(t.last) {
-		t.dupe = ts
 	}
 
 	if ts.Equal(t.dupe) && t.incr == time.Duration(0) {
