@@ -84,6 +84,10 @@ func (f *File) refreshFilePaths() error {
 		}
 		files := g.Match()
 		if len(files) == 0 {
+			if globpath.HasMeta(file) {
+				f.Log.Debugf("could not find any files matching %q", file)
+				continue
+			}
 			return fmt.Errorf("could not find file(s): %v", file)
 		}
 		allFiles = append(allFiles, files...)

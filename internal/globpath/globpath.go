@@ -19,7 +19,7 @@ type GlobPath struct {
 
 func Compile(path string) (*GlobPath, error) {
 	out := GlobPath{
-		hasMeta:      hasMeta(path),
+		hasMeta:      HasMeta(path),
 		HasSuperMeta: hasSuperMeta(path),
 		path:         filepath.FromSlash(path),
 	}
@@ -86,8 +86,8 @@ func (g *GlobPath) GetRoots() []string {
 	return roots
 }
 
-// hasMeta reports whether path contains any magic glob characters.
-func hasMeta(path string) bool {
+// HasMeta reports whether path contains magic glob characters.
+func HasMeta(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 

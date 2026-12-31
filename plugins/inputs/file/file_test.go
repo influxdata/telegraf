@@ -38,6 +38,41 @@ func TestRefreshFilePaths(t *testing.T) {
 	require.Len(t, r.filenames, 2)
 }
 
+func TestGatherUnmatchedGlob(t *testing.T) {
+	logger := &testutil.CaptureLogger{}
+	r := File{
+		Files: []string{filepath.Join(t.TempDir(), "*", "device", "*_cnt")},
+		Log:   logger,
+	}
+	require.NoError(t, r.Init())
+
+	var acc testutil.Accumulator
+	require.NoError(t, acc.GatherError(r.Gather))
+	require.NoError(t, acc.GatherError(r.Gather))
+	require.Empty(t, acc.Metrics)
+	require.Empty(t, logger.Errors())
+	require.Empty(t, logger.Warnings())
+
+	messages := logger.Messages()
+	require.Len(t, messages, 2)
+	for _, message := range messages {
+		require.Equal(t, byte(testutil.LevelDebug), message.Level)
+		require.Contains(t, message.Text, r.Files[0])
+		require.Contains(t, message.Text, "could not find any files matching")
+	}
+}
+
+func TestGatherMissingFile(t *testing.T) {
+	r := File{
+		Files: []string{filepath.Join(t.TempDir(), "metrics.out")},
+		Log:   testutil.Logger{},
+	}
+	require.NoError(t, r.Init())
+
+	var acc testutil.Accumulator
+	require.ErrorContains(t, acc.GatherError(r.Gather), "could not find file(s)")
+}
+
 func TestFileTag(t *testing.T) {
 	acc := testutil.Accumulator{}
 	wd, err := os.Getwd()
