@@ -19,7 +19,7 @@ fi
 
 setup_gotestsum () {
     echo "installing gotestsum"
-    curl -L --fail --retry 3 --retry-delay 2 --retry-all-errors \
+    curl -L --fail --retry 3 --retry-delay 5 --retry-all-errors \
         "https://github.com/gotestyourself/gotestsum/releases/download/v${VERSION}/gotestsum_${VERSION}_${OS}_${GO_ARCH}.tar.gz" \
         --output gotestsum.tar.gz
 
