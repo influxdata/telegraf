@@ -46,25 +46,80 @@ func Compile(path string) (*GlobPath, error) {
 // If it's a static path, returns path.
 // All returned path will have the host platform separator.
 func (g *GlobPath) Match() []string {
+	g.normalizePath()
 	//nolint:errcheck // Match keeps its historical best-effort behavior.
-	files, _ := g.MatchWithError()
+	files, _ := doublestar.Glob(g.path)
 	return files
 }
 
 // MatchWithError returns all files matching the expression or reports a
 // malformed pattern. Returned paths use the host platform separator.
 func (g *GlobPath) MatchWithError() ([]string, error) {
+	g.normalizePath()
+
+	// Glob can return before parsing a malformed pattern when a parent
+	// directory is missing. Validate independently of filesystem traversal.
+	if err := validatePattern(g.path); err != nil {
+		return nil, err
+	}
+	return doublestar.Glob(g.path)
+}
+
+func validatePattern(pattern string) error {
+	normalized := []byte(pattern)
+	alternatives := 0
+
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			if os.PathSeparator != '\\' {
+				i++
+				if i >= len(pattern) {
+					return doublestar.ErrBadPattern
+				}
+			}
+		case '[':
+			// Doublestar accepts ! as class negation while filepath.Match
+			// accepts ^. Preserve a lone literal ! class.
+			if i+2 < len(pattern) && pattern[i+1] == '!' && pattern[i+2] != ']' {
+				normalized[i+1] = '^'
+			}
+
+			closed := false
+			for i++; i < len(pattern); i++ {
+				if os.PathSeparator != '\\' && pattern[i] == '\\' {
+					i++
+					continue
+				}
+				if pattern[i] == ']' {
+					closed = true
+					break
+				}
+			}
+			if !closed {
+				return doublestar.ErrBadPattern
+			}
+		case '{':
+			alternatives++
+		case '}':
+			if alternatives > 0 {
+				alternatives--
+			}
+		}
+	}
+
+	if alternatives > 0 {
+		return doublestar.ErrBadPattern
+	}
+	_, err := filepath.Match(string(normalized), string(normalized))
+	return err
+}
+
+func (g *GlobPath) normalizePath() {
 	// This string replacement is for backwards compatibility support
 	// The original implementation allowed **.txt but the double star package requires **/**.txt
 	g.path = strings.ReplaceAll(g.path, "**/**", "**")
 	g.path = strings.ReplaceAll(g.path, "**", "**/**")
-
-	// Glob can return before parsing a malformed pattern when a parent
-	// directory is missing. Validate independently of filesystem traversal.
-	if _, err := glob.Compile(g.path, os.PathSeparator); err != nil {
-		return nil, err
-	}
-	return doublestar.Glob(g.path)
 }
 
 // MatchString tests the path string against the glob.  The path should contain

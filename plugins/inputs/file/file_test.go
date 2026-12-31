@@ -87,7 +87,7 @@ func TestGatherEscapedMissingFile(t *testing.T) {
 
 func TestGatherMalformedGlob(t *testing.T) {
 	r := File{
-		Files: []string{filepath.Join(t.TempDir(), "foo[")},
+		Files: []string{filepath.Join(t.TempDir(), "missing", "foo[")},
 		Log:   testutil.Logger{},
 	}
 	require.NoError(t, r.Init())
