@@ -47,6 +47,13 @@ to use them.
   ## Max string error size
   # max_string_error_size = 511
 
+  ## Maximum HTTP retry attempts for a rejected token before waiting for a
+  ## token change. The initial rejected request is not counted as a retry.
+  ## Set to 0 to retry indefinitely. Waiting for a token change returns errors
+  ## so buffered metrics remain available when a token is refreshed.
+  ## Suspended applications are retried on later writes without a token change.
+  # auth_error_retries = 5
+
   ## Optional TLS Config
   # tls_ca = "/etc/telegraf/ca.pem"
   # tls_cert = "/etc/telegraf/cert.pem"

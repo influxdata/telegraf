@@ -1,6 +1,7 @@
 package xpath
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -33,6 +34,25 @@ type dataDocument interface {
 	GetNodePath(node, relativeTo dataNode, sep string) string
 	GetNodeName(node dataNode, sep string, withParent bool) string
 	OutputXML(node dataNode) string
+}
+
+type indexedXPathPath struct {
+	query      string
+	queryStart int
+	start      int
+	end        int
+}
+
+// fallbackQuery rewrites only this path's indexed step. Other indexed
+// object steps must keep their original meaning during guard evaluation.
+func (p indexedXPathPath) fallbackQuery() string {
+	start, end := p.start-p.queryStart, p.end-p.queryStart
+	return p.query[:start] + rewriteJSONArrayIndices(p.query[start:end]) + p.query[end:]
+}
+
+type fallbackQueryProvider interface {
+	fallbackQuery(expr string) string
+	fallbackNodeQueries(expr string) []indexedXPathPath
 }
 
 type Parser struct {
@@ -477,26 +497,71 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 		root = doc
 	}
 
-	// Compile the query
+	// Compile the scalar query separately from its node-path companion. A
+	// genuine scalar result (zero, false, empty, or NaN) must not trigger a
+	// different node selection.
 	expr, err := path.Compile(query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to compile query %q: %w", query, err)
 	}
 
-	// Evaluate the compiled expression and handle returned node-iterators
-	// separately. Those iterators will be returned for queries directly
-	// referencing a node (value or attribute).
+	if provider, ok := p.document.(fallbackQueryProvider); ok {
+		rewritePaths := make([]indexedXPathPath, 0)
+		var (
+			checkedPath string
+			rewriteAll  bool
+			pathUsable  bool
+		)
+		for _, originalPath := range provider.fallbackNodeQueries(query) {
+			if originalPath.query != checkedPath {
+				checkedPath = originalPath.query
+				rewriteAll, pathUsable = p.fallbackPathState(root, provider, checkedPath)
+			}
+			if !pathUsable {
+				continue
+			}
+
+			// A path with several array steps cannot be proven one step at a
+			// time: each probe needs the other steps rewritten as well, so the
+			// combined rewrite covers every indexed step in the path.
+			if rewriteAll {
+				rewritePaths = append(rewritePaths, originalPath)
+				continue
+			}
+
+			fallbackPath := originalPath.fallbackQuery()
+			fallbackFound, fallbackNodeSet := p.hasNode(root, fallbackPath)
+			if fallbackNodeSet && fallbackFound {
+				// Track only unquoted literal step offsets that demonstrably
+				// need array element access.
+				rewritePaths = append(rewritePaths, originalPath)
+			}
+		}
+
+		rewrittenQuery := query
+		// Recorded paths can nest, so the spans need not arrive in order.
+		slices.SortFunc(rewritePaths, func(a, b indexedXPathPath) int { return cmp.Compare(a.start, b.start) })
+		for _, rewritePath := range slices.Backward(rewritePaths) {
+			start, end := rewritePath.start, rewritePath.end
+			rewrittenQuery = rewrittenQuery[:start] + rewriteJSONArrayIndices(query[start:end]) + rewrittenQuery[end:]
+		}
+		if rewrittenQuery != query {
+			expr, err = path.Compile(rewrittenQuery)
+			if err != nil {
+				return nil, fmt.Errorf("failed to compile fallback query %q: %w", rewrittenQuery, err)
+			}
+		}
+	}
+
 	n := expr.Evaluate(p.document.CreateXPathNavigator(root))
 	iter, ok := n.(*path.NodeIterator)
 	if !ok {
 		return n, nil
 	}
 	// We got an iterator, so take the first match and get the referenced
-	// property. This will always be a string.
+	// property. This will always be a string unless native types are enabled.
 	if iter.MoveNext() {
 		current := iter.Current()
-		// If the dataformat supports native types and if support is
-		// enabled, we should return the native type of the data
 		if p.NativeTypes {
 			switch nn := current.(type) {
 			case *cborquery.NodeNavigator:
@@ -514,6 +579,30 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 	return nil, nil
 }
 
+// fallbackPathState reports whether a node path needs every indexed step
+// rewritten and whether rewriting can help it at all. Rewriting a step whose
+// parent is an object removes it from the selection, so a combined form that
+// still selects a node proves every rewritten step needs element access.
+func (p *Parser) fallbackPathState(root dataNode, provider fallbackQueryProvider, query string) (rewrite, usable bool) {
+	found, nodeSet := p.hasNode(root, query)
+	if !nodeSet || found {
+		return false, false
+	}
+	found, nodeSet = p.hasNode(root, provider.fallbackQuery(query))
+	return found && nodeSet, true
+}
+
+func (p *Parser) hasNode(root dataNode, query string) (found, nodeSet bool) {
+	expr, err := path.Compile(query)
+	if err != nil {
+		return false, false
+	}
+	iter, ok := expr.Evaluate(p.document.CreateXPathNavigator(root)).(*path.NodeIterator)
+	if !ok {
+		return false, false
+	}
+	return iter.MoveNext(), true
+}
 func splitLastPathElement(query string) []string {
 	// This is a rudimentary xpath-parser that splits the path
 	// into the last path element and the remaining path-part.

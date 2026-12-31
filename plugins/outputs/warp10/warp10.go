@@ -25,8 +25,31 @@ import (
 var sampleConfig string
 
 const (
-	defaultClientTimeout = 15 * time.Second
+	defaultClientTimeout    = 15 * time.Second
+	defaultAuthErrorRetries = 5
+	maxErrorBodySize        = 64 * 1024
 )
+
+// tokenAuthError identifies an authentication failure returned by Warp 10.
+type tokenAuthError struct {
+	msg string
+}
+
+func (e *tokenAuthError) Error() string {
+	return e.msg
+}
+
+// applicationSuspendedError reports a Warp 10 application that is suspended
+// or closed. The token itself was not rejected, and nothing about the token
+// signals that the application was unsuspended, so writes must keep retrying
+// instead of waiting for a changed token.
+type applicationSuspendedError struct {
+	msg string
+}
+
+func (e *applicationSuspendedError) Error() string {
+	return e.msg
+}
 
 // Warp10 output plugin
 type Warp10 struct {
@@ -36,7 +59,11 @@ type Warp10 struct {
 	Timeout            config.Duration `toml:"timeout"`
 	PrintErrorBody     bool            `toml:"print_error_body"`
 	MaxStringErrorSize int             `toml:"max_string_error_size"`
+	AuthErrorRetries   uint            `toml:"auth_error_retries"`
 	client             *http.Client
+	failedToken        string
+	hasFailedToken     bool
+	authRetriesLeft    uint
 	tls.ClientConfig
 	Log telegraf.Logger `toml:"-"`
 }
@@ -113,11 +140,37 @@ func (w *Warp10) GenWarp10Payload(metrics []telegraf.Metric) string {
 	return strings.Join(collectString, "")
 }
 
+func (w *Warp10) clearAuthFailure() {
+	w.failedToken = ""
+	w.hasFailedToken = false
+	w.authRetriesLeft = 0
+}
+
 // Write metrics to Warp10
 func (w *Warp10) Write(metrics []telegraf.Metric) error {
 	payload := w.GenWarp10Payload(metrics)
 	if payload == "" {
 		return nil
+	}
+
+	token, err := w.Token.Get()
+	if err != nil {
+		return fmt.Errorf("getting token failed: %w", err)
+	}
+	currentToken := token.String()
+	token.Destroy()
+
+	if w.hasFailedToken {
+		if w.failedToken != currentToken {
+			w.Log.Debugf("Token changed, resuming writes after previous authentication failure")
+			w.clearAuthFailure()
+		} else if w.AuthErrorRetries > 0 {
+			if w.authRetriesLeft == 0 {
+				w.Log.Debug("Skipping Warp 10 write after authentication failure, waiting for token change")
+				return errors.New("authentication failed, waiting for token change")
+			}
+			w.authRetriesLeft--
+		}
 	}
 
 	addr := w.WarpURL + "/api/v0/update"
@@ -127,12 +180,7 @@ func (w *Warp10) Write(metrics []telegraf.Metric) error {
 	}
 
 	req.Header.Set("Content-Type", "text/plain")
-	token, err := w.Token.Get()
-	if err != nil {
-		return fmt.Errorf("getting token failed: %w", err)
-	}
-	req.Header.Set("X-Warp10-Token", token.String())
-	token.Destroy()
+	req.Header.Set("X-Warp10-Token", currentToken)
 
 	resp, err := w.client.Do(req)
 	if err != nil {
@@ -141,19 +189,35 @@ func (w *Warp10) Write(metrics []telegraf.Metric) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+		if err != nil {
+			w.Log.Debugf("Failed to read response body: %v", err)
+		}
+		respErr := warpResponseError(string(body), w.MaxStringErrorSize)
+
+		_, ok := errors.AsType[*tokenAuthError](respErr)
+		if ok {
+			if !w.hasFailedToken || w.failedToken != currentToken {
+				w.failedToken = currentToken
+				w.hasFailedToken = true
+				w.authRetriesLeft = w.AuthErrorRetries
+			}
+		} else {
+			w.clearAuthFailure()
+		}
+
 		if w.PrintErrorBody {
-			//nolint:errcheck // err can be ignored since it is just for logging
-			body, _ := io.ReadAll(resp.Body)
-			return errors.New(w.WarpURL + ": " + HandleError(string(body), w.MaxStringErrorSize))
+			return fmt.Errorf("%s: %w", w.WarpURL, respErr)
 		}
 
 		if len(resp.Status) < w.MaxStringErrorSize {
-			return errors.New(w.WarpURL + ": " + resp.Status)
+			return fmt.Errorf("%s: %s", w.WarpURL, resp.Status)
 		}
 
-		return errors.New(w.WarpURL + ": " + resp.Status[0:w.MaxStringErrorSize])
+		return fmt.Errorf("%s: %s", w.WarpURL, resp.Status[0:w.MaxStringErrorSize])
 	}
 
+	w.clearAuthFailure()
 	return nil
 }
 
@@ -250,50 +314,42 @@ func (w *Warp10) Init() error {
 
 func init() {
 	outputs.Add("warp10", func() telegraf.Output {
-		return &Warp10{}
+		return &Warp10{AuthErrorRetries: defaultAuthErrorRetries}
 	})
 }
 
-// HandleError read http error body and return a corresponding error
+// HandleError reads an HTTP error body and returns the corresponding message.
 func HandleError(body string, maxStringSize int) string {
-	if body == "" {
-		return "Empty return"
-	}
+	return warpResponseError(body, maxStringSize).Error()
+}
 
-	if strings.Contains(body, "Invalid token") {
-		return "Invalid token"
+func warpResponseError(body string, maxStringSize int) error {
+	switch {
+	case body == "":
+		//nolint:staticcheck,revive // Preserve HandleError's established output.
+		return errors.New("Empty return")
+	case strings.Contains(body, "Invalid token"):
+		return &tokenAuthError{msg: "Invalid token"}
+	case strings.Contains(body, "Write token missing"):
+		return &tokenAuthError{msg: "Write token missing"}
+	case strings.Contains(body, "Token Expired"):
+		return &tokenAuthError{msg: "Token Expired"}
+	case strings.Contains(body, "Token revoked"):
+		return &tokenAuthError{msg: "Token revoked"}
+	case strings.Contains(body, "Application suspended or closed"):
+		return &applicationSuspendedError{msg: "Application suspended or closed"}
+	case strings.Contains(body, "exceed your Monthly Active Data Streams limit"),
+		strings.Contains(body, "exceed the Monthly Active Data Streams limit"):
+		//nolint:staticcheck,revive // Preserve the canonical quota error text.
+		return errors.New("Exceeded Monthly Active Data Streams limit")
+	case strings.Contains(body, "Daily Data Points limit being already exceeded"):
+		//nolint:staticcheck,revive // Preserve the canonical quota error text.
+		return errors.New("Exceeded Daily Data Points limit")
+	case strings.Contains(body, "broken pipe"):
+		return errors.New("broken pipe")
+	case len(body) < maxStringSize:
+		return errors.New(body)
+	default:
+		return errors.New(body[0:maxStringSize])
 	}
-
-	if strings.Contains(body, "Write token missing") {
-		return "Write token missing"
-	}
-
-	if strings.Contains(body, "Token Expired") {
-		return "Token Expired"
-	}
-
-	if strings.Contains(body, "Token revoked") {
-		return "Token revoked"
-	}
-
-	if strings.Contains(body, "exceed your Monthly Active Data Streams limit") || strings.Contains(body, "exceed the Monthly Active Data Streams limit") {
-		return "Exceeded Monthly Active Data Streams limit"
-	}
-
-	if strings.Contains(body, "Daily Data Points limit being already exceeded") {
-		return "Exceeded Daily Data Points limit"
-	}
-
-	if strings.Contains(body, "Application suspended or closed") {
-		return "Application suspended or closed"
-	}
-
-	if strings.Contains(body, "broken pipe") {
-		return "broken pipe"
-	}
-
-	if len(body) < maxStringSize {
-		return body
-	}
-	return body[0:maxStringSize]
 }

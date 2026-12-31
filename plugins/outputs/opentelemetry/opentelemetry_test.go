@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
@@ -55,7 +56,7 @@ func TestOpenTelemetry(t *testing.T) {
 		Headers:          map[string]string{"test": "header1"},
 		Attributes:       map[string]string{"attr-key": "attr-val"},
 		metricsConverter: metricsConverter,
-		otlpMetricClient: &gRPCClient{
+		otlpClient: &gRPCClient{
 			grpcClientConn:       m.GrpcClient(),
 			metricsServiceClient: pmetricotlp.NewGRPCClient(m.GrpcClient()),
 		},
@@ -319,7 +320,7 @@ func TestConnectServiceAddress(t *testing.T) {
 	tests := []struct {
 		name     string
 		address  string
-		client   otlpMetricClient
+		client   otlpClient
 		expected string
 	}{
 		{name: "grpc host and port", address: "localhost:4317", client: &gRPCClient{}},
@@ -337,7 +338,7 @@ func TestConnectServiceAddress(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.IsType(t, tt.client, plugin.otlpMetricClient)
+			require.IsType(t, tt.client, plugin.otlpClient)
 			require.NoError(t, plugin.Close())
 		})
 	}
@@ -483,7 +484,7 @@ func TestWriteMetricsExpiry(t *testing.T) {
 			plugin := &OpenTelemetry{
 				MetricsExpiry:    config.Duration(tt.expiry),
 				metricsConverter: converter,
-				otlpMetricClient: client,
+				otlpClient:       client,
 				Log:              testutil.Logger{},
 			}
 
@@ -505,16 +506,19 @@ func TestWriteMetricsExpiry(t *testing.T) {
 
 type fakeClient struct {
 	err        error
+	traceErr   error
 	failOnCall int
 	calls      int
+	traceCalls int
 	sent       int
+	traceSent  int
 }
 
 func (*fakeClient) Connect(*clientConfig) error {
 	return nil
 }
 
-func (f *fakeClient) Export(_ context.Context, request pmetricotlp.ExportRequest) (pmetricotlp.ExportResponse, error) {
+func (f *fakeClient) ExportMetrics(_ context.Context, request pmetricotlp.ExportRequest) (pmetricotlp.ExportResponse, error) {
 	f.calls++
 	if f.err != nil && (f.failOnCall == 0 || f.calls == f.failOnCall) {
 		return pmetricotlp.NewExportResponse(), f.err
@@ -523,6 +527,37 @@ func (f *fakeClient) Export(_ context.Context, request pmetricotlp.ExportRequest
 	return pmetricotlp.NewExportResponse(), nil
 }
 
+func (f *fakeClient) ExportTraces(_ context.Context, request ptraceotlp.ExportRequest) (ptraceotlp.ExportResponse, error) {
+	f.traceCalls++
+	if f.traceErr != nil {
+		return ptraceotlp.NewExportResponse(), f.traceErr
+	}
+	f.traceSent += request.Traces().SpanCount()
+	return ptraceotlp.NewExportResponse(), nil
+}
+
 func (*fakeClient) Close() error {
 	return nil
+}
+
+func TestTraceServiceAddress(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		want    string
+	}{
+		{name: "default", address: "http://localhost/v1/metrics", want: "http://localhost/v1/traces"},
+		{name: "trailing slash and query", address: "http://localhost/v1/metrics/?tenant=a", want: "http://localhost/v1/traces?tenant=a"},
+		{name: "encoded path", address: "http://localhost/v1/metrics%2F?tenant=a", want: "http://localhost/v1/traces?tenant=a"},
+		{name: "custom remains exact", address: "http://localhost/custom?tenant=a", want: "http://localhost/custom?tenant=a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := traceServiceAddress(tt.address)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+	_, err := traceServiceAddress("http://localhost/v1/metrics%invalid")
+	require.Error(t, err)
 }

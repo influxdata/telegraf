@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 
 	"github.com/influxdata/telegraf/config"
 	"github.com/influxdata/telegraf/internal"
@@ -17,6 +20,7 @@ import (
 type httpClient struct {
 	httpClient   *http.Client
 	url          string
+	tracesURL    string
 	encodingType string
 	compress     string
 	token        *config.Secret
@@ -26,6 +30,11 @@ type httpClient struct {
 func (h *httpClient) Connect(cfg *clientConfig) error {
 	h.httpClient = &http.Client{}
 	h.url = cfg.ServiceAddress
+	tracesURL, err := traceServiceAddress(cfg.ServiceAddress)
+	if err != nil {
+		return err
+	}
+	h.tracesURL = tracesURL
 	h.encodingType = cfg.Encoding
 	h.compress = cfg.Compression
 	h.token = cfg.Token
@@ -54,89 +63,121 @@ func (h *httpClient) Connect(cfg *clientConfig) error {
 	return nil
 }
 
-func (h *httpClient) Export(ctx context.Context, request pmetricotlp.ExportRequest) (pmetricotlp.ExportResponse, error) {
-	var err error
-	var requestBytes []byte
-	var encoding string
+func traceServiceAddress(address string) (string, error) {
+	u, err := url.Parse(address)
+	if err != nil {
+		return "", fmt.Errorf("parsing trace service address: %w", err)
+	}
+	path := strings.TrimSuffix(u.Path, "/")
+	if !strings.HasSuffix(path, "/v1/metrics") {
+		return address, nil
+	}
+	u.Path = strings.TrimSuffix(path, "/v1/metrics") + "/v1/traces"
+	u.RawPath = ""
+	return u.String(), nil
+}
 
+func (h *httpClient) ExportMetrics(ctx context.Context, request pmetricotlp.ExportRequest) (pmetricotlp.ExportResponse, error) {
+	body, encoding, err := h.encode(request.MarshalProto, request.MarshalJSON)
+	if err != nil {
+		return pmetricotlp.NewExportResponse(), err
+	}
+	responseBytes, responseType, err := h.post(ctx, h.url, body, encoding)
+	if err != nil {
+		return pmetricotlp.NewExportResponse(), err
+	}
+
+	response := pmetricotlp.NewExportResponse()
+	switch responseType {
+	case "application/x-protobuf":
+		err = response.UnmarshalProto(responseBytes)
+	case "application/json":
+		err = response.UnmarshalJSON(responseBytes)
+	}
+	if err != nil {
+		return pmetricotlp.NewExportResponse(), err
+	}
+	return response, nil
+}
+
+func (h *httpClient) ExportTraces(ctx context.Context, request ptraceotlp.ExportRequest) (ptraceotlp.ExportResponse, error) {
+	body, encoding, err := h.encode(request.MarshalProto, request.MarshalJSON)
+	if err != nil {
+		return ptraceotlp.NewExportResponse(), err
+	}
+	responseBytes, responseType, err := h.post(ctx, h.tracesURL, body, encoding)
+	if err != nil {
+		return ptraceotlp.NewExportResponse(), err
+	}
+
+	response := ptraceotlp.NewExportResponse()
+	switch responseType {
+	case "application/x-protobuf":
+		err = response.UnmarshalProto(responseBytes)
+	case "application/json":
+		err = response.UnmarshalJSON(responseBytes)
+	}
+	if err != nil {
+		return ptraceotlp.NewExportResponse(), err
+	}
+	return response, nil
+}
+
+func (h *httpClient) encode(marshalProto, marshalJSON func() ([]byte, error)) ([]byte, string, error) {
 	switch h.encodingType {
 	case "protobuf":
-		requestBytes, err = request.MarshalProto()
-		if err != nil {
-			return pmetricotlp.ExportResponse{}, err
-		}
-		encoding = "application/x-protobuf"
+		body, err := marshalProto()
+		return body, "application/x-protobuf", err
 	case "json":
-		requestBytes, err = request.MarshalJSON()
-		if err != nil {
-			return pmetricotlp.ExportResponse{}, err
-		}
-		encoding = "application/json"
+		body, err := marshalJSON()
+		return body, "application/json", err
 	default:
-		return pmetricotlp.ExportResponse{}, fmt.Errorf("unsupported content type '%s'", h.encodingType)
+		return nil, "", fmt.Errorf("unsupported content type '%s'", h.encodingType)
 	}
-	var reader io.Reader
-	reader = bytes.NewReader(requestBytes)
+}
 
+func (h *httpClient) post(ctx context.Context, endpoint string, body []byte, encoding string) ([]byte, string, error) {
+	var reader io.Reader = bytes.NewReader(body)
 	if h.compress != "" && h.compress != "none" {
 		reader = internal.CompressWithGzip(reader)
 		defer reader.(io.ReadCloser).Close()
 	}
 
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url, reader)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, reader)
 	if err != nil {
-		return pmetricotlp.ExportResponse{}, err
+		return nil, "", err
 	}
 	for key, value := range h.headers {
-		httpRequest.Header.Set(key, value)
+		request.Header.Set(key, value)
 	}
 	if h.token != nil && !h.token.Empty() {
 		secret, err := h.token.Get()
 		if err != nil {
-			return pmetricotlp.ExportResponse{}, fmt.Errorf("getting token secret failed: %w", err)
+			return nil, "", fmt.Errorf("getting token secret failed: %w", err)
 		}
-		httpRequest.Header.Set("Authorization", "Bearer "+secret.String())
+		request.Header.Set("Authorization", "Bearer "+secret.String())
 		secret.Destroy()
 	}
 
-	httpRequest.Header.Set("Content-Type", encoding)
-	httpRequest.Header.Set("User-Agent", userAgent)
+	request.Header.Set("Content-Type", encoding)
+	request.Header.Set("User-Agent", userAgent)
 	if h.compress != "" && h.compress != "none" {
-		httpRequest.Header.Set("Content-Encoding", "gzip")
+		request.Header.Set("Content-Encoding", "gzip")
 	}
 
-	httpResponse, err := h.httpClient.Do(httpRequest)
+	response, err := h.httpClient.Do(request)
 	if err != nil {
-		return pmetricotlp.ExportResponse{}, err
+		return nil, "", err
 	}
-	defer httpResponse.Body.Close()
-
-	if httpResponse.StatusCode < 200 || httpResponse.StatusCode >= 300 {
-		return pmetricotlp.ExportResponse{}, fmt.Errorf("received unexpected status: %s (%d)",
-			http.StatusText(httpResponse.StatusCode), httpResponse.StatusCode)
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("received unexpected status: %s (%d)", http.StatusText(response.StatusCode), response.StatusCode)
 	}
-
-	r := io.LimitReader(httpResponse.Body, 64*1024)
-	responseBytes, err := io.ReadAll(r)
+	responseBytes, err := io.ReadAll(io.LimitReader(response.Body, 64*1024))
 	if err != nil {
-		return pmetricotlp.ExportResponse{}, err
+		return nil, "", err
 	}
-
-	exportResponse := pmetricotlp.NewExportResponse()
-	switch httpResponse.Header.Get("Content-Type") {
-	case "application/x-protobuf":
-		err = exportResponse.UnmarshalProto(responseBytes)
-		if err != nil {
-			return pmetricotlp.ExportResponse{}, err
-		}
-	case "application/json":
-		err = exportResponse.UnmarshalJSON(responseBytes)
-		if err != nil {
-			return pmetricotlp.ExportResponse{}, err
-		}
-	}
-
-	return exportResponse, nil
+	return responseBytes, response.Header.Get("Content-Type"), nil
 }
 
 func (h *httpClient) Close() error {

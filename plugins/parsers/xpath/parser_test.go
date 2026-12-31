@@ -1631,6 +1631,165 @@ func TestBenchmarkDataJSON(t *testing.T) {
 	testutil.RequireMetricsEqual(t, benchmarkExpectedMetrics, actual)
 }
 
+func TestParseJSONPreservesScalarObjects(t *testing.T) {
+	plugin := &Parser{
+		DefaultMetricName: "device",
+		Format:            "xpath_json",
+		Configs: []Config{
+			{
+				FieldsInt: map[string]string{
+					"id": "number(/device[1]/id)",
+				},
+				Fields: map[string]string{
+					"zero": "number(/device[1]/id)",
+				},
+			},
+		},
+		Log: testutil.Logger{Name: "parsers.xpath"},
+	}
+	require.NoError(t, plugin.Init())
+
+	metrics, err := plugin.Parse([]byte(`{"device":{"id":0}}`))
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, map[string]any{"id": int64(0), "zero": float64(0)}, metrics[0].Fields())
+}
+
+func TestParseJSONArrayIndex(t *testing.T) {
+	input := []byte(`{
+		"device": {"id":0},
+		"nvme_namespaces": [
+			{
+				"id": 1,
+				"name": "first [1]",
+				"capacity": {"bytes": 960197124096},
+				"utilization": {"bytes": 86638583808}
+			},
+			{"id": 2}
+		]
+	}`)
+	plugin := &Parser{
+		DefaultMetricName: "system-nvme",
+		Format:            "xpath_json",
+		Configs: []Config{
+			{
+				FieldsInt: map[string]string{
+					"id":          "number(//nvme_namespaces[1]/id)",
+					"capacity":    "number(//nvme_namespaces[1]/capacity/bytes)",
+					"utilization": "number(//nvme_namespaces[1]/utilization/bytes)",
+					"second_id":   "number(//nvme_namespaces[2]/id)",
+				},
+				Fields: map[string]string{
+					"count":          "count(//nvme_namespaces[1]/id)",
+					"exists":         "boolean(//nvme_namespaces[1]/id)",
+					"missing":        "not(//nvme_namespaces[1]/id)",
+					"sum":            "sum(//nvme_namespaces[1]/id)",
+					"sum_filtered":   "sum(//nvme_namespaces[1][name='first [1]']/id)",
+					"equals":         "number(//nvme_namespaces[1]/id) = 1",
+					"count_gt":       "boolean(count(//nvme_namespaces[1]/id) > 0)",
+					"multiplication": "2*//nvme_namespaces[1]/id",
+					"subtraction":    "1-//nvme_namespaces[1]/id",
+					"literal":        "concat('//nvme_namespaces[1]/name', ':', string(//nvme_namespaces[1]/name))",
+					"combined":       "//nvme_namespaces[1]/id = 1 and //nvme_namespaces[2]/id = 2",
+					"mixed_sum":      "number(/device[1]/id) + number(//nvme_namespaces[1]/id)",
+					"mixed_text":     "concat(string(/device[1]/id), ':', string(//nvme_namespaces[1]/name), '[1]')",
+					"name":           "string(//nvme_namespaces[1]/name)",
+					"name_length":    "string-length(string(//nvme_namespaces[1]/name))",
+				},
+			},
+		},
+		Log: testutil.Logger{Name: "parsers.xpath"},
+	}
+	require.NoError(t, plugin.Init())
+
+	metrics, err := plugin.Parse(input)
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, map[string]any{
+		"id":             int64(1),
+		"capacity":       int64(960197124096),
+		"utilization":    int64(86638583808),
+		"second_id":      int64(2),
+		"count":          float64(1),
+		"exists":         true,
+		"missing":        false,
+		"sum":            float64(1),
+		"sum_filtered":   float64(1),
+		"equals":         true,
+		"count_gt":       true,
+		"multiplication": float64(2),
+		"subtraction":    float64(0),
+		"literal":        "//nvme_namespaces[1]/name:first [1]",
+		"combined":       true,
+		"mixed_sum":      float64(1),
+		"mixed_text":     "0:first [1][1]",
+		"name":           "first [1]",
+		"name_length":    float64(9),
+	}, metrics[0].Fields())
+}
+
+func TestParseJSONNestedArrayIndex(t *testing.T) {
+	plugin := &Parser{
+		DefaultMetricName: "nested-arrays",
+		Format:            "xpath_json",
+		Configs: []Config{
+			{
+				Fields: map[string]string{
+					"object_parent": "number(//nested[1]/items[1]/v)",
+					"array_parent":  "number(//array_parent[1]/object[1]/v)",
+					"nested_arrays": "number(//nested_arrays[1]/*[1]/v)",
+				},
+			},
+		},
+		Log: testutil.Logger{Name: "parsers.xpath"},
+	}
+	require.NoError(t, plugin.Init())
+
+	metrics, err := plugin.Parse([]byte(`{
+		"nested":{"items":[{"v":0}]},
+		"array_parent":[{"object":{"v":2}}],
+		"nested_arrays":[[{"v":3}]]
+	}`))
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, map[string]any{
+		"object_parent": float64(0),
+		"array_parent":  float64(2),
+		"nested_arrays": float64(3),
+	}, metrics[0].Fields())
+}
+
+func TestParseJSONMultipleArrayIndices(t *testing.T) {
+	plugin := &Parser{
+		DefaultMetricName: "nested-arrays",
+		Format:            "xpath_json",
+		Configs: []Config{
+			{
+				Fields: map[string]string{
+					"number_path": "number(//arr[1]/arr2[1]/v)",
+					"second_item": "number(//items[1]/vals[2]/v)",
+					"object_step": "number(//nested[1]/items[1]/v)",
+				},
+			},
+		},
+		Log: testutil.Logger{Name: "parsers.xpath"},
+	}
+	require.NoError(t, plugin.Init())
+
+	metrics, err := plugin.Parse([]byte(`{
+		"arr":[{"arr2":[{"v":3}]}],
+		"items":[{"vals":[{"v":1},{"v":7}]}],
+		"nested":{"items":[{"v":0}]}
+	}`))
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, map[string]any{
+		"number_path": float64(3),
+		"second_item": float64(7),
+		"object_step": float64(0),
+	}, metrics[0].Fields())
+}
+
 func BenchmarkParsingJSON(b *testing.B) {
 	plugin := &Parser{
 		DefaultMetricName: "benchmark",
