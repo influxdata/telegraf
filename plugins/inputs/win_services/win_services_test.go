@@ -238,3 +238,87 @@ func TestExcludingNamesTag(t *testing.T) {
 		acc1.AssertDoesNotContainsTaggedFields(t, "win_services", fields, tags)
 	}
 }
+
+func TestGatherServiceSelection(t *testing.T) {
+	data := testData{
+		queryServiceList: []string{
+			"157BC8F6-E78B-AE40-AD85-75D25D5E0E2A",
+			"M3OUT Runtime",
+			"StreamServeBackend",
+			"LanmanServer",
+			"Spooler",
+		},
+		services: []serviceTestInfo{
+			{serviceName: "157BC8F6-E78B-AE40-AD85-75D25D5E0E2A", displayName: "TS_XML_SE", state: 4, startUpMode: 2},
+			{serviceName: "M3OUT Runtime", displayName: "M3OUT_Dispatcher", state: 1, startUpMode: 3},
+			{serviceName: "StreamServeBackend", displayName: "StreamServe Management Gateway 16.6", state: 4, startUpMode: 2},
+			{serviceName: "LanmanServer", displayName: "Server", state: 4, startUpMode: 2},
+			{serviceName: "Spooler", displayName: "Print Spooler", state: 1, startUpMode: 2},
+		},
+	}
+
+	tests := []struct {
+		name         string
+		serviceNames []string
+		expected     []serviceTestInfo
+	}{
+		{
+			name:         "exact display name",
+			serviceNames: []string{"TS_XML_SE"},
+			expected:     []serviceTestInfo{data.services[0]},
+		},
+		{
+			name:         "display name globs",
+			serviceNames: []string{"TS_*", "M3OUT_*"},
+			expected:     []serviceTestInfo{data.services[0], data.services[1]},
+		},
+		{
+			name:         "case insensitive display name",
+			serviceNames: []string{"streamserve management gateway 16.6"},
+			expected:     []serviceTestInfo{data.services[2]},
+		},
+		{
+			name:         "existing exact service name",
+			serviceNames: []string{"lanmanserver"},
+			expected:     []serviceTestInfo{data.services[3]},
+		},
+		{
+			name:         "existing service name glob",
+			serviceNames: []string{"spool*"},
+			expected:     []serviceTestInfo{data.services[4]},
+		},
+		{
+			name:         "no service or display name match",
+			serviceNames: []string{"TS_MISSING_*"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			winServices := &WinServices{
+				Log:          testutil.Logger{},
+				ServiceNames: tt.serviceNames,
+				mgrProvider:  &FakeMgProvider{data},
+			}
+			require.NoError(t, winServices.Init())
+
+			var acc testutil.Accumulator
+			require.NoError(t, winServices.Gather(&acc))
+			require.Empty(t, acc.Errors)
+			require.Len(t, acc.Metrics, len(tt.expected))
+
+			for i, expected := range tt.expected {
+				metric := acc.Metrics[i]
+				require.Equal(t, "win_services", metric.Measurement)
+				require.Equal(t, map[string]string{
+					"service_name": expected.serviceName,
+					"display_name": expected.displayName,
+				}, metric.Tags)
+				require.Equal(t, map[string]any{
+					"state":        expected.state,
+					"startup_mode": expected.startUpMode,
+				}, metric.Fields)
+			}
+		})
+	}
+}

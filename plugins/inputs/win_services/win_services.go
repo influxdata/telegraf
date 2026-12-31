@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -16,7 +15,6 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/influxdata/telegraf"
-	"github.com/influxdata/telegraf/filter"
 	"github.com/influxdata/telegraf/plugins/inputs"
 )
 
@@ -30,7 +28,7 @@ type WinServices struct {
 	Log telegraf.Logger `toml:"-"`
 
 	mgrProvider    managerProvider
-	servicesFilter filter.Filter
+	servicesFilter *serviceFilter
 }
 
 // winService provides interface for svc.Service
@@ -64,18 +62,7 @@ func (*WinServices) SampleConfig() string {
 }
 
 func (m *WinServices) Init() error {
-	// For case insensitive comparison (see issue #8796) we need to transform the services
-	// to lowercase
-	servicesInclude := make([]string, 0, len(m.ServiceNames))
-	for _, s := range m.ServiceNames {
-		servicesInclude = append(servicesInclude, strings.ToLower(s))
-	}
-	servicesExclude := make([]string, 0, len(m.ServiceNamesExcluded))
-	for _, s := range m.ServiceNamesExcluded {
-		servicesExclude = append(servicesExclude, strings.ToLower(s))
-	}
-
-	f, err := filter.NewIncludeExcludeFilter(servicesInclude, servicesExclude)
+	f, err := newServiceFilter(m.ServiceNames, m.ServiceNamesExcluded)
 	if err != nil {
 		return err
 	}
@@ -91,22 +78,12 @@ func (m *WinServices) Gather(acc telegraf.Accumulator) error {
 	}
 	defer scmgr.disconnect()
 
-	serviceNames, err := m.listServices(scmgr)
+	services, err := m.listServices(scmgr)
 	if err != nil {
 		return err
 	}
 
-	for _, srvName := range serviceNames {
-		service, err := collectServiceInfo(scmgr, srvName)
-		if err != nil {
-			if isPermission(err) {
-				m.Log.Debug(err.Error())
-			} else {
-				m.Log.Error(err.Error())
-			}
-			continue
-		}
-
+	for _, service := range services {
 		tags := map[string]string{
 			"service_name": service.ServiceName,
 		}
@@ -126,18 +103,26 @@ func (m *WinServices) Gather(acc telegraf.Accumulator) error {
 }
 
 // listServices returns a list of services to gather.
-func (m *WinServices) listServices(scmgr winServiceManager) ([]string, error) {
+func (m *WinServices) listServices(scmgr winServiceManager) ([]*serviceInfo, error) {
 	names, err := scmgr.listServices()
 	if err != nil {
 		return nil, fmt.Errorf("could not list services: %w", err)
 	}
 
-	var services []string
+	var services []*serviceInfo
 	for _, name := range names {
-		// Compare case-insensitive. Use lowercase as we already converted the filter to use it.
-		n := strings.ToLower(name)
-		if m.servicesFilter.Match(n) {
-			services = append(services, name)
+		service, err := collectServiceInfo(scmgr, name)
+		if err != nil {
+			if isPermission(err) {
+				m.Log.Debug(err.Error())
+			} else {
+				m.Log.Error(err.Error())
+			}
+			continue
+		}
+
+		if m.servicesFilter.match(service.ServiceName, service.DisplayName) {
+			services = append(services, service)
 		}
 	}
 
