@@ -78,9 +78,9 @@ func (p *Round) round(value any) any {
 	case uint64:
 		return roundInt(v, int64(p.factor))
 	case float32:
-		return roundFloat(v, p.factor)
+		return roundFloat(v, p.Precision)
 	case float64:
-		return roundFloat(v, p.factor)
+		return roundFloat(v, p.Precision)
 	default:
 		p.Log.Tracef("Invalid type %T for value '%v'", value, value)
 	}
@@ -117,7 +117,15 @@ func roundInt[V constraints.Integer](value V, factor int64) V {
 	return V((v - r) * f)
 }
 
-func roundFloat[V constraints.Float](value V, factor float64) V {
+func roundFloat[V constraints.Float](value V, precision int) V {
+	// Always scale by an integer power of ten. Fractional ones like 0.1 have no
+	// exact floating-point representation and leave digits beyond the requested
+	// precision in the result, for example 1.2000000000000002 instead of 1.2.
+	if precision > 0 {
+		factor := math.Pow10(precision)
+		return V(math.Round(float64(value)*factor) / factor)
+	}
+	factor := math.Pow10(-precision)
 	return V(math.Round(float64(value)/factor) * factor)
 }
 

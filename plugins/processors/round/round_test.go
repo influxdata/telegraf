@@ -59,6 +59,36 @@ func TestRound(t *testing.T) {
 			},
 		},
 		{
+			name:      "float64 without digits beyond the precision",
+			precision: 1,
+			input: []telegraf.Metric{
+				metric.New("cpu",
+					map[string]string{},
+					map[string]any{
+						"usage_idle":    float64(94.3999999994412),
+						"usage_irq":     float64(0.1999999999998181),
+						"usage_nice":    float64(-0.3000000000001819),
+						"usage_softirq": float64(0.6000000000003638),
+						"usage_system":  float64(1.2000000000080036),
+					},
+					time.Unix(0, 0),
+				),
+			},
+			expected: []telegraf.Metric{
+				metric.New("cpu",
+					map[string]string{},
+					map[string]any{
+						"usage_idle":    float64(94.4),
+						"usage_irq":     float64(0.2),
+						"usage_nice":    float64(-0.3),
+						"usage_softirq": float64(0.6),
+						"usage_system":  float64(1.2),
+					},
+					time.Unix(0, 0),
+				),
+			},
+		},
+		{
 			name:      "uint64 positive precision",
 			precision: 2,
 			input: []telegraf.Metric{
