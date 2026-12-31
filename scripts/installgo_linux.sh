@@ -10,7 +10,7 @@ GO_VERSION_SHA="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 # Download Go and verify Go tarball
 setup_go () {
     echo "installing go"
-    curl -L --fail --retry 3 --retry-delay 2 --retry-all-errors \
+    curl -L --fail --retry 3 --retry-delay 5 --retry-all-errors \
         https://go.dev/dl/go${GO_VERSION}.${GO_ARCH}.tar.gz --output go${GO_VERSION}.${GO_ARCH}.tar.gz
     if ! echo "${GO_VERSION_SHA}  go${GO_VERSION}.${GO_ARCH}.tar.gz" | shasum --algorithm 256 --check -; then
         echo "Checksum failed" >&2
