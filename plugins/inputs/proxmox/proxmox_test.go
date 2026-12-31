@@ -27,6 +27,13 @@ var lxcCurrentStatusTestData = `{"data":{"vmid":"111","type":"lxc","uptime":2078
 	`"diskread":123456789,"diskwrite":98765432,"netin":111222333,"netout":444555666}}`
 var qemuCurrentStatusTestData = `{"data":{"name":"qemu1","status":"running","maxdisk":10737418240,"cpu":0.029336643550795,"vmid":"113",` +
 	`"uptime":2159739,"disk":0,"maxmem":2147483648,"mem":1722451796,"diskread":8604417024,"diskwrite":2481549824,"netin":1469711887,"netout":58448585}}`
+var storageTestData = `{"data":[` +
+	`{"storage":"local","type":"dir","content":"iso,backup","enabled":1,"active":1,"shared":0,"total":27194789888,"used":4985315328,` +
+	`"avail":20802076672,"used_fraction":0.183318766150858},` +
+	`{"storage":"ceph","type":"rbd","content":"images","enabled":1,"active":1,"shared":1,"total":"2000","used":"500","avail":"1500","used_fraction":0.25},` +
+	`{"storage":"offline","type":"nfs","content":"backup","enabled":1,"active":0,"shared":1,"total":0,"used":0,"avail":0},` +
+	`{"storage":"iscsi","type":"iscsi","content":"images","enabled":1,"active":1,"shared":1,"total":0,"used":0,"avail":0},` +
+	`{"storage":"disabled","type":"dir","content":"iso","enabled":0,"active":0,"shared":0,"total":0,"used":0,"avail":0}]}`
 
 func performTestRequest(apiURL, _ string, _ url.Values) ([]byte, error) {
 	var bytedata = []byte("")
@@ -45,6 +52,8 @@ func performTestRequest(apiURL, _ string, _ url.Values) ([]byte, error) {
 		bytedata = []byte(lxcCurrentStatusTestData)
 	} else if strings.HasSuffix(apiURL, "113/status/current") {
 		bytedata = []byte(qemuCurrentStatusTestData)
+	} else if strings.HasSuffix(apiURL, "/nodes/testnode/storage") {
+		bytedata = []byte(storageTestData)
 	}
 
 	return bytedata, nil
@@ -271,4 +280,161 @@ func TestGather(t *testing.T) {
 
 	// Results from both tests above
 	require.Equal(t, 38, acc.NFields())
+}
+
+func TestInitInvalidCollect(t *testing.T) {
+	px := &Proxmox{
+		Collect: []string{"vms", "foo"},
+		Log:     testutil.Logger{},
+	}
+	require.ErrorContains(t, px.Init(), `invalid 'collect' option "foo"`)
+}
+
+func TestGatherStorage(t *testing.T) {
+	px := &Proxmox{
+		NodeName: "testnode",
+		Collect:  []string{"storage"},
+		Log:      testutil.Logger{},
+	}
+	require.NoError(t, px.Init())
+	px.requestFunction = performTestRequest
+
+	var acc testutil.Accumulator
+	require.NoError(t, px.Gather(&acc))
+	require.Empty(t, acc.Errors)
+
+	// The disabled storage must not show up and VMs are not selected
+	expected := []telegraf.Metric{
+		metric.New(
+			"proxmox_storage",
+			map[string]string{
+				"node_fqdn": "testnode.test.example.com",
+				"storage":   "local",
+				"type":      "dir",
+				"shared":    "false",
+			},
+			map[string]any{
+				"active":          true,
+				"used":            int64(4985315328),
+				"total":           int64(27194789888),
+				"free":            int64(20802076672),
+				"used_percentage": float64(4985315328) * 100 / float64(27194789888),
+			},
+			time.Unix(0, 0),
+		),
+		metric.New(
+			"proxmox_storage",
+			map[string]string{
+				"node_fqdn": "testnode.test.example.com",
+				"storage":   "ceph",
+				"type":      "rbd",
+				"shared":    "true",
+			},
+			map[string]any{
+				"active":          true,
+				"used":            int64(500),
+				"total":           int64(2000),
+				"free":            int64(1500),
+				"used_percentage": float64(25),
+			},
+			time.Unix(0, 0),
+		),
+		metric.New(
+			"proxmox_storage",
+			map[string]string{
+				"node_fqdn": "testnode.test.example.com",
+				"storage":   "offline",
+				"type":      "nfs",
+				"shared":    "true",
+			},
+			map[string]any{"active": false},
+			time.Unix(0, 0),
+		),
+		metric.New(
+			"proxmox_storage",
+			map[string]string{
+				"node_fqdn": "testnode.test.example.com",
+				"storage":   "iscsi",
+				"type":      "iscsi",
+				"shared":    "true",
+			},
+			map[string]any{"active": true},
+			time.Unix(0, 0),
+		),
+	}
+	testutil.RequireMetricsEqual(t, expected, acc.GetTelegrafMetrics(), testutil.IgnoreTime())
+}
+
+func TestGatherStorageError(t *testing.T) {
+	tests := []struct {
+		name     string
+		response string
+		expected string
+	}{
+		{
+			name:     "API error",
+			response: `{"data":null,"message":"hostname lookup 'testnode' failed\n"}`,
+			expected: "no storage data received: hostname lookup 'testnode' failed",
+		},
+		{
+			name:     "empty body",
+			expected: "decoding message failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			px := &Proxmox{
+				NodeName: "testnode",
+				Collect:  []string{"vms", "storage"},
+				Log:      testutil.Logger{},
+			}
+			require.NoError(t, px.Init())
+			px.requestFunction = func(apiURL, method string, data url.Values) ([]byte, error) {
+				if strings.HasSuffix(apiURL, "/storage") {
+					return []byte(tt.response), nil
+				}
+				return performTestRequest(apiURL, method, data)
+			}
+
+			var acc testutil.Accumulator
+			require.NoError(t, px.Gather(&acc))
+			require.Len(t, acc.Errors, 1)
+			require.ErrorContains(t, acc.FirstError(), tt.expected)
+
+			// Failing to get the storages must not affect the VM metrics
+			require.True(t, acc.HasMeasurement("proxmox"))
+			require.False(t, acc.HasMeasurement("proxmox_storage"))
+		})
+	}
+}
+
+func TestGatherStorageEmpty(t *testing.T) {
+	px := &Proxmox{
+		NodeName: "testnode",
+		Collect:  []string{"storage"},
+		Log:      testutil.Logger{},
+	}
+	require.NoError(t, px.Init())
+	px.requestFunction = func(string, string, url.Values) ([]byte, error) {
+		return []byte(`{"data":[]}`), nil
+	}
+
+	var acc testutil.Accumulator
+	require.NoError(t, px.gatherStorage(&acc))
+	require.Empty(t, acc.GetTelegrafMetrics())
+}
+
+func TestGatherStorageNoSearchDomain(t *testing.T) {
+	px := &Proxmox{
+		NodeName: "testnode",
+		Collect:  []string{"storage"},
+		Log:      testutil.Logger{},
+	}
+	require.NoError(t, px.Init())
+	px.requestFunction = performTestRequest
+
+	var acc testutil.Accumulator
+	require.NoError(t, px.gatherStorage(&acc))
+	require.Equal(t, "testnode", acc.TagValue("proxmox_storage", "node_fqdn"))
 }

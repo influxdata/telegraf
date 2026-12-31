@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ type Proxmox struct {
 	ResponseTimeout       config.Duration `toml:"response_timeout"`
 	NodeName              string          `toml:"node_name"`
 	AdditionalVmstatsTags []string        `toml:"additional_vmstats_tags"`
+	Collect               []string        `toml:"collect"`
 	Log                   telegraf.Logger `toml:"-"`
 	tls.ClientConfig
 
@@ -43,6 +45,17 @@ func (*Proxmox) SampleConfig() string {
 
 func (px *Proxmox) Init() error {
 	// Check parameters
+	if len(px.Collect) == 0 {
+		px.Collect = []string{"vms"}
+	}
+	for _, v := range px.Collect {
+		switch v {
+		case "vms", "storage":
+			// Do nothing as those are valid values
+		default:
+			return fmt.Errorf("invalid 'collect' option %q", v)
+		}
+	}
 	for _, v := range px.AdditionalVmstatsTags {
 		switch v {
 		case "vmid", "status":
@@ -80,8 +93,16 @@ func (px *Proxmox) Gather(acc telegraf.Accumulator) error {
 		return fmt.Errorf("getting search domain failed: %w", err)
 	}
 
-	px.gatherVMData(acc, lxc)
-	px.gatherVMData(acc, qemu)
+	if slices.Contains(px.Collect, "vms") {
+		px.gatherVMData(acc, lxc)
+		px.gatherVMData(acc, qemu)
+	}
+
+	if slices.Contains(px.Collect, "storage") {
+		if err := px.gatherStorage(acc); err != nil {
+			acc.AddError(fmt.Errorf("gathering storage failed: %w", err))
+		}
+	}
 
 	return nil
 }
@@ -205,6 +226,58 @@ func (px *Proxmox) gatherVMData(acc telegraf.Accumulator, rt resourceType) {
 		}
 		acc.AddFields("proxmox", fields, tags)
 	}
+}
+
+func (px *Proxmox) gatherStorage(acc telegraf.Accumulator) error {
+	apiURL := "/nodes/" + px.NodeName + "/storage"
+	jsonData, err := px.requestFunction(apiURL, http.MethodGet, nil)
+	if err != nil {
+		return fmt.Errorf("requesting data failed: %w", err)
+	}
+
+	var stats storageStats
+	if err := json.Unmarshal(jsonData, &stats); err != nil {
+		return fmt.Errorf("decoding message failed: %w", err)
+	}
+	// The API returns an empty list if there is no storage but null on errors
+	if stats.Data == nil {
+		return fmt.Errorf("no storage data received: %s", strings.TrimSpace(stats.Message))
+	}
+
+	nodeFQDN := px.NodeName
+	if px.nodeSearchDomain != "" {
+		nodeFQDN += "." + px.nodeSearchDomain
+	}
+
+	for _, storage := range stats.Data {
+		// Skip storages disabled in general or not available on this node
+		if jsonNumberToInt64(storage.Enabled) == 0 {
+			continue
+		}
+
+		tags := map[string]string{
+			"node_fqdn": nodeFQDN,
+			"storage":   storage.Name,
+			"type":      storage.Type,
+			"shared":    strconv.FormatBool(jsonNumberToInt64(storage.Shared) == 1),
+		}
+		fields := map[string]any{
+			"active": jsonNumberToInt64(storage.Active) == 1,
+		}
+
+		// The size is zero if unknown, e.g. for inactive storages
+		usage := getByteMetrics(storage.Total, storage.Used)
+		if usage.total > 0 {
+			fields["used"] = usage.used
+			fields["total"] = usage.total
+			// Filesystems might reserve space so free is not total - used
+			fields["free"] = jsonNumberToInt64(storage.Available)
+			fields["used_percentage"] = usage.usedPercentage
+		}
+		acc.AddFields("proxmox_storage", fields, tags)
+	}
+
+	return nil
 }
 
 func (px *Proxmox) getCurrentVMStatus(rt resourceType, id json.Number) (vmStat, error) {
