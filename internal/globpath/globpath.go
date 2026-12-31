@@ -67,12 +67,24 @@ func (g *GlobPath) MatchWithError() ([]string, error) {
 }
 
 func validatePattern(pattern string) error {
+	// GlobOS expands leading alternatives before normalizing separators. Do the
+	// same so escaped commas and platform-specific paths retain their meaning.
+	if strings.HasPrefix(pattern, "{") {
+		options, endOptions := splitAlternatives(pattern[1:])
+		if endOptions == -1 {
+			return doublestar.ErrBadPattern
+		}
+		for _, option := range options {
+			if err := validatePattern(option + pattern[endOptions+1:]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	pattern = filepath.ToSlash(pattern)
 	for index := 0; index < len(pattern); {
 		char, size := utf8.DecodeRuneInString(pattern[index:])
-		if char == utf8.RuneError {
-			return doublestar.ErrBadPattern
-		}
 		switch char {
 		case '*', '?':
 			index += size

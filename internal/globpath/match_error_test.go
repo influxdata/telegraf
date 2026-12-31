@@ -16,6 +16,7 @@ func TestMatchWithErrorAcceptsDoublestarPatterns(t *testing.T) {
 		"foo[!].log",
 		"foo[^].log",
 		"foo[^]].log",
+		"foo\ufffd.log",
 		"{one,two}/foo.log",
 	} {
 		t.Run(pattern, func(t *testing.T) {
