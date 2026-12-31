@@ -199,8 +199,12 @@ func spitTagsNPath(xmlpath string) (string, map[string]string) {
 			// If we have multiple keys in give path like /events/event[id=2 and type=3]/,
 			// we must emit multiple tags
 			for kv := range strings.SplitSeq(sub[2], " and ") {
-				key := tagKey + strings.TrimSpace(strings.Split(kv, "=")[0])
-				tagValue := strings.ReplaceAll(strings.Split(kv, "=")[1], "'", "")
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok {
+					continue
+				}
+				key := tagKey + strings.TrimSpace(k)
+				tagValue := strings.ReplaceAll(v, "'", "")
 				tags[key] = tagValue
 			}
 
