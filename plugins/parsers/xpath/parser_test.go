@@ -1759,6 +1759,37 @@ func TestParseJSONNestedArrayIndex(t *testing.T) {
 	}, metrics[0].Fields())
 }
 
+func TestParseJSONMultipleArrayIndices(t *testing.T) {
+	plugin := &Parser{
+		DefaultMetricName: "nested-arrays",
+		Format:            "xpath_json",
+		Configs: []Config{
+			{
+				Fields: map[string]string{
+					"number_path": "number(//arr[1]/arr2[1]/v)",
+					"second_item": "number(//items[1]/vals[2]/v)",
+					"object_step": "number(//nested[1]/items[1]/v)",
+				},
+			},
+		},
+		Log: testutil.Logger{Name: "parsers.xpath"},
+	}
+	require.NoError(t, plugin.Init())
+
+	metrics, err := plugin.Parse([]byte(`{
+		"arr":[{"arr2":[{"v":3}]}],
+		"items":[{"vals":[{"v":1},{"v":7}]}],
+		"nested":{"items":[{"v":0}]}
+	}`))
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	require.Equal(t, map[string]any{
+		"number_path": float64(3),
+		"second_item": float64(7),
+		"object_step": float64(0),
+	}, metrics[0].Fields())
+}
+
 func BenchmarkParsingJSON(b *testing.B) {
 	plugin := &Parser{
 		DefaultMetricName: "benchmark",

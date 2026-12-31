@@ -1,6 +1,7 @@
 package xpath
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -506,9 +507,25 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 
 	if provider, ok := p.document.(fallbackQueryProvider); ok {
 		rewritePaths := make([]indexedXPathPath, 0)
+		var (
+			checkedPath string
+			rewriteAll  bool
+			pathUsable  bool
+		)
 		for _, originalPath := range provider.fallbackNodeQueries(query) {
-			originalFound, originalNodeSet := p.hasNode(root, originalPath.query)
-			if !originalNodeSet || originalFound {
+			if originalPath.query != checkedPath {
+				checkedPath = originalPath.query
+				rewriteAll, pathUsable = p.fallbackPathState(root, provider, checkedPath)
+			}
+			if !pathUsable {
+				continue
+			}
+
+			// A path with several array steps cannot be proven one step at a
+			// time: each probe needs the other steps rewritten as well, so the
+			// combined rewrite covers every indexed step in the path.
+			if rewriteAll {
+				rewritePaths = append(rewritePaths, originalPath)
 				continue
 			}
 
@@ -522,6 +539,8 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 		}
 
 		rewrittenQuery := query
+		// Recorded paths can nest, so the spans need not arrive in order.
+		slices.SortFunc(rewritePaths, func(a, b indexedXPathPath) int { return cmp.Compare(a.start, b.start) })
 		for _, rewritePath := range slices.Backward(rewritePaths) {
 			start, end := rewritePath.start, rewritePath.end
 			rewrittenQuery = rewrittenQuery[:start] + rewriteJSONArrayIndices(query[start:end]) + rewrittenQuery[end:]
@@ -558,6 +577,19 @@ func (p *Parser) executeQuery(doc, selected dataNode, query string) (r any, err 
 	}
 
 	return nil, nil
+}
+
+// fallbackPathState reports whether a node path needs every indexed step
+// rewritten and whether rewriting can help it at all. Rewriting a step whose
+// parent is an object removes it from the selection, so a combined form that
+// still selects a node proves every rewritten step needs element access.
+func (p *Parser) fallbackPathState(root dataNode, provider fallbackQueryProvider, query string) (rewrite, usable bool) {
+	found, nodeSet := p.hasNode(root, query)
+	if !nodeSet || found {
+		return false, false
+	}
+	found, nodeSet = p.hasNode(root, provider.fallbackQuery(query))
+	return found && nodeSet, true
 }
 
 func (p *Parser) hasNode(root dataNode, query string) (found, nodeSet bool) {
