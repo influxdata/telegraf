@@ -141,6 +141,46 @@ func TestDefaultAuthFailureSameTokenBlocksWrites(t *testing.T) {
 	require.Zero(t, plugin.authRetriesLeft)
 }
 
+func TestSuspendedApplicationRetriesWithoutTokenChange(t *testing.T) {
+	var requests atomic.Int64
+	var suspended atomic.Bool
+	suspended.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		if suspended.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			writeWarpResponse(t, w, "Application suspended or closed")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	plugin := &Warp10{
+		WarpURL:          server.URL,
+		Token:            config.NewSecret([]byte("WRITE")),
+		AuthErrorRetries: 1,
+		PrintErrorBody:   true,
+		Log:              testutil.Logger{Quiet: true},
+	}
+	require.NoError(t, plugin.Init())
+	require.NoError(t, plugin.Connect())
+
+	// Suspension is not a rejected token, so the retry budget must not latch
+	// the plugin onto "waiting for token change".
+	for attempt := 1; attempt <= 3; attempt++ {
+		require.ErrorContains(t, plugin.Write(testutil.MockMetrics()), "Application suspended or closed")
+		require.Equal(t, int64(attempt), requests.Load())
+		require.False(t, plugin.hasFailedToken)
+	}
+
+	// Unsuspending the application with the token unchanged resumes writes.
+	suspended.Store(false)
+	require.NoError(t, plugin.Write(testutil.MockMetrics()))
+	require.Equal(t, int64(4), requests.Load())
+	require.Zero(t, plugin.authRetriesLeft)
+}
+
 func TestAuthFailureSameTokenBlocksWrites(t *testing.T) {
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -210,7 +250,7 @@ func TestWriteResponses(t *testing.T) {
 		{name: "missing write token", status: http.StatusInternalServerError, body: "Write token missing", bodyMessage: "Write token missing", authError: true},
 		{
 			name: "application suspended", status: http.StatusInternalServerError,
-			body: "Application suspended or closed", bodyMessage: "Application suspended or closed", authError: true,
+			body: "Application suspended or closed", bodyMessage: "Application suspended or closed",
 		},
 		{
 			name: "monthly active data streams", status: http.StatusInternalServerError,
@@ -595,6 +635,16 @@ func TestHandleWarp10Error(t *testing.T) {
 			</html>
 			`,
 			Expected: "Write token missing",
+		},
+		{
+			Message: `
+			<html>
+			<head>
+			<title>Error 403 io.warp10.script.WarpScriptException: Application suspended or closed.</title>
+			</head>
+			</html>
+			`,
+			Expected: "Application suspended or closed",
 		},
 		{
 			Message:  `<title>Error 503: server unavailable</title>`,

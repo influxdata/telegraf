@@ -39,6 +39,18 @@ func (e *tokenAuthError) Error() string {
 	return e.msg
 }
 
+// applicationSuspendedError reports a Warp 10 application that is suspended
+// or closed. The token itself was not rejected, and nothing about the token
+// signals that the application was unsuspended, so writes must keep retrying
+// instead of waiting for a changed token.
+type applicationSuspendedError struct {
+	msg string
+}
+
+func (e *applicationSuspendedError) Error() string {
+	return e.msg
+}
+
 // Warp10 output plugin
 type Warp10 struct {
 	Prefix             string          `toml:"prefix"`
@@ -325,7 +337,7 @@ func warpResponseError(body string, maxStringSize int) error {
 	case strings.Contains(body, "Token revoked"):
 		return &tokenAuthError{msg: "Token revoked"}
 	case strings.Contains(body, "Application suspended or closed"):
-		return &tokenAuthError{msg: "Application suspended or closed"}
+		return &applicationSuspendedError{msg: "Application suspended or closed"}
 	case strings.Contains(body, "exceed your Monthly Active Data Streams limit"),
 		strings.Contains(body, "exceed the Monthly Active Data Streams limit"):
 		//nolint:staticcheck,revive // Preserve the canonical quota error text.
