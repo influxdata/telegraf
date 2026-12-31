@@ -82,8 +82,15 @@ func (f *File) refreshFilePaths() error {
 		if err != nil {
 			return fmt.Errorf("could not compile glob %q: %w", file, err)
 		}
-		files := g.Match()
+		files, err := g.MatchWithError()
+		if err != nil {
+			return fmt.Errorf("could not compile glob %q: %w", file, err)
+		}
 		if len(files) == 0 {
+			if globpath.HasUnescapedMeta(file) {
+				f.Log.Debugf("could not find any files matching %q", file)
+				continue
+			}
 			return fmt.Errorf("could not find file(s): %v", file)
 		}
 		allFiles = append(allFiles, files...)
