@@ -10,6 +10,7 @@ import (
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
 	"github.com/google/cel-go/ext"
+	"github.com/google/cel-go/interpreter"
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/filter"
@@ -142,12 +143,7 @@ func (f *Filter) Select(metric telegraf.Metric) (bool, error) {
 	}
 
 	if f.metricFilter != nil {
-		result, _, err := f.metricFilter.Eval(map[string]any{
-			"name":   metric.Name(),
-			"tags":   metric.Tags(),
-			"fields": metric.Fields(),
-			"time":   metric.Time(),
-		})
+		result, _, err := f.metricFilter.Eval(&metricActivation{metric: metric})
 		if err != nil {
 			return true, err
 		}
@@ -158,6 +154,38 @@ func (f *Filter) Select(metric telegraf.Metric) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// metricActivation provides the metric to the metric filter. It creates the
+// tags and fields maps only if the expression uses them.
+type metricActivation struct {
+	metric telegraf.Metric
+	tags   map[string]string
+	fields map[string]any
+}
+
+func (a *metricActivation) ResolveName(name string) (any, bool) {
+	switch name {
+	case "name":
+		return a.metric.Name(), true
+	case "tags":
+		if a.tags == nil {
+			a.tags = a.metric.Tags()
+		}
+		return a.tags, true
+	case "fields":
+		if a.fields == nil {
+			a.fields = a.metric.Fields()
+		}
+		return a.fields, true
+	case "time":
+		return a.metric.Time(), true
+	}
+	return nil, false
+}
+
+func (*metricActivation) Parent() interpreter.Activation {
+	return nil
 }
 
 // Modify removes any tags and fields from the metric according to the
