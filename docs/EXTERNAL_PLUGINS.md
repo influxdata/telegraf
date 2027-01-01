@@ -71,7 +71,7 @@ This is a guide to help you set up a plugin to use it with `execd`:
    change just goes in the top of main.go. If you skip this step, the plugin
    will do nothing.
    > `_ "github.com/me/my-plugin-telegraf/plugins/inputs/cpu"`
-5. Optionally add a [plugin.conf](./example/cmd/plugin.conf) for configuration
+5. Optionally add a [plugin.conf](/plugins/common/shim/example/cmd/plugin.conf) for configuration
    specific to the plugin. Note that this config file **must be separate from
    the rest of the config for Telegraf, and must not be in a shared directory
    where Telegraf is expecting to load all configs**. If Telegraf reads this
