@@ -14,6 +14,7 @@ import (
 
 	"github.com/influxdata/telegraf"
 	"github.com/influxdata/telegraf/config"
+	"github.com/influxdata/telegraf/internal"
 	"github.com/influxdata/telegraf/metric"
 	"github.com/influxdata/telegraf/plugins/common/tls"
 	"github.com/influxdata/telegraf/testutil"
@@ -1007,6 +1008,25 @@ func TestParseErrorIncludesContext(t *testing.T) {
 
 	var acc testutil.Accumulator
 	require.ErrorContains(t, plugin.Start(&acc), fmt.Sprintf("connecting to %q failed", ts.URL))
+}
+
+func TestUnreachableIsRetryableStartupError(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	ts.Close()
+
+	plugin := &Redfish{
+		Address:          ts.URL,
+		Username:         config.NewSecret([]byte("test")),
+		Password:         config.NewSecret([]byte("test")),
+		ComputerSystemID: "System.Embedded.1",
+		IncludeMetrics:   []string{"power"},
+	}
+	require.NoError(t, plugin.Init())
+
+	var acc testutil.Accumulator
+	var startupErr *internal.StartupError
+	require.ErrorAs(t, plugin.Start(&acc), &startupErr)
+	require.True(t, startupErr.Retry)
 }
 
 func TestUnknownComputerSystemID(t *testing.T) {
