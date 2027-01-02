@@ -503,6 +503,20 @@ func (m *WinPerfCounters) checkError(err error) error {
 	return err
 }
 
+// logSkippedMetric warns about a metric without a usable value, unless the user
+// ignores the error. The message contains the name to use in IgnoredErrors.
+func (m *WinPerfCounters) logSkippedMetric(metric *counter, err error) {
+	if m.checkError(err) == nil {
+		return
+	}
+
+	var name string
+	if pdhErr, ok := errors.AsType[*pdhError](err); ok {
+		name = pdhErrors[pdhErr.errorCode]
+	}
+	m.Log.Warnf("Error while getting value for counter %q, instance: %s, will skip metric: %s: %v", metric.counterPath, metric.instance, name, err)
+}
+
 func (m *WinPerfCounters) gatherComputerCounters(hostCounterInfo *hostCountersInfo, acc telegraf.Accumulator) error {
 	var value any
 	var err error
@@ -521,7 +535,7 @@ func (m *WinPerfCounters) gatherComputerCounters(hostCounterInfo *hostCountersIn
 				if !isKnownCounterDataError(err) {
 					return fmt.Errorf("error while getting value for counter %q: %w", metric.counterPath, err)
 				}
-				m.Log.Warnf("Error while getting value for counter %q, instance: %s, will skip metric: %v", metric.counterPath, metric.instance, err)
+				m.logSkippedMetric(metric, err)
 				continue
 			}
 			addCounterMeasurement(metric, metric.instance, value, collectedFields)
@@ -537,7 +551,7 @@ func (m *WinPerfCounters) gatherComputerCounters(hostCounterInfo *hostCountersIn
 				if !isKnownCounterDataError(err) {
 					return fmt.Errorf("error while getting value for counter %q: %w", metric.counterPath, err)
 				}
-				m.Log.Warnf("Error while getting value for counter %q, instance: %s, will skip metric: %v", metric.counterPath, metric.instance, err)
+				m.logSkippedMetric(metric, err)
 				continue
 			}
 			for _, cValue := range counterValues {
