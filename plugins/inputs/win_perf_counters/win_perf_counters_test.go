@@ -1436,6 +1436,57 @@ func TestGatherInvalidDataIgnore(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestGatherSkippedMetricWarning(t *testing.T) {
+	const path = `\O(I)\C`
+
+	tests := []struct {
+		name          string
+		ignoredErrors []string
+		expected      string
+	}{
+		{
+			name:     "warn by default",
+			expected: "PDH_CALC_NEGATIVE_VALUE",
+		},
+		{
+			name:          "no warning if the error is ignored",
+			ignoredErrors: []string{"PDH_CALC_NEGATIVE_VALUE"},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, useWildcardsExpansion := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s with UseWildcardsExpansion=%t", tt.name, useWildcardsExpansion), func(t *testing.T) {
+				logger := &testutil.CaptureLogger{}
+				plugin := &WinPerfCounters{
+					Object:                createPerfObject("", "test", "O", []string{"I"}, []string{"C"}, false, false, false),
+					UseWildcardsExpansion: useWildcardsExpansion,
+					IgnoredErrors:         tt.ignoredErrors,
+					Log:                   logger,
+					queryCreator: &fakePerformanceQueryCreator{
+						fakeQueries: map[string]*fakePerformanceQuery{"localhost": {
+							counters:    createCounterMap([]string{path}, []float64{0}, []uint32{pdhCalcNegativeValue}),
+							expandPaths: map[string][]string{path: {path}},
+						}},
+					},
+				}
+
+				var acc testutil.Accumulator
+				require.NoError(t, plugin.Gather(&acc))
+				require.Empty(t, acc.Metrics)
+
+				warnings := logger.Warnings()
+				if tt.expected == "" {
+					require.Empty(t, warnings)
+					return
+				}
+				require.Len(t, warnings, 1)
+				require.Contains(t, warnings[0], tt.expected)
+			})
+		}
+	}
+}
+
 // tests with expansion
 func TestGatherRefreshingWithExpansion(t *testing.T) {
 	var err error
